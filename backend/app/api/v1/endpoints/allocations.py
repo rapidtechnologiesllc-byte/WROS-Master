@@ -94,6 +94,7 @@ from app.services.employee_allocation_service import (
     edit_allocation,
     end_allocation,
 )
+from app.services.client_contact_access import for_viewer
 
 router = APIRouter(prefix="/allocations", tags=["allocations"])
 
@@ -198,7 +199,8 @@ def _to_item(db: Session, allocation: EmployeeAllocation,
         margin_pct=_num(allocation.margin_pct), margin_check=allocation.margin_check,
         pending_change=_change_item(db, pending) if pending is not None else None,
         margin=_margin_of(margin_change),
-        timesheet_approver_email=allocation.timesheet_approver_email,
+        timesheet_approver_email=for_viewer(db, allocation.timesheet_approver_email, client),
+        timesheet_approver_contact_id=_approver_contact_id(db, allocation),
         work_order_id=allocation.work_order_id,
         po_number=work_order.po_number if work_order else None,
         po_end_date=work_order.end_date if work_order else None,
@@ -275,6 +277,30 @@ def _get_allocation_or_404(db: Session, allocation_id: str, user: Users) -> Empl
     return allocation
 
 
+
+def _approver_email(db: Session, allocation, contact_id: Optional[str], typed: Optional[str]) -> Optional[str]:
+    """The approver's address: from the picked contact (resolved here, never sent to the browser), else as typed."""
+    from app.services.client_contact_access import contact_address
+
+    if not contact_id:
+        return typed
+    try:
+        return contact_address(db, contact_id, allocation.client_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _approver_contact_id(db: Session, allocation) -> Optional[str]:
+    from sqlalchemy import func as _func
+
+    from app.models.client import ClientContact
+
+    if not allocation.timesheet_approver_email or not allocation.client_id:
+        return None
+    row = db.query(ClientContact.id).filter(ClientContact.client_id == allocation.client_id,
+                                           _func.lower(ClientContact.email) == allocation.timesheet_approver_email.lower()).first()
+    return row[0] if row else None
+
 @router.post(
     "",
     response_model=AllocationItem,
@@ -317,9 +343,10 @@ def create_allocation(
             billing_rate_usd_cents=body.billing_rate_usd_cents, billable=body.billable, client=client,
             agreed_rate=_agreed_rate(body),
         )
-        if body.timesheet_approver_email or body.work_order_id:
-            set_placement_billing(db, allocation, approver_email=body.timesheet_approver_email,
-                                  work_order_id=body.work_order_id)
+        approver_email = _approver_email(db, allocation, body.timesheet_approver_contact_id,
+                                         body.timesheet_approver_email)
+        if approver_email or body.work_order_id:
+            set_placement_billing(db, allocation, approver_email=approver_email, work_order_id=body.work_order_id)
     except WorkOrderValidationError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
@@ -723,7 +750,9 @@ def set_client_billing_endpoint(
     allocation = _get_allocation_or_404(db, allocation_id, current_user)
     sent = body.dict(exclude_unset=True)
     kwargs = {}
-    if "timesheet_approver_email" in sent:
+    if sent.get("timesheet_approver_contact_id"):
+        kwargs["approver_email"] = _approver_email(db, allocation, sent["timesheet_approver_contact_id"], None)
+    elif "timesheet_approver_email" in sent:
         kwargs["approver_email"] = sent["timesheet_approver_email"]
     if "work_order_id" in sent:
         kwargs["work_order_id"] = sent["work_order_id"]

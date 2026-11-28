@@ -76,6 +76,7 @@ async def get_current_user(
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
+        db.info["viewer"] = user if user_type == "user" else None  # a candidate is never privileged for a client
         return user
 
     except HTTPException:
@@ -177,6 +178,7 @@ async def get_current_internal_user(
         # from app.core.tenant_context import activate_tenant_scope
         # activate_tenant_scope(user.tenant_id)
 
+        db.info["viewer"] = user  # who this request's responses are for (client contact confidentiality)
         return user
     except HTTPException:
         raise

@@ -36,7 +36,7 @@ TOTAL_PATTERN = re.compile(r"(?:grand\s+total|total\s+due|amount\s+due|balance\s
                            r"[^\d$\n]{0,30}\$?\s*([\d,]+\.\d{2})", re.I)
 DATE = r"(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4})"
 PERIOD_PATTERN = re.compile(rf"{DATE}\s*(?:to|through|-|–)\s*{DATE}", re.I)
-GENERIC_DOMAINS = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com"}
+from app.core.mail_domains import GENERIC_DOMAINS  # noqa: E402  (shared with client contact checks)
 
 
 def vendor_for_sender(db: Session, sender: str) -> Optional[SubVendorAccount]:

@@ -327,9 +327,12 @@ export default function CandidateDetailsScreen({
   const isScreeningCall = roundLevels[scheduleForm?.roundName || ""] === "SCREEN";
   // The same rounds as Log Interview, from the server
   const [roundNameOptions, setRoundNameOptions] = useState([]);
+  // every online interview is recorded (CEO 2026-11-28): the server says whether Microsoft currently allows it
+  const [recording, setRecording] = useState(null);
   useEffect(() => {
     getInterviewLogOptions()
       .then((options) => {
+        setRecording(options?.recording || null);
         setRoundNameOptions((options?.interview_types || []).map((name) => ({ label: name, value: name })));
         setRoundLevels(options?.interview_levels || {});
       })
@@ -937,6 +940,7 @@ ${jobDescription}
         meetingLink: "",
         outlookEventId: "",
         status: "Scheduled",
+        mode: scheduleType === "faceToFace" ? "IN_PERSON" : "ONLINE",
       });
 
       const interviewId = interviewRes?.id;
@@ -2034,6 +2038,15 @@ ${jobDescription}
                         <option value="faceToFace">Face to Face Interview</option>
                         <option value="online">Online Interview (Microsoft Teams)</option>
                       </SelectField>
+                      {scheduleType === "online" ? (
+                        <div className={`md:col-span-2 rounded-lg border px-3 py-2 text-xs ${
+                          recording?.ready === false ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
+                          Recording and transcription: <strong>On (required for every online interview)</strong>.
+                          {recording?.ready === false
+                            ? ` Microsoft is not letting HRMS switch it on yet (${recording.problem}). The meeting is still created; ask your Microsoft 365 administrator to grant access.`
+                            : " The transcript comes back to this interview after it ends."}
+                        </div>
+                      ) : null}
                       <FormField
                         label="Candidate ID"
                         value={candidate?.id || ""}

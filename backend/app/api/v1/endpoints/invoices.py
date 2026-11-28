@@ -76,6 +76,7 @@ from app.services.invoice_service import (
     record_external_delivery,
     request_invoice_email,
 )
+from app.services.client_contact_access import for_viewer
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -98,7 +99,7 @@ def _to_item(db: Session, invoice: Invoice) -> InvoiceItem:
         project_name=project.name if project else None,
         delivery_channel=delivery.channel if delivery else None,
         delivery_status=delivery.status if delivery else None,
-        delivery_to=delivery.to_address if delivery else None,
+        delivery_to=for_viewer(db, delivery.to_address, client) if delivery else None,
         id=invoice.id, project_id=invoice.project_id, client_id=invoice.client_id,
         billing_period_start=invoice.billing_period_start, billing_period_end=invoice.billing_period_end,
         status=invoice.status, total_usd_cents=invoice.total_usd_cents, currency=invoice.currency,

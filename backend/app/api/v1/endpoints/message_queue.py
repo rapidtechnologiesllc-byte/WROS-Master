@@ -13,6 +13,7 @@ from app.models.channel_queue import ChannelQueueItem
 from datetime import datetime
 
 from app.core.tenant_context import tenant_id_of
+from app.services.client_contact_access import scrub_for_viewer
 
 router = APIRouter(prefix="/message-queue", tags=["Message Queue Monitor"])
 
@@ -78,9 +79,10 @@ def get_message_queue_display(
                 "status": msg.status,
                 "created_at": msg.created_at.isoformat() if msg.created_at else None,
                 "completed_at": msg.completed_at.isoformat() if msg.completed_at else None,
-                "result": msg.result,
-                "error": msg.error,
-                "payload": msg.payload,
+                # recipients may be client contacts: masked unless ours (client contact confidentiality)
+                "result": scrub_for_viewer(db, msg.result),
+                "error": scrub_for_viewer(db, msg.error),
+                "payload": scrub_for_viewer(db, msg.payload),
                 "retry_count": msg.retry_count or 0,  # Include retry count for UI display
             }
             for msg in messages

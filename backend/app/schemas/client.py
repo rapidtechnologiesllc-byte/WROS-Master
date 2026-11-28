@@ -95,10 +95,14 @@ class ClientContactResponse(BaseModel):
     client_id: str
     name: str
     title: Optional[str] = None
-    email: str
+    email: str  # masked (j***@acme.com) unless details_visible
     phone: Optional[str] = None
     role_type: str
     is_primary: bool
+    linkedin_url: Optional[str] = None
+    # False: the user is not privileged for this client (account manager, client owner, its BU's Partner, CEO), so
+    # the email is masked and phone and LinkedIn are hidden (CEO 2026-11-27)
+    details_visible: bool = True
 
     class Config:
         from_attributes = True

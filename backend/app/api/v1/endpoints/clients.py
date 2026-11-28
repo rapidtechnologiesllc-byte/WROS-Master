@@ -302,9 +302,11 @@ def list_client_contacts_endpoint(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_internal_user),
 ):
-    _get_client_or_404(db, client_id, current_user)
+    from app.services.client_contact_access import present_contact
+
+    client = _get_client_or_404(db, client_id, current_user)
     contacts = db.query(ClientContact).filter(ClientContact.client_id == client_id).all()
-    return ClientContactsListResponse(contacts=contacts)
+    return ClientContactsListResponse(contacts=[present_contact(db, current_user, c, client) for c in contacts])
 
 @router.post(
     "/{client_id}/contacts",
@@ -471,6 +473,9 @@ def get_client_history_endpoint(
     from app.models.opportunity import Opportunity
     from app.models.task import Task
 
+    from app.services.client_contact_access import present_text, privileged
+
+    full_contacts = privileged(db, current_user, client)  # a client email's text is for the privileged only
     changes = db.query(ClientHistory).filter(ClientHistory.client_id == client.id).all()
     emails = db.query(ClientEmail).filter(ClientEmail.client_id == client.id).all()
     meetings = db.query(ClientUpdate).filter(ClientUpdate.client_id == client.id).all()
@@ -497,8 +502,10 @@ def get_client_history_endpoint(
     ] + [
         ClientHistoryEntry(kind="EMAIL", at=e.sent_at, by=users.get(e.sent_by_user_id) if e.sent_by_user_id else None,
                            title=f"{EMAIL_TITLES[e.direction]}: {e.subject or '(no subject)'}", direction=e.direction,
-                           from_address=e.from_address, to_addresses=e.to_addresses, cc_addresses=e.cc_addresses,
-                           snippet=e.snippet)
+                           from_address=present_text(db, current_user, e.from_address, client),
+                           to_addresses=present_text(db, current_user, e.to_addresses, client),
+                           cc_addresses=present_text(db, current_user, e.cc_addresses, client),
+                           snippet=e.snippet if full_contacts else None)
         for e in emails
     ] + [
         ClientHistoryEntry(kind="UPDATE", at=datetime.combine(m.meeting_date, datetime.min.time()),

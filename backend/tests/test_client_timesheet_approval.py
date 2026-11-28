@@ -262,10 +262,15 @@ def test_placement_approver_must_be_a_client_timesheet_approver_contact(api, db,
     db.commit()
     assert api.put(url, headers=_h(admin), json={"timesheet_approver_email": "not-an-email"}).status_code == 422
     wrong = api.put(url, headers=_h(admin), json={"timesheet_approver_email": "someone@else.example"})
-    assert wrong.status_code == 422 and "tia@client.example" in wrong.json()["detail"]
+    # the refusal never lists the client's approver addresses (client contact confidentiality, CEO 2026-11-27)
+    assert wrong.status_code == 422 and "tia@client.example" not in wrong.json()["detail"].lower()
+    assert "timesheet approver contacts" in wrong.json()["detail"]
     ok = api.put(url, headers=_h(admin), json={"timesheet_approver_email": "tia@client.example"})
     assert ok.status_code == 200, ok.text
-    assert ok.json()["timesheet_approver_email"] == "tia@client.example"
+    # stored whole; shown masked to an admin who is not privileged for this client, with the contact it is
+    db.refresh(loop.allocation)
+    assert loop.allocation.timesheet_approver_email == "tia@client.example"
+    assert ok.json()["timesheet_approver_email"] == "t***@client.example" and ok.json()["timesheet_approver_contact_id"]
     cleared = api.put(url, headers=_h(admin), json={"timesheet_approver_email": ""})
     assert cleared.status_code == 200 and cleared.json()["timesheet_approver_email"] is None
 

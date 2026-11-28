@@ -55,6 +55,7 @@ export const createInterview = async ({
   meetingLink,
   outlookEventId,
   status,
+  mode,
 }) => {
   const { data } = await apiRequest("/interviews/create", {
     method: "POST",
@@ -66,6 +67,8 @@ export const createInterview = async ({
       meeting_link: meetingLink || null,
       outlook_event_id: outlookEventId || null,
       status: status || "Scheduled",
+      // ONLINE: HRMS makes the Teams meeting, recorded and transcribed (required); IN_PERSON; PHONE
+      mode: mode || "ONLINE",
     }),
   });
   return data;

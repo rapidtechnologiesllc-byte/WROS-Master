@@ -3,6 +3,15 @@
 // separate check).
 import { apiRequest } from "./client";
 
+
+// A timesheet approver picked from the client's contacts is sent by id ("contact:<id>"): the server resolves the
+// address, so people who may not see client contact details can still pick one (client contact confidentiality)
+const approverFields = (value, keepEmpty = false) => {
+  if (value && value.startsWith("contact:")) return { timesheet_approver_contact_id: value.slice("contact:".length) };
+  if (value || keepEmpty) return { timesheet_approver_email: value };
+  return {};
+};
+
 export const createAllocation = async ({
   employeeId,
   clientId,
@@ -41,7 +50,7 @@ export const createAllocation = async ({
       bill_rate_basis: billRateAmountCents ? billRateBasis : undefined,
       // undefined = the project's (client projects billable, internal projects not)
       billable: typeof billable === "boolean" ? billable : undefined,
-      timesheet_approver_email: timesheetApproverEmail || undefined,
+      ...approverFields(timesheetApproverEmail),
       work_order_id: workOrderId || undefined,
     }),
   });
@@ -150,7 +159,7 @@ export const updateRenewal = async (allocationId, { renewalStatus, ownerUserId, 
 // The placement's client timesheet approver and client PO (work order); "" clears a field
 export const setPlacementBilling = async (allocationId, { timesheetApproverEmail, workOrderId }) => {
   const body = {};
-  if (timesheetApproverEmail !== undefined) body.timesheet_approver_email = timesheetApproverEmail;
+  if (timesheetApproverEmail !== undefined) Object.assign(body, approverFields(timesheetApproverEmail, true));
   if (workOrderId !== undefined) body.work_order_id = workOrderId;
   const { data } = await apiRequest(`/allocations/${encodeURIComponent(allocationId)}/client-billing`, {
     method: "PUT", body: JSON.stringify(body),

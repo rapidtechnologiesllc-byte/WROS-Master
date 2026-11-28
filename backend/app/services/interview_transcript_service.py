@@ -101,6 +101,7 @@ def _find_meeting(http, headers: Dict, organizers: List[str], join_url: str):
     for email in organizers:
         user = _get(http, f"{GRAPH}/users/{quote(email)}?$select=id", headers)
         if user.status_code != 200:
+            logger.warning(f"[InterviewTranscript] organizer lookup {user.status_code}: skipped")
             continue
         user_id = user.json()["id"]
         found = _get(http, f"{GRAPH}/users/{user_id}/onlineMeetings", headers, params={"$filter": f"JoinWebUrl eq '{join_url}'"})
@@ -248,12 +249,40 @@ def rules_analysis(db: Session, interview: Interview, log: Optional[InterviewLog
             "strengths": strengths, "concerns": concerns}
 
 
-def analysis_for(db: Session, interview: Interview) -> Optional[Dict]:
-    """Claude's stored analysis, else the rules' answer from today's feedback."""
+def decision_state(db: Session, interview: Interview, log: Optional[InterviewLog], analysis: Optional[Dict]) -> Dict:
+    """Where this interview's decision stands, in words, so every interview shows one (CEO 2026-11-28)."""
+    from app.services.flash_brain.llm import get_brains
+
+    members = db.query(PanelMember).filter(PanelMember.panel_id == interview.panel_id).count()
+    given = db.query(InterviewFeedback).filter(InterviewFeedback.interview_id == interview.id).count()
+    has_text = bool(log is not None and log.transcript_text)
+    recorded = bool(interview.meeting_link and "teams.microsoft.com" in interview.meeting_link)
+    if analysis and analysis.get("recommendation"):
+        state, text = ("AI" if analysis.get("source") == "claude" else "PANEL"), f"Recommendation: {analysis['recommendation']}"
+    elif interview.status == "Scheduled":
+        state, text = "SCHEDULED", ("Recorded Teams meeting; the transcript is fetched after it ends." if recorded
+                                    else "Not recorded: no Teams meeting on this interview." if interview.mode != "ONLINE"
+                                    else "The recorded Teams meeting is being set up.")
+    elif interview.status == "Cancelled":
+        state, text = "CANCELLED", "Cancelled: no decision."
+    else:
+        state = "WAITING_FOR_FEEDBACK"
+        parts = [f"Waiting for panel feedback ({given} of {members or 1})."]
+        if not has_text:
+            parts.append("No transcript yet." if recorded else "Not recorded, so no transcript.")
+        elif get_brains().large is None:
+            parts.append("The transcript is kept; AI analysis needs the AI key, so the panel decides.")
+        text = " ".join(parts)
+    return {"state": state, "state_text": text, "feedback_given": given, "panel_size": members,
+            "transcript": has_text, "recorded": recorded}
+
+
+def analysis_for(db: Session, interview: Interview) -> Dict:
+    """Claude's stored analysis, else the rules' answer from today's feedback, always with where the decision
+    stands (state, state_text): never nothing."""
     log = db.get(InterviewLog, interview.id)
-    if log is not None and log.analysis:
-        return log.analysis
-    return rules_analysis(db, interview, log)
+    analysis = log.analysis if log is not None and log.analysis else rules_analysis(db, interview, log)
+    return {**(analysis or {"recommendation": None, "source": None}), **decision_state(db, interview, log, analysis)}
 
 
 def close_past_interviews(db: Session, *, now: Optional[datetime] = None) -> int:
@@ -293,15 +322,32 @@ def run_interview_feedback_job(db: Session, *, now: Optional[datetime] = None) -
 
 
 def run_interview_transcripts_job(db: Session, *, now: Optional[datetime] = None, http=requests) -> Dict:
-    """Prepare upcoming Teams interviews and fetch the transcripts of finished ones. Commits per interview."""
+    """Check recording access, make missing meetings for upcoming ONLINE interviews, prepare upcoming Teams
+    interviews and fetch the transcripts of finished ones. Commits per interview."""
+    from app.services.interview_meeting_service import MeetingNotCreated, ensure_online_meeting, probe_recording_access
+
     now = now or datetime.utcnow()
     teams = Interview.meeting_link.ilike("%teams.microsoft.com%")
-    prepared = fetched = 0
+    prepared = fetched = created = not_found = 0
+    blocked = probe_recording_access(http=http)
+    if blocked:
+        logger.error(f"[InterviewTranscript] recording is required but not possible: {blocked}")
+    for (interview_id,) in db.query(Interview.id).filter(
+            Interview.mode == "ONLINE", Interview.status == "Scheduled", Interview.start_time > now,
+            Interview.meeting_link.is_(None), Interview.outlook_event_id.is_(None)).all():
+        try:
+            created += bool(ensure_online_meeting(db, interview_id, http=http))
+        except MeetingNotCreated as exc:
+            logger.error(f"[InterviewTranscript] meeting for interview {interview_id} not created: {exc}")
+    if blocked:
+        return {"prepared": 0, "fetched": 0, "created": created, "blocked": blocked}
     try:
         upcoming = db.query(Interview).filter(teams, Interview.status == "Scheduled", Interview.start_time > now,
                                               Interview.start_time <= now + timedelta(days=PREPARE_WITHIN_DAYS)).all()
         for interview in upcoming:
-            prepared += bool(prepare_meeting(_organizers(db, interview), interview.meeting_link, http=http))
+            done = prepare_meeting(_organizers(db, interview), interview.meeting_link, http=http)
+            prepared += bool(done)
+            not_found += not done
         finished = (db.query(Interview).outerjoin(InterviewLog, InterviewLog.interview_id == Interview.id)
                     .filter(teams, Interview.status != "Cancelled", InterviewLog.transcript_text.is_(None),
                             Interview.end_time <= now - timedelta(minutes=FETCH_AFTER_MINUTES),
@@ -313,6 +359,7 @@ def run_interview_transcripts_job(db: Session, *, now: Optional[datetime] = None
                 fetched += 1
     except TranscriptAccessDenied as exc:
         logger.error(f"[InterviewTranscript] Teams access is not set up, nothing more fetched this run: {exc}")
-        return {"prepared": prepared, "fetched": fetched, "blocked": str(exc)[:300]}
-    logger.info(f"[InterviewTranscript] {prepared} prepared, {fetched} fetched")
-    return {"prepared": prepared, "fetched": fetched}
+        return {"prepared": prepared, "fetched": fetched, "created": created, "blocked": str(exc)[:300]}
+    logger.info(f"[InterviewTranscript] {created} created, {prepared} prepared ({not_found} not found), {fetched} fetched")
+    return {"prepared": prepared, "fetched": fetched, "created": created, "not_found": not_found,
+            "blocked": None}

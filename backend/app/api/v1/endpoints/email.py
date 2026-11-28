@@ -14,6 +14,7 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, get_current_user, require_resource_permission
 from app.models import Candidate, Interview, InterviewPanel, PanelMember, Users
 from app.services.email_service import EmailService
+from app.services.client_contact_access import mask_email
 
 router = APIRouter(prefix="/email", tags=["Email Service"])
 
@@ -119,7 +120,7 @@ def send_mail(
     Supports plain text and HTML body. Optional CC list.
     """
     logger.info(
-        f"[email/send] Triggered by {current_user.UserEmail} â†' {request.to_email}"
+        f"[email/send] Triggered by {current_user.UserID} to {mask_email(request.to_email)}"
     )
     return EmailService.send_email(
         to_email=request.to_email,
@@ -359,6 +360,23 @@ def send_interview_invite_by_id(
         f"Candidate: {candidate_email} | Round: {round_name} | Interviewers: {interviewer_emails}"
     )
 
+    # The screen is already waiting on Graph here: make the interview's recorded Teams meeting now (the same
+    # idempotent call the queue makes, so never two meetings), then the email carries its link
+    from app.services.interview_slot_service import graph_enabled
+
+    if create_teams_event and graph_enabled():
+        from app.services.interview_meeting_service import MeetingNotCreated, ensure_online_meeting, needs_meeting
+
+        if interview.mode is None and not interview.meeting_link:
+            interview.mode = "ONLINE"  # an online invite from the screen is an online interview
+            db.commit()
+        if needs_meeting(interview):
+            try:
+                ensure_online_meeting(db, interview.id)
+            except MeetingNotCreated as exc:
+                raise HTTPException(status_code=502, detail=f"The Teams meeting could not be created: {exc}")
+            db.refresh(interview)
+
     # â"€â"€ Send invite (creates Teams event + sends email) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     result = EmailService.send_interview_invite(
         candidate_email=candidate_email,
@@ -370,6 +388,8 @@ def send_interview_invite_by_id(
         extra_notes=extra_notes,
         timezone=timezone,
         create_teams_event=create_teams_event,
+        existing_join_url=interview.meeting_link,  # the interview's recorded meeting: never a second one
+        existing_event_id=interview.outlook_event_id,
     )
 
     # â"€â"€ Persist event details back to the interview row â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€

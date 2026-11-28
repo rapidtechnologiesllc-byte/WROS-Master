@@ -951,7 +951,7 @@ def create_interview(
     interview = scheduling.schedule_interview(
         db, user, panel_id=request.panel_id, candidate_id=request.candidate_id, start=request.start_time,
         end=request.end_time, meeting_link=request.meeting_link, outlook_event_id=request.outlook_event_id,
-        status=request.status)
+        status=request.status, mode=request.mode)
     db.commit()
     db.refresh(interview)
     # queued only after the commit: a rolled-back interview never leaves a message behind
@@ -969,7 +969,8 @@ def create_interview(
         end_time=interview.end_time,
         meeting_link=interview.meeting_link,
         outlook_event_id=interview.outlook_event_id,
-        status=interview.status
+        status=interview.status,
+        mode=interview.mode,
     )
 
 # ============================================
@@ -1152,8 +1153,10 @@ def get_interview_statistics(
     "/log-options",
     dependencies=[Depends(require_resource_permission("interviews", "view"))],
 )
-def get_log_options():
-    """Choices for the Log Interview form (types, platforms, the recommendation scale)."""
+def get_log_options(db: Session = Depends(get_db)):
+    """Choices for the Log Interview form (types, platforms, the recommendation scale), and the scheduling rule that
+    every online interview is recorded (CEO 2026-11-28: mandatory, not a choice)."""
+    from app.services.interview_meeting_service import recording_status
     from app.models.interview_log import MEETING_PLATFORMS
     from app.services.interview_log_service import INTERVIEW_TIMEZONES, INTERVIEW_TYPES, RECOMMENDATIONS
     from app.services.interview_verdict_service import infer_level
@@ -1163,7 +1166,8 @@ def get_log_options():
             "recommendations": list(RECOMMENDATIONS),
             # each round's level (SCREEN / L1 / L2 / OTHER): the form treats a SCREEN round as a screening call,
             # which needs no job (CEO 2026-11-27)
-            "interview_levels": {name: infer_level(name) for name in INTERVIEW_TYPES}}
+            "interview_levels": {name: infer_level(name) for name in INTERVIEW_TYPES},
+            "recording": recording_status(db)}
 
 
 @router.get(
@@ -1378,6 +1382,13 @@ def update_interview(
 
     # Reminders and feedback nudges are read from the row by the interview_reminders job, so a
     # new time or a cancellation needs nothing here; a new time invites the candidate again
+    from app.services.interview_meeting_service import queue_meeting_change
+
+    tenant_id = getattr(user, "tenant_id", None)
+    if interview.status == "Cancelled" and previous_status != "Cancelled":
+        queue_meeting_change(interview, tenant_id, "cancel")  # the candidate keeps no live Teams invite
+    elif interview.start_time != previous_start:
+        queue_meeting_change(interview, tenant_id, "move")
     if interview.start_time != previous_start:
         scheduling.queue_invite(db, interview)
     from app.services.action_emails.interviews import notify_interview_changed

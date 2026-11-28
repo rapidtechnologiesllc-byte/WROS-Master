@@ -236,7 +236,14 @@ def after_member_assigned(db: Session, panel_id: int) -> None:
 
 def schedule_interview(db: Session, user: Users, *, panel_id: int, candidate_id: str, start: datetime,
                        end: datetime, meeting_link: Optional[str] = None, outlook_event_id: Optional[str] = None,
-                       status: str = "Scheduled") -> Interview:
+                       status: str = "Scheduled", mode: Optional[str] = "ONLINE") -> Interview:
+    """mode ONLINE (default: a recorded Teams meeting is created after commit), IN_PERSON or PHONE."""
+    from app.services.interview_meeting_service import normalize_mode
+
+    try:
+        mode = normalize_mode(mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     panel = visible_panel_or_404(db, user, panel_id)
     candidate = ensure_candidate_visible(db, candidate_id, user)
     if panel.candidate_id != candidate.candidateID:
@@ -251,7 +258,7 @@ def schedule_interview(db: Session, user: Users, *, panel_id: int, candidate_id:
     if end <= start:
         raise HTTPException(status_code=400, detail="End time must be after start time")
     interview = Interview(panel_id=panel.id, candidate_id=candidate.candidateID, start_time=start, end_time=end,
-                          meeting_link=meeting_link, outlook_event_id=outlook_event_id, status=status)
+                          meeting_link=meeting_link, outlook_event_id=outlook_event_id, status=status, mode=mode)
     db.add(interview)
     db.flush()
     return interview
@@ -273,6 +280,9 @@ def after_commit(db: Session, interview: Interview, panel: InterviewPanel) -> No
     }, candidate.tenant_id if candidate else None)
     notify(interview.candidate_id, "interview_scheduled", interview.id, candidate.tenant_id if candidate else None)
     sync_pending_feedback_tasks_for_interview(db, interview)
+    from app.services.interview_meeting_service import queue_meeting
+
+    queue_meeting(interview, candidate.tenant_id if candidate else None)  # before the invite: it waits for the link
     queue_invite(db, interview)
 
 
@@ -356,7 +366,8 @@ def record_outlook_meeting(db: Session, candidate: Candidate, organizer: Users, 
     db.flush()
     db.add_all(PanelMember(panel_id=panel.id, interviewer_id=m) for m in members)
     interview = Interview(panel_id=panel.id, candidate_id=candidate.candidateID, start_time=start, end_time=end,
-                          meeting_link=meeting_link, outlook_event_id=outlook_ref, status="Scheduled")
+                          meeting_link=meeting_link, outlook_event_id=outlook_ref, status="Scheduled",
+                          mode="ONLINE" if meeting_link else None)  # Outlook's own meeting: never a second one
     db.add(interview)
     db.flush()
     from app.models.candidate_history import CandidateHistory
