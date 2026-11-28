@@ -81,7 +81,7 @@ def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional
                                               round_name="Screening call", level=None)
             scheduling.assign_member(db, recruiter, panel_id=created.panel.id, interviewer_id=recruiter.UserID)
             interview = scheduling.schedule_interview(db, recruiter, panel_id=created.panel.id, candidate_id=candidate.candidateID,
-                                                      start=slot[0], end=slot[1])
+                                                      start=slot[0], end=slot[1], mode="ONLINE")
     except HTTPException as exc:
         logger.info(f"[ThunderAutonomy] call for {candidate.candidateID} not booked: {exc.detail}")
         return None

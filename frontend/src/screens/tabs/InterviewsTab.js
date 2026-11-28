@@ -1254,7 +1254,10 @@ function InterviewDetailsModal({ open, onClose, loading, error, interview, flash
                   <DetailRow label="Date" value={formatDate(interview?.start_time)} />
                   <DetailRow label="Time" value={`${formatTime(interview?.start_time)} - ${formatTime(interview?.end_time)}`} />
                   <DetailRow label="Feedback Count" value={interview?.feedback_count ?? 0} />
-                  <DetailRow label="Mode" value={interview?.meeting_link ? "Online Interview" : "Offline / TBD"} />
+                  <DetailRow label="Mode" value={
+                    interview?.mode === "IN_PERSON" ? "In person" : interview?.mode === "PHONE" ? "Phone"
+                      : interview?.meeting_link ? "Online (Teams, recorded)" : interview?.mode === "ONLINE" ? "Online (meeting being set up)"
+                        : "Not recorded"} />
                 </div>
               </div>
 
@@ -1271,6 +1274,9 @@ function InterviewDetailsModal({ open, onClose, loading, error, interview, flash
                       {flashAnalysis.confidence_pct != null ? ` • ${flashAnalysis.confidence_pct}%` : ""}
                     </span>
                   </div>
+                  {flashAnalysis.state_text ? (
+                    <div className="mb-3 text-xs text-amber-900">{flashAnalysis.state_text}</div>
+                  ) : null}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
                     <div className="bg-white rounded p-2">
                       <div className="text-xs text-gray-600">Technical</div>

@@ -114,6 +114,8 @@ class InterviewCreate(BaseModel):
     meeting_link: Optional[str] = None
     outlook_event_id: Optional[str] = None
     status: str = Field(default="Scheduled", description="Status: Scheduled, Completed, Cancelled")
+    # ONLINE: HRMS creates the Teams meeting, recorded and transcribed (required); IN_PERSON; PHONE
+    mode: str = Field(default="ONLINE", description="ONLINE | IN_PERSON | PHONE")
 
 class InterviewUpdate(BaseModel):
     """Schema for updating an interview"""
@@ -135,6 +137,7 @@ class InterviewResponse(BaseModel):
     outlook_event_id: Optional[str] = None
     status: str
     feedback_status: Optional[str] = None # pending, completed, cancelled
+    mode: Optional[str] = None  # ONLINE | IN_PERSON | PHONE; None = booked before modes existed
 
 class InterviewDetailedResponse(BaseModel):
     """Schema for detailed interview response with related data"""

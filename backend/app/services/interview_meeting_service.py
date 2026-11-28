@@ -1,0 +1,276 @@
+"""Every ONLINE interview gets one recorded Teams meeting (CEO 2026-11-28: "schedule interview is working, if it being
+recorded and if transcript is being analyzed and a decision is showing on every interview").
+
+Before this, only the candidate screen's "Online" path made a Teams meeting; Thunder's screening calls and Flash's
+interviews had none, so nothing could be recorded. Now:
+- every path books with a mode (ONLINE | IN_PERSON | PHONE); after the interview commits, after_commit queues
+  INTERVIEW_MEETING_TASK (never Graph calls inside a request, a Flash tick or Thunder's reply handling)
+- the handler creates the meeting from the service mailbox (settings.THUNDER_MAILBOX, which the transcript job also
+  looks under), with a Graph transactionId per interview so a retry or a concurrent run never makes a second event,
+  stores the link at once, then switches on automatic recording and transcription
+- the invitation email waits (DeliveryDeferred) while the meeting is being made, so it carries the link
+- attendees: the candidate only when the candidate may be emailed; panel members at a client's domain are never
+  invited directly (client contact confidentiality: they need the account manager's approval) and history says so
+
+Phalanx: this is Flash (Position 1) work, queued as interview_meeting_flash. Flash's neighbour, the transcript job,
+depends on it: a meeting that can't be made is written to the candidate's history and retried hourly.
+Timeouts: every Graph call is bounded (GRAPH_TIMEOUT_SECONDS); the handler is time-bounded by the queue.
+"""
+import logging
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
+
+import requests
+from sqlalchemy.orm import Session
+
+from app.models.candidate import Candidate
+from app.models.user import Interview, PanelMember, Users
+
+logger = logging.getLogger(__name__)
+
+MODES = ("ONLINE", "IN_PERSON", "PHONE")
+INTERVIEW_MEETING_TASK = "interview_meeting_flash"
+GRAPH = "https://graph.microsoft.com/v1.0"
+GRAPH_TIMEOUT_SECONDS = 20
+TIMEOUT_SECONDS = 60  # the handler: two Graph calls and the database
+
+
+class MeetingNotCreated(RuntimeError):
+    """Retryable: Graph refused or failed; the interview stands, history says so, the job retries."""
+
+
+def normalize_mode(mode: Optional[str]) -> Optional[str]:
+    if mode is None or mode == "":
+        return None
+    value = str(mode).strip().upper().replace("-", "_").replace(" ", "_")
+    value = {"FACETOFACE": "IN_PERSON", "FACE_TO_FACE": "IN_PERSON", "INPERSON": "IN_PERSON", "TEAMS": "ONLINE",
+             "VIDEO": "ONLINE", "CALL": "PHONE"}.get(value, value)
+    if value not in MODES:
+        raise ValueError(f"Interview mode must be one of {', '.join(MODES)}")
+    return value
+
+
+def needs_meeting(interview: Interview) -> bool:
+    return (interview.mode == "ONLINE" and interview.status == "Scheduled" and not interview.meeting_link
+            and not interview.outlook_event_id)
+
+
+def queue_meeting(interview: Interview, tenant_id: Optional[int]) -> bool:
+    """Queue the meeting for an ONLINE interview that has none (once per interview and start time)."""
+    if not needs_meeting(interview):
+        return False
+    from app.services.thunder_mail.cadence_service import enqueue_once
+
+    return enqueue_once(INTERVIEW_MEETING_TASK, f"interview-meeting:{interview.id}:{interview.start_time:%Y%m%dT%H%M}",
+                        {"interview_id": interview.id}, tenant_id)
+
+
+def attendees(db: Session, interview: Interview) -> Tuple[List[str], List[str], str]:
+    """(invited, held back, why): the candidate when they may be emailed; internal panel members; never an address at a
+    client's domain (those need approval)."""
+    from app.core.mail_domains import domain_of, own_domains
+    from app.services.candidate_contact_policy import can_receive_transactional
+    from app.services.client_email_log_service import match_clients
+
+    invited, held, notes = [], [], []
+    candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
+    allowed, reason = can_receive_transactional(db, candidate) if candidate is not None else (False, "no candidate")
+    if allowed and candidate.candidateEmail:
+        invited.append(candidate.candidateEmail)
+    else:
+        notes.append(f"the candidate is not invited ({reason})")
+    ours = own_domains(db, candidate.tenant_id if candidate is not None else None)
+    panel = [e for (e,) in db.query(Users.UserEmail).join(PanelMember, PanelMember.interviewer_id == Users.UserID)
+             .filter(PanelMember.panel_id == interview.panel_id) if e]
+    for email in dict.fromkeys(panel):
+        if domain_of(email) not in ours and match_clients(db, [email]):
+            held.append(email)
+        else:
+            invited.append(email)
+    if held:
+        notes.append(f"{len(held)} client interviewer(s) not invited directly: client contacts need the account "
+                     "manager's approval")
+    return invited, held, "; ".join(notes)
+
+
+def _history(db: Session, interview: Interview, note: str) -> None:
+    from app.models.candidate_history import CandidateHistory
+
+    db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Meeting", interview_id=interview.id,
+                            event_at=datetime.utcnow(), note=note[:1900]))
+
+
+def _event_payload(db: Session, interview: Interview, invited: List[str]) -> Dict:
+    from app.services.interview_transcript_service import _job_and_candidate
+
+    job, candidate = _job_and_candidate(db, interview)
+    name = " ".join(p for p in (getattr(candidate, "candidateFirstName", None), getattr(candidate, "candidateLastName", None)) if p)
+    role = job.jobTitle if job is not None else "Interview"
+    return {
+        "subject": f"Interview: {name or 'candidate'} | {role}",
+        "body": {"contentType": "HTML", "content": "<p>Interview booked in HRMS. It is recorded and transcribed.</p>"},
+        "start": {"dateTime": interview.start_time.isoformat(), "timeZone": "UTC"},
+        "end": {"dateTime": interview.end_time.isoformat(), "timeZone": "UTC"},
+        "attendees": [{"emailAddress": {"address": a}, "type": "required"} for a in invited],
+        "isOnlineMeeting": True,
+        "onlineMeetingProvider": "teamsForBusiness",
+        "allowNewTimeProposals": False,
+        "transactionId": f"wros-interview-{interview.id}",
+    }
+
+
+def ensure_online_meeting(db: Session, interview_id: int, *, http=requests, token: Optional[str] = None) -> Optional[str]:
+    """Create the interview's Teams meeting if it still needs one. Idempotent (row lock + Graph transactionId).
+    Returns the join link (None when nothing was needed). Commits. Raises MeetingNotCreated (retryable)."""
+    from app.core.config import settings
+    from app.services.interview_transcript_service import TranscriptAccessDenied, _token, prepare_meeting
+
+    interview = db.query(Interview).filter(Interview.id == interview_id).with_for_update().first()
+    if interview is None or not needs_meeting(interview):
+        db.commit()  # nothing changed: releases the row lock
+        return None
+    invited, held, why = attendees(db, interview)
+    headers = {"Authorization": f"Bearer {token or _token()}", "Content-Type": "application/json"}
+    mailbox = settings.THUNDER_MAILBOX
+    try:
+        response = http.post(f"{GRAPH}/users/{mailbox}/events?sendUpdates=all", headers=headers,
+                             json=_event_payload(db, interview, invited), timeout=GRAPH_TIMEOUT_SECONDS)
+    except requests.RequestException as exc:
+        db.commit()  # nothing changed: releases the row lock
+        raise MeetingNotCreated(f"Microsoft Graph did not answer: {exc}") from exc
+    if response.status_code >= 300:
+        code = ""
+        try:
+            code = (response.json().get("error") or {}).get("code") or ""
+        except ValueError:
+            pass
+        _history(db, interview, f"The Teams meeting could not be created (Microsoft {response.status_code} {code}). "
+                                "It is retried every hour; until then add the link to the interview by hand.")
+        db.commit()
+        raise MeetingNotCreated(f"Graph refused the meeting: {response.status_code} {code}")
+    event = response.json()
+    interview.outlook_event_id = event.get("id")
+    interview.meeting_link = (event.get("onlineMeeting") or {}).get("joinUrl")
+    _history(db, interview, "Teams meeting created; it is recorded and transcribed." + (f" Note: {why}." if why else ""))
+    db.commit()  # the link is kept before anything else can fail
+    if interview.meeting_link:
+        try:
+            prepare_meeting([mailbox], interview.meeting_link, http=http, token=token or headers["Authorization"][7:])
+        except TranscriptAccessDenied as exc:
+            logger.error(f"[InterviewMeeting] recording not switched on for interview {interview.id}: {exc}")
+    return interview.meeting_link
+
+
+def queue_meeting_change(interview: Interview, tenant_id: Optional[int], action: str) -> bool:
+    """A rescheduled ("move") or cancelled ("cancel") interview's Teams event follows it (queued, never in the request)."""
+    if not interview.outlook_event_id or action not in ("move", "cancel"):
+        return False
+    from app.services.thunder_mail.cadence_service import enqueue_once
+
+    stamp = f"{interview.start_time:%Y%m%dT%H%M}" if action == "move" else "x"
+    return enqueue_once(INTERVIEW_MEETING_TASK, f"interview-meeting-{action}:{interview.id}:{stamp}",
+                        {"interview_id": interview.id, "action": action}, tenant_id)
+
+
+def change_meeting(db: Session, interview_id: int, action: str, *, http=requests, token: Optional[str] = None) -> str:
+    """Move or cancel the HRMS mailbox's event for this interview. An event that is not the mailbox's (a meeting set
+    up in someone's own Outlook) is left alone (404). Exchange tells the attendees itself."""
+    from urllib.parse import quote
+
+    from app.core.config import settings
+    from app.services.interview_transcript_service import _token
+
+    interview = db.get(Interview, interview_id)
+    if interview is None or not interview.outlook_event_id:
+        return "no event"
+    url = f"{GRAPH}/users/{quote(settings.THUNDER_MAILBOX)}/events/{quote(interview.outlook_event_id, safe='')}"
+    headers = {"Authorization": f"Bearer {token or _token()}", "Content-Type": "application/json"}
+    try:
+        if action == "cancel":
+            response = http.post(f"{url}/cancel", headers=headers, timeout=GRAPH_TIMEOUT_SECONDS,
+                                 json={"comment": "This interview was cancelled."})
+        else:
+            response = http.patch(url, headers=headers, timeout=GRAPH_TIMEOUT_SECONDS, json={
+                "start": {"dateTime": interview.start_time.isoformat(), "timeZone": "UTC"},
+                "end": {"dateTime": interview.end_time.isoformat(), "timeZone": "UTC"}})
+    except requests.RequestException as exc:
+        raise MeetingNotCreated(f"Microsoft Graph did not answer: {exc}") from exc
+    if response.status_code == 404:
+        return "not ours"
+    if response.status_code >= 300:
+        raise MeetingNotCreated(f"Graph refused to {action} the meeting: {response.status_code}")
+    _history(db, interview, "Teams meeting cancelled." if action == "cancel" else "Teams meeting moved to the new time.")
+    db.commit()
+    return action
+
+
+class InterviewMeetingHandler:
+    TIMEOUT_SECONDS = TIMEOUT_SECONDS
+    MAX_RETRIES = 6
+
+    @staticmethod
+    def process(message, db: Session, **_kwargs) -> Dict:
+        from app.services.delivery_errors import DeliveryDeferred
+        from app.services.interview_slot_service import graph_enabled
+
+        interview_id = (message.payload or {}).get("interview_id")
+        if not interview_id:
+            raise ValueError("interview_meeting_flash needs interview_id")
+        if not graph_enabled():
+            raise DeliveryDeferred("Microsoft Graph is not configured: the Teams meeting waits")
+        action = (message.payload or {}).get("action") or "create"
+        try:
+            if action in ("move", "cancel"):
+                return {"interview_id": interview_id, "action": change_meeting(db, int(interview_id), action)}
+            link = ensure_online_meeting(db, int(interview_id))
+        except MeetingNotCreated as exc:
+            raise RuntimeError(str(exc)) from exc  # retryable
+        return {"interview_id": interview_id, "meeting": bool(link)}
+
+
+def meeting_pending(db: Session, interview: Interview) -> bool:
+    """The invitation should wait: an ONLINE interview whose meeting is still being made (only when HRMS can make
+    meetings at all: without Microsoft Graph nothing is coming, so it never waits)."""
+    from app.services.interview_slot_service import graph_enabled
+
+    return needs_meeting(interview) and graph_enabled()
+
+
+RECORDING_REQUIRED = True  # CEO 2026-11-28: every online interview is recorded and transcribed; not a setting to turn off
+GRANT_STEPS = ("A Microsoft 365 administrator grants the HRMS app the application permissions "
+               "OnlineMeetings.ReadWrite.All and OnlineMeetingTranscript.Read.All (with admin consent), and a Teams "
+               "application access policy for the app on the HRMS mailbox (New-CsApplicationAccessPolicy, "
+               "Grant-CsApplicationAccessPolicy). The mailbox needs a Teams licence.")
+
+
+def probe_recording_access(*, http=requests, token: Optional[str] = None) -> Optional[str]:
+    """None when Microsoft lets HRMS manage the HRMS mailbox's Teams meetings (recording, transcripts); otherwise
+    what refused it."""
+    from urllib.parse import quote
+
+    from app.core.config import settings
+    from app.services.interview_transcript_service import _token
+
+    headers = {"Authorization": f"Bearer {token or _token()}"}
+    user = http.get(f"{GRAPH}/users/{quote(settings.THUNDER_MAILBOX)}?$select=id", headers=headers, timeout=GRAPH_TIMEOUT_SECONDS)
+    if user.status_code != 200:
+        return f"the HRMS mailbox was not found in Microsoft 365 ({user.status_code})"
+    probe = http.get(f"{GRAPH}/users/{user.json()['id']}/onlineMeetings", headers=headers, timeout=GRAPH_TIMEOUT_SECONDS,
+                     params={"$filter": "JoinWebUrl eq 'https://teams.microsoft.com/l/meetup-join/probe'"})
+    if probe.status_code in (401, 403):
+        return (f"Microsoft refused access to Teams meetings ({probe.status_code}): the HRMS app needs the "
+                "OnlineMeetings and transcript permissions and a Teams application access policy")
+    return None
+
+
+def recording_status(db: Session) -> Dict:
+    """For the scheduling screens: recording is required; whether Microsoft currently allows it (from the hourly job)."""
+    from app.models.scheduled_job_run import ScheduledJobRun
+
+    run = db.query(ScheduledJobRun).filter(ScheduledJobRun.name == "interview_transcripts").first()
+    result = (run.last_result or {}) if run is not None else {}
+    problem = result.get("blocked")
+    checked = "blocked" in result
+    return {"required": RECORDING_REQUIRED, "ready": (not problem) if checked else None, "problem": problem,
+            "how_to_fix": GRANT_STEPS if problem else None,
+            "checked_at": run.last_finished_at.isoformat() if run is not None and run.last_finished_at else None}

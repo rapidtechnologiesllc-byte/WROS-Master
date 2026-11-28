@@ -493,7 +493,8 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
                                               level=level)
             scheduling.assign_member(db, user, panel_id=created.panel.id, interviewer_id=interviewer.UserID)
             interview = scheduling.schedule_interview(db, user, panel_id=created.panel.id,
-                                                      candidate_id=track.candidate_id, start=start, end=end)
+                                                      candidate_id=track.candidate_id, start=start, end=end,
+                                                      mode="ONLINE")
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         _track_status(db, mission, track, "SKIPPED", f"Could not schedule {name}'s {level} for {label}: {detail}",
@@ -506,15 +507,13 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
     track.feedback_chases, track.last_chased_at = 0, None
     if candidate is not None and not candidate.job_id:
         candidate.job_id = job.jobID
-    _create_calendar_event(db, interview, interviewer, candidate, label, level, graph_event_call)
     _unblock(db, mission, job)
     mission.last_progress_at = now
     requester = db.query(Users).filter(Users.UserID == mission.requested_by_user_id).first()
     _track_status(db, mission, track, "SCHEDULED",
                   f"{label}: scheduled {level} for {name} with {_person(interviewer)} on "
                   f"{_local(start, requester.timezone if requester else None)}.")
-    link_note = "" if interview.meeting_link else (" There is no meeting link yet: add it to the interview -- the "
-                                                    "candidate was told it follows.")
+    link_note = " The recorded Teams meeting invite comes from the HRMS mailbox."  # interview_meeting_service
     _tell(db, mission, interviewer.UserID,
           f"You're interviewing {name} for {label} ({level} {LEVEL_LABELS.get(level, '')}) on "
           f"{_local(start, interviewer.timezone)}. Your feedback task is in My Tasks.{link_note}", "interviewer")
@@ -524,29 +523,6 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
     _complete_scheduling_tasks(db, track.candidate_id, level)
     db.flush()
     return True
-
-
-def _create_calendar_event(db: Session, interview: Interview, interviewer: Users, candidate: Optional[Candidate],
-                           label: str, level: str, call: Optional[Callable]) -> None:
-    """Put the interview in the interviewer's Outlook calendar when Graph is on (or a call is
-    injected). A failure is logged: the interview stands, the interviewer's task still asks for
-    the link."""
-    from app.services.interview_slot_service import graph_enabled
-
-    if call is None:
-        if not graph_enabled():
-            return
-        from app.services.interview_confirmation_service import _default_graph_create_event_call as call
-    tz_name = interviewer.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE
-    start = interview.start_time.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz_name))
-    end = interview.end_time.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz_name))
-    try:
-        interview.outlook_event_id = call(interviewer.UserEmail, f"{level} interview: {candidate_label(candidate)} -- {label}",
-                                          start.replace(tzinfo=None).isoformat(), end.replace(tzinfo=None).isoformat(),
-                                          tz_name, f"{level} interview for {label}, scheduled by Flash.",
-                                          [interviewer.UserEmail])
-    except Exception as exc:
-        logger.error(f"[FlashMission] Outlook event for interview {interview.id} failed: {exc}", exc_info=True)
 
 
 def _complete_scheduling_tasks(db: Session, candidate_id: str, level: str) -> None:

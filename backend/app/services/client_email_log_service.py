@@ -42,17 +42,25 @@ def _addresses(recipients: Optional[List[Dict]]) -> List[str]:
             for r in recipients or [] if (r.get("emailAddress") or {}).get("address")]
 
 
-def match_clients(db: Session, addresses: Iterable[str]) -> List[Client]:
-    """The clients these external addresses belong to, by contact email, then by website domain."""
+def match_clients(db: Session, addresses: Iterable[str], tenant_id: Optional[int] = None) -> List[Client]:
+    """The clients these external addresses belong to, by contact email, then by website domain. Within one tenant
+    when it is known; an unknown tenant matches every tenant (fails closed: the stricter answer). A public mail
+    domain (gmail, outlook, ...) never identifies a client."""
+    from app.core.mail_domains import GENERIC_DOMAINS
+
     addresses = {a.lower() for a in addresses if a and "@" in a}
     if not addresses:
         return []
     found: Dict[str, Client] = {}
-    for client in (db.query(Client).join(ClientContact, ClientContact.client_id == Client.id)
-                   .filter(func.lower(ClientContact.email).in_(addresses)).all()):
+    by_contact = (db.query(Client).join(ClientContact, ClientContact.client_id == Client.id)
+                  .filter(func.lower(ClientContact.email).in_(addresses)))
+    by_site = db.query(Client).filter(Client.website.isnot(None))
+    if tenant_id is not None:
+        by_contact, by_site = by_contact.filter(Client.tenant_id == tenant_id), by_site.filter(Client.tenant_id == tenant_id)
+    for client in by_contact.all():
         found[client.id] = client
-    domains = {a.split("@", 1)[1] for a in addresses}
-    for client in db.query(Client).filter(Client.website.isnot(None)).all():
+    domains = {a.split("@", 1)[1] for a in addresses} - GENERIC_DOMAINS
+    for client in by_site.all():
         if _domain(client.website) in domains:
             found[client.id] = client
     return list(found.values())

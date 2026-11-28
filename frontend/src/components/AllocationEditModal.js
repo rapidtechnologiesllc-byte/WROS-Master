@@ -116,7 +116,8 @@ export default function AllocationEditModal({ allocation, mode = "edit", onClose
   const [rateCurrencies, setRateCurrencies] = useState([agreed.currency]);
   const [rateBases, setRateBases] = useState([agreed.basis]);
   const [role, setRole] = useState(allocation.role || "");
-  const [approverEmail, setApproverEmail] = useState(allocation.timesheet_approver_email || "");
+  const initialApprover = (allocation.timesheet_approver_contact_id ? `contact:${allocation.timesheet_approver_contact_id}` : allocation.timesheet_approver_email || "");
+  const [approverEmail, setApproverEmail] = useState(initialApprover);
   const [workOrderId, setWorkOrderId] = useState(allocation.work_order_id || "");
   const [approverContacts, setApproverContacts] = useState([]);
   const [workOrders, setWorkOrders] = useState([]);
@@ -139,7 +140,7 @@ export default function AllocationEditModal({ allocation, mode = "edit", onClose
     billable: billable === "yes",
     startDate: effectiveFrom || undefined,
   }, active);
-  const billingChanged = approverEmail !== (allocation.timesheet_approver_email || "")
+  const billingChanged = approverEmail !== initialApprover
     || workOrderId !== (allocation.work_order_id || "");
 
   // the same pick lists Add Allocation uses: rate currencies and periods, the client's timesheet
@@ -253,7 +254,7 @@ export default function AllocationEditModal({ allocation, mode = "edit", onClose
               {mode !== "extend" && (approverContacts.length ? (
                 <Select label="Client timesheet approver" value={approverEmail} onChange={setApproverEmail}
                   options={[{ value: "", label: "None" },
-                    ...approverContacts.map((c) => ({ value: c.email.toLowerCase(), label: `${c.name} (${c.email})` }))]} />
+                    ...approverContacts.map((c) => ({ value: `contact:${c.id}`, label: `${c.name} (${c.email})` }))]} />
               ) : (
                 <Input label="Client timesheet approver email" value={approverEmail} onChange={setApproverEmail}
                   placeholder="optional" />

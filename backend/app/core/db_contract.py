@@ -2012,6 +2012,9 @@ def _apply_schema_migrations(db: Session):
                             f"ALTER TABLE app_schema.api_keys_config ALTER COLUMN {column} TYPE VARCHAR(512)",
                             lock_timeout=True)
 
+    # how an interview happens (CEO 2026-11-28): ONLINE interviews get a recorded Teams meeting; NULL = legacy
+    _migration_step(db, "interviews.mode",
+                    "ALTER TABLE IF EXISTS app_schema.interviews ADD COLUMN IF NOT EXISTS mode VARCHAR(20) NULL")
     # Employee import + billable (CEO 2026-10-22): every existing employee stays billable until set
     _migration_step(db, "employees.is_billable",
                     "ALTER TABLE IF EXISTS app_schema.employees "

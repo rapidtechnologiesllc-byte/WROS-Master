@@ -510,6 +510,12 @@ function ClientContactsPanel({ clientId, contacts, loading, error, onContactAdde
               <div className="mt-0.5 text-xs text-gray-500">
                 {c.email}{c.phone ? ` · ${c.phone}` : ""}
               </div>
+              {c.details_visible === false ? (
+                <div className="mt-0.5 text-xs text-gray-400">
+                  Contact details are visible to the account manager, the client owner, the business unit's Partner
+                  and the CEO.
+                </div>
+              ) : null}
             </div>
           ))}
         </div>

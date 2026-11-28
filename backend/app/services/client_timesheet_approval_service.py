@@ -129,8 +129,8 @@ def validate_approver_email(db: Session, client: Client, email: Optional[str]) -
         ClientContact.is_active.is_(True)).all() if c.email]
     if approvers and email not in approvers:
         raise ClientApprovalError(
-            f"{email} is not one of {client.company_name}'s timesheet approver contacts ({', '.join(sorted(approvers))}). "
-            "Pick one of them, or add this person as a TIMESHEET_APPROVER contact on the client first.")
+            f"{email} is not one of {client.company_name}'s timesheet approver contacts. Pick one of them, or "
+            "ask the account manager to add this person as a TIMESHEET_APPROVER contact on the client first.")
     return email
 
 
@@ -452,15 +452,18 @@ def status_view(db: Session, timesheet: Timesheet) -> Optional[Dict]:
         return None
     recorder = db.get(Users, request.recorded_by_user_id) if request is not None and request.recorded_by_user_id else None
     allocation = _allocation(db, timesheet)
+    from app.services.client_contact_access import client_of, for_viewer
+
+    client = client_of(db, allocation.client_id) if allocation is not None else None
     return {
         "required": required,
         "status": timesheet.client_approval_status,
-        "approver_email": timesheet.client_approver_email,
-        "placement_approver_email": allocation.timesheet_approver_email if allocation is not None else None,
+        "approver_email": for_viewer(db, timesheet.client_approver_email, client),
+        "placement_approver_email": for_viewer(db, allocation.timesheet_approver_email, client) if allocation is not None else None,
         "approved_at": timesheet.client_approved_at.isoformat() if timesheet.client_approved_at else None,
         "request": None if request is None else {
             "id": request.id, "decision": request.decision, "method": request.method,
-            "approver_email": request.approver_email,
+            "approver_email": for_viewer(db, request.approver_email, client),
             "emailed_at": request.emailed_at.isoformat() if request.emailed_at else None,
             "expires_at": request.expires_at.isoformat() if request.expires_at else None,
             "decided_at": request.decided_at.isoformat() if request.decided_at else None,

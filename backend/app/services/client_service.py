@@ -178,7 +178,7 @@ def add_client_contact(
         ClientContact.client_id == client.id, ClientContact.email == email,
     ).first()
     if existing:
-        raise DuplicateClientError(f"A contact with email {email!r} already exists for this client.")
+        raise DuplicateClientError("A contact with this email already exists for this client.")
 
     contact = ClientContact(
         client_id=client.id, tenant_id=client.tenant_id, role_type=role_type,

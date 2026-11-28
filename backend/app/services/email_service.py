@@ -2,6 +2,7 @@ import base64
 import requests
 import os
 from typing import List, Optional, Dict, Any
+from urllib.parse import quote
 from fastapi import HTTPException
 from app.core.config import settings
 from app.core.graph_auth import get_graph_token
@@ -530,8 +531,13 @@ class EmailService:
         extra_notes: str = "",
         timezone: str = "Asia/Kolkata",
         create_teams_event: bool = True,
+        existing_join_url: Optional[str] = None,
+        existing_event_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
+        existing_join_url: the interview already has its recorded Teams meeting (interview_meeting_service), so no
+        second event is created; the email carries that link.
+
         Full interview invitation flow:
         1. Create a Teams calendar event via Graph (organiser = service mailbox).
         2. Send a styled HTML email invitation to the candidate (+ interviewers as CC).
@@ -564,11 +570,11 @@ class EmailService:
                 "attendees": attendees_payload,
             }
 
-            join_url = None
-            event_id = None
+            join_url = existing_join_url
+            event_id = existing_event_id
             web_link = None
 
-            if create_teams_event:
+            if create_teams_event and not existing_join_url:
                 event_payload["isOnlineMeeting"] = True
                 event_payload["onlineMeetingProvider"] = "teamsForBusiness"
 
@@ -704,7 +710,7 @@ class EmailService:
             if outlook_event_id:
                 delete_url = (
                     f"https://graph.microsoft.com/v1.0/users/{cls.SERVICE_EMAIL}"
-                    f"/events/{outlook_event_id}"
+                    f"/events/{quote(outlook_event_id, safe='')}"  # Graph ids hold '/' and '=': encoded
                 )
                 headers = {
                     "Authorization": f"Bearer {token}",

@@ -48,6 +48,7 @@ from app.services.work_order_service import (
     resume_work_order,
     update_work_order,
 )
+from app.services.client_contact_access import for_viewer
 
 router = APIRouter(prefix="/work-orders", tags=["work_orders"])
 
@@ -70,7 +71,7 @@ def _to_item(db: Session, wo: WorkOrder) -> WorkOrderItem:
         pay_rate_usd_cents=wo.pay_rate_usd_cents,
         start_date=wo.start_date,
         end_date=wo.end_date,
-        invoicing_contact_email=wo.invoicing_contact_email,
+        invoicing_contact_email=for_viewer(db, wo.invoicing_contact_email, client),
         invoicing_contact_name=wo.invoicing_contact_name,
         status=wo.status,
         placement_count=placements,

@@ -270,7 +270,7 @@ export default function AllocationForm({ presetEmployeeId, presetProjectId, onCa
             value={approverEmail}
             onChange={setApproverEmail}
             options={[{ value: "", label: "None" },
-              ...approverContacts.map((c) => ({ value: c.email.toLowerCase(), label: `${c.name} (${c.email})` }))]}
+              ...approverContacts.map((c) => ({ value: `contact:${c.id}`, label: `${c.name} (${c.email})` }))]}
           />
         ) : (
           <Input label="Client timesheet approver email" value={approverEmail} onChange={setApproverEmail}

@@ -208,7 +208,7 @@ def teams_transcript_check() -> int:
                         line += (f" recordAutomatically={meetings[0].get('recordAutomatically')}"
                                  f" allowTranscription={meetings[0].get('allowTranscription')}")
                     if interview.outlook_event_id and role == "service mailbox":
-                        event = requests.get(f"{graph}/users/{uid}/events/{interview.outlook_event_id}?$select=isOnlineMeeting",
+                        event = requests.get(f"{graph}/users/{uid}/events/{quote(interview.outlook_event_id, safe='')}?$select=isOnlineMeeting",
                                              headers=headers, timeout=timeout)
                         line += f" calendar_event={event.status_code} {_graph_code(event)}"
                 say(line)

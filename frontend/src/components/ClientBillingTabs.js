@@ -16,11 +16,12 @@ function ErrorLine({ text }) {
 }
 
 function PlacementRow({ placement, approverOptions, poOptions, onSaved }) {
-  const [approver, setApprover] = useState(placement.timesheet_approver_email || "");
+  const initialApprover = (placement.timesheet_approver_contact_id ? `contact:${placement.timesheet_approver_contact_id}` : placement.timesheet_approver_email || "");
+  const [approver, setApprover] = useState(initialApprover);
   const [po, setPo] = useState(placement.work_order_id || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const dirty = approver !== (placement.timesheet_approver_email || "") || po !== (placement.work_order_id || "");
+  const dirty = approver !== initialApprover || po !== (placement.work_order_id || "");
 
   const save = async () => {
     setBusy(true);
@@ -107,7 +108,7 @@ export function BillingSetupPanel({ client, contacts, onClientChanged }) {
 
   const approverOptions = useMemo(() => (contacts || [])
     .filter((c) => c.role_type === "TIMESHEET_APPROVER")
-    .map((c) => ({ value: c.email.toLowerCase(), label: `${c.name} (${c.email})` })), [contacts]);
+    .map((c) => ({ value: `contact:${c.id}`, label: `${c.name} (${c.email})` })), [contacts]);
   const poOptions = useMemo(() => workOrders
     .filter((w) => w.status !== "ENDED")
     .map((w) => ({ value: w.id, label: `${w.po_number}${w.end_date ? ` (ends ${w.end_date})` : ""}` })), [workOrders]);

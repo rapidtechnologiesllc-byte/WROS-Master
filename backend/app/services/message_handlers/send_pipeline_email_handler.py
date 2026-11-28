@@ -103,6 +103,28 @@ COPY = {
 }
 
 
+MEETING_WAIT_MINUTES = 30  # an invitation waits this long for its Teams link, then says the link follows
+
+
+def _wait_for_meeting(db: Session, row: PipelineEmail, message: Any) -> None:
+    """An ONLINE interview's invitation carries its Teams link: while the meeting is still being made (queued just
+    before the invite) it stays PENDING, for up to MEETING_WAIT_MINUTES."""
+    from datetime import timedelta
+
+    from app.services.delivery_errors import DeliveryDeferred
+    from app.services.interview_meeting_service import meeting_pending
+
+    try:
+        interview, _ = _interview_for(db, row)
+    except Superseded:
+        return
+    queued_at = getattr(message, "created_at", None) or datetime.utcnow()
+    if meeting_pending(db, interview) and datetime.utcnow() - queued_at < timedelta(minutes=MEETING_WAIT_MINUTES):
+        db.rollback()  # release the row lock while waiting
+        raise DeliveryDeferred("waiting for the interview's Teams meeting link",
+                               retry_at=datetime.utcnow() + timedelta(minutes=2))
+
+
 class SendPipelineEmailHandler:
     TIMEOUT_SECONDS = TIMEOUT_SECONDS
     MAX_RETRIES = 6
@@ -127,6 +149,8 @@ class SendPipelineEmailHandler:
             raise ValueError(f"Candidate {row.candidate_id} not found or has no email")
         logger.info(f"[PipelineEmail] handler_start {email_id} kind={row.kind}")
 
+        if row.graph_id is None and row.kind == "INTERVIEW_INVITE":
+            _wait_for_meeting(db, row, message)
         mailbox = mailbox or GraphMailbox(settings.THUNDER_MAILBOX)
         if row.graph_id is None:
             tenant = db.query(Tenant).filter(Tenant.id == candidate.tenant_id).first()

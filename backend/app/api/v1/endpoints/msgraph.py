@@ -520,6 +520,7 @@ def get_my_meetings(
 # ============================================
 
 from app.core.graph_auth import get_graph_token, GraphServiceAuth
+from app.services.client_contact_access import foreign_for_viewer
 
 @router.get(
     "/service/calendar/events/{user_email}",
@@ -598,11 +599,11 @@ def get_user_calendar_events(
                 "isOnlineMeeting": event.get("isOnlineMeeting", False),
                 "onlineMeetingUrl": event.get("onlineMeeting", {}).get("joinUrl") if event.get("onlineMeeting") else None,
                 "organizer": event.get("organizer", {}).get("emailAddress", {}).get("name"),
-                "organizerEmail": event.get("organizer", {}).get("emailAddress", {}).get("address"),
+                "organizerEmail": foreign_for_viewer(db, event.get("organizer", {}).get("emailAddress", {}).get("address")),
                 "attendees": [
                     {
                         "name": attendee.get("emailAddress", {}).get("name"),
-                        "email": attendee.get("emailAddress", {}).get("address"),
+                        "email": foreign_for_viewer(db, attendee.get("emailAddress", {}).get("address")),
                         "status": attendee.get("status", {}).get("response")
                     }
                     for attendee in event.get("attendees", [])

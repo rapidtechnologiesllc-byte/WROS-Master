@@ -346,6 +346,9 @@ class Interview(Base):
     end_time = Column(DateTime)
     meeting_link = Column(Text)
     outlook_event_id = Column(Text)
+    # ONLINE (a Teams meeting HRMS creates, records and transcribes) | IN_PERSON | PHONE; NULL = booked before
+    # 2026-11-28, unknown (CEO 2026-11-28: every interview recorded, analysed and decided)
+    mode = Column(String(20), nullable=True)
  
     status = Column(String(50))  # Scheduled, Completed, Cancelled
 
