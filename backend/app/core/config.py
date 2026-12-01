@@ -457,6 +457,14 @@ class Settings:
     INVOICE_NUMBER_DIGITS: int = int(os.getenv("INVOICE_NUMBER_DIGITS", "6"))
     # AR aging bucket edges in days past due: current, 1-30, 31-60, 61-90, 90+
     AR_AGING_BUCKET_DAYS: str = os.getenv("AR_AGING_BUCKET_DAYS", "30,60,90")
+    # payment reminders to the client at these days past due (each held for the account manager's approval)
+    AR_REMINDER_DAYS: str = os.getenv("AR_REMINDER_DAYS", "15,30,45")
+    # a requisition hiring more than this many also needs the business unit's Partner (CEO D1)
+    REQUISITION_PARTNER_HEADCOUNT: int = int(os.getenv("REQUISITION_PARTNER_HEADCOUNT", "3"))
+    # Recruitment vs Workforce: sourcing only on open requisitions, allocations onto a client role only from a placed
+    # submission. Off until the PR 3 migration has given every client role its requisition (on before then, it would
+    # stop recruiting for today's client roles)
+    REQUISITION_RULES_ENABLED: bool = os.getenv("REQUISITION_RULES_ENABLED", "false").lower() == "true"
 
     # Background jobs (app/core/scheduled_jobs.py): comma-separated names. Unset = every
     # registered job (all internal: drafts, staff reminders, AR tasks, metrics); set it to ""

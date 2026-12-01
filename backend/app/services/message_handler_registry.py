@@ -168,7 +168,9 @@ def _initialize_default_handlers():
     try:
         from app.services.message_handlers.send_invoice_email_handler import SendInvoiceEmailHandler
         MessageHandlerRegistry.register("send_invoice_email", SendInvoiceEmailHandler.process)
-        logger.info("[Registry] Registered send_invoice_email handler")
+        from app.services.message_handlers.send_payment_reminder_handler import TASK_NAME, SendPaymentReminderHandler
+        MessageHandlerRegistry.register(TASK_NAME, SendPaymentReminderHandler.process)
+        logger.info("[Registry] Registered send_invoice_email and send_payment_reminder handlers")
     except Exception as e:
         logger.error(f"[Registry] CRITICAL: Failed to register send_invoice_email handler: {e}", exc_info=True)
 

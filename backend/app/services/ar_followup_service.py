@@ -157,6 +157,35 @@ def trigger_ar_follow_up(db: Session, invoice: Invoice) -> Task:
 
     return task
 
+def due_reminder_step(days_past_due: int) -> Optional[int]:
+    """The latest reminder step (settings.AR_REMINDER_DAYS) this many days past due has reached, or None."""
+    from app.core.config import settings
+
+    steps = sorted(int(d) for d in settings.AR_REMINDER_DAYS.split(",") if d.strip())
+    reached = [s for s in steps if days_past_due >= s]
+    return reached[-1] if reached else None
+
+
+def queue_payment_reminder(db: Session, invoice: Invoice, now: Optional[datetime] = None) -> Optional[int]:
+    """Queue the payment reminder for the step this invoice has reached, once per (invoice, step). Only the latest
+    step reached is queued (an invoice first seen at 50 days gets the 45-day reminder, not three). Returns the step
+    queued, or None. The caller commits."""
+    from app.models.invoice_reminder import InvoiceReminder
+    from app.services.message_handlers.send_payment_reminder_handler import TASK_NAME
+    from app.services.thunder_mail.cadence_service import enqueue_once
+
+    if invoice.due_date is None:
+        return None
+    step = due_reminder_step(((now or datetime.utcnow()).date() - invoice.due_date).days)
+    if step is None or db.get(InvoiceReminder, (invoice.id, step)) is not None:
+        return None
+    db.add(InvoiceReminder(invoice_id=invoice.id, days_past_due=step, tenant_id=invoice.tenant_id))
+    db.flush()
+    enqueue_once(TASK_NAME, f"payment-reminder:{invoice.id}:{step}",
+                 {"invoice_id": invoice.id, "days_past_due": step, "tenant_id": invoice.tenant_id}, invoice.tenant_id)
+    return step
+
+
 def run_ar_follow_up_job(db: Session) -> dict:
     """Scheduler wrapper, 2026-08-06 -- this logic existed and was fully
     tested (scan_overdue_invoices/trigger_ar_follow_up) but was never
@@ -167,13 +196,15 @@ def run_ar_follow_up_job(db: Session) -> dict:
     the invoice's own tenant_id. Idempotent (trigger_ar_follow_up returns
     the existing open Task rather than duplicating), safe to re-run on
     every scheduler tick."""
-    processed, failed = 0, []
+    processed, reminders, failed = 0, 0, []
     for row in scan_overdue_invoices(db):
         invoice = db.query(Invoice).filter(Invoice.id == row["invoice_id"]).first()
         if invoice is None:
             continue
         try:
             trigger_ar_follow_up(db, invoice)
+            if queue_payment_reminder(db, invoice) is not None:
+                reminders += 1
             db.commit()
             processed += 1
         except Exception as exc:
@@ -181,4 +212,5 @@ def run_ar_follow_up_job(db: Session) -> dict:
             db.rollback()
             logger.error(f"[ARFollowUp] invoice {row['invoice_id']} failed: {exc}", exc_info=True)
             failed.append(row["invoice_id"])
-    return {"processed": processed, "failed": len(failed), "failed_invoice_ids": failed[:50]}
+    return {"processed": processed, "reminders_queued": reminders, "failed": len(failed),
+            "failed_invoice_ids": failed[:50]}

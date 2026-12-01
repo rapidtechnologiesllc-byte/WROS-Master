@@ -70,6 +70,13 @@ class SourceCandidatesHandler:
             job = db.query(Jobs).filter(Jobs.jobID == job_id).first()
             if not job:
                 raise ValueError(f"Job {job_id} not found")
+            # Recruitment vs Workforce sourcing gate (requisition_service.sourcing_allowed)
+            from app.services.requisition_service import sourcing_allowed
+
+            allowed, why = sourcing_allowed(db, job)
+            if not allowed:
+                logger.info(f"[SourceCandidates] {job_id} not sourced: {why}")
+                return {"status": "not_sourced", "job_id": job_id, "reason": why}
 
             logger.info(f"[SourceCandidates] Starting sourcing for {job_id} ({job.jobTitle})")
 

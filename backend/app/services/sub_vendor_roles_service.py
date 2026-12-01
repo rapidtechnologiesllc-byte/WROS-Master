@@ -89,8 +89,12 @@ def run_new_roles_job(db: Session, *, now: Optional[datetime] = None, mailbox=No
     since = now - timedelta(days=settings.SUB_VENDOR_ROLE_WINDOW_DAYS)
     jobs = db.query(Jobs).filter(Jobs.jobStatus.in_(OPEN_JOB_STATUSES), Jobs.client_id.isnot(None),
                                  Jobs.jobCreatedAt >= since).all()
+    from app.services.requisition_service import sourcing_allowed
+
     sent, failed = 0, []
     for job in jobs:
+        if not sourcing_allowed(db, job)[0]:  # Recruitment vs Workforce sourcing gate
+            continue
         for vendor in _eligible_vendors(db, job.tenant_id):
             request = db.query(SubVendorRequest).filter(SubVendorRequest.demand_id == job.jobID,
                                                         SubVendorRequest.sub_vendor_id == vendor.id).first()

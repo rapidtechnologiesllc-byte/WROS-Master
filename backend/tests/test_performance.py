@@ -111,18 +111,38 @@ def test_reviewer_at_each_level(db, world):
 
 # --- the job -----------------------------------------------------------------------------------
 
-def test_job_opens_one_review_per_level_with_a_task_idempotently(db, world):
+def test_job_opens_one_review_by_the_reporting_manager_idempotently(db, world):
+    """CEO 2026-12-01: BU heads and partners review their direct reports only; everyone else is reviewed by their
+    reporting manager."""
     _open(db, world)
     reviews = _reviews(db, world)
-    assert {r.level: r.reviewer_user_id for r in reviews} == {
-        "MANAGER": world.manager.UserID, "BU_HEAD": world.bu_head.UserID, "PARTNER": world.partner.UserID}
+    assert {r.level: r.reviewer_user_id for r in reviews} == {"MANAGER": world.manager.UserID}
     for review in reviews:
         task = db.query(Task).filter(Task.id == review.task_id).one()
         assert task.assigned_to_user_id == review.reviewer_user_id
         assert task.link == f"/employees/{world.employee.id}?tab=performance&review={review.id}"
         assert review.status == "PENDING" and review.due_date == review.period_end
     _open(db, world)
-    assert len(_reviews(db, world)) == 3
+    assert len(_reviews(db, world)) == 1
+
+
+@pytest.mark.parametrize("leader,level", [("bu_head", "BU_HEAD"), ("partner", "PARTNER")])
+def test_a_direct_report_of_the_bu_head_or_partner_is_reviewed_at_their_cadence(db, world, leader, level):
+    world.employee.reporting_manager_user_id = getattr(world, leader).UserID
+    db.commit()
+    _open(db, world)
+    assert {r.level: r.reviewer_user_id for r in _reviews(db, world)} == {level: getattr(world, leader).UserID}
+
+
+def test_a_review_by_someone_who_is_not_the_manager_is_withdrawn(db, world):
+    """Reviews opened before the rule (a BU head reviewing everyone in the BU) are cancelled with their tasks."""
+    stray = PerformanceReview(tenant_id=1, employee_id=world.employee.id, level="BU_HEAD",
+                              reviewer_user_id=world.bu_head.UserID, period_start=date(2026, 1, 1),
+                              period_end=date(2026, 1, 31), due_date=date(2026, 1, 31), status="PENDING")
+    db.add(stray)
+    db.commit()
+    result = _open(db, world)
+    assert result["withdrawn"] == 1 and db.get(PerformanceReview, stray.id).status == "CANCELLED"
 
 
 @pytest.mark.parametrize("status", ["PRE_JOINING", "NOTICE_PERIOD", "EXITED"])
@@ -242,16 +262,17 @@ def _seen(api, user, world):
 
 def test_chain_and_hr_see_reviews_peers_do_not(db, api, world):
     _open(db, world)
-    assert len(_seen(api, world.manager, world)["reviews"]) == 3
-    assert len(_seen(api, world.partner, world)["reviews"]) == 3
-    assert len(_seen(api, world.hr, world)["reviews"]) == 3
+    # one review (the reporting manager's); the whole chain, the partner included, reads it
+    assert len(_seen(api, world.manager, world)["reviews"]) == 1
+    assert len(_seen(api, world.partner, world)["reviews"]) == 1
+    assert len(_seen(api, world.hr, world)["reviews"]) == 1
     assert _seen(api, world.peer, world)["reviews"] == []
     assert api.get(world.me, "/api/v1/performance/me").json()["reviews"] == []
 
 
 def test_reviewer_writes_and_completes_and_the_employee_sees_only_what_is_shared(db, api, world):
     _open(db, world)
-    manager_review, bu_review = (_reviews(db, world, level=level)[0] for level in ("MANAGER", "BU_HEAD"))
+    manager_review = _reviews(db, world, level="MANAGER")[0]
     url = f"/api/v1/performance/reviews/{manager_review.id}"
     assert api.put(world.peer, url, json={"summary": "x"}).status_code == 403
     assert api.put(world.manager, url, json={"rating": 9}).status_code == 400
@@ -265,6 +286,11 @@ def test_reviewer_writes_and_completes_and_the_employee_sees_only_what_is_shared
     assert done.json()["status"] == "COMPLETED"
     assert db.query(Task).filter(Task.id == manager_review.task_id).one().status == "COMPLETED"
     assert api.put(world.manager, url, json={"summary": "changed"}).status_code == 400  # final
+    # a review the reviewer keeps to the chain is never shown to the employee
+    world.employee.reporting_manager_user_id = world.bu_head.UserID  # moved under the BU head: their monthly review
+    db.commit()
+    _open(db, world)
+    bu_review = _reviews(db, world, level="BU_HEAD")[0]
     api.put(world.bu_head, f"/api/v1/performance/reviews/{bu_review.id}",
             json={"rating": 3, "summary": "Chain only", "visibility": "CHAIN_ONLY", "complete": True})
     mine = api.get(world.me, "/api/v1/performance/me").json()
@@ -339,6 +365,8 @@ def test_recording_upload_link_and_access_checked_download(db, api, world, monke
 
 
 def test_my_performance_works_without_an_employee_record(db, api, world):
+    world.employee.reporting_manager_user_id = world.bu_head.UserID  # a direct report of the BU head
+    db.commit()
     _open(db, world)
     owed = api.get(world.bu_head, "/api/v1/performance/me")
     assert owed.status_code == 200, owed.text

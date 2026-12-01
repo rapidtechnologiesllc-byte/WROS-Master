@@ -136,7 +136,11 @@ class SendInvoiceEmailHandler:
             mailbox = mailbox_for_address(db, delivery.mailbox) if delivery.graph_message_id else                 sender_for(db, key, [delivery.requested_by, invoice.approved_by],
                            fallback=delivery.mailbox or settings.FINANCE_MAILBOX, tenant_id=invoice.tenant_id)
         if delivery.graph_message_id is None:
-            graph_id, _, internet_id = mailbox.create_draft(delivery.to_address, content["subject"], content["html"], key)
+            from app.services.invoice_pdf_service import invoice_pdf
+
+            pdf = (f"invoice-{invoice.invoice_number}.pdf".replace("/", "-"), "application/pdf", invoice_pdf(db, invoice))
+            graph_id, _, internet_id = mailbox.create_draft(delivery.to_address, content["subject"], content["html"], key,
+                                                            attachments=[pdf])
             delivery.graph_message_id, delivery.status = graph_id, "DRAFTED"
             delivery.mailbox = getattr(mailbox, "mailbox", None) or delivery.mailbox
             record_sent(db, key, internet_id)

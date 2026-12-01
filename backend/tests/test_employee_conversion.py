@@ -33,7 +33,7 @@ class FakeMailbox:
     def __init__(self):
         self.drafts, self.sent = {}, []
 
-    def create_draft(self, to, subject, html, ref):
+    def create_draft(self, to, subject, html, ref, attachments=None):
         mid = f"g-{_uid()}"
         self.drafts[mid] = {"to": to, "subject": subject, "html": html}
         return mid, None, None

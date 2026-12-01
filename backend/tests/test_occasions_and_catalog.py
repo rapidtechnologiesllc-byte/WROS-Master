@@ -19,7 +19,7 @@ class FakeMailbox:
     def __init__(self, mailbox):
         self.mailbox, self.sent = mailbox, []
 
-    def create_draft(self, to, subject, html, ref):
+    def create_draft(self, to, subject, html, ref, attachments=None):
         self.sent.append({"to": to, "subject": subject, "html": html, "from": self.mailbox})
         return "d", None, f"<{ref}>"
 

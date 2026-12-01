@@ -213,6 +213,25 @@ Route audit (all 603 registered routes, real FastAPI dependencies including rout
 
 ---
 
+## Reported 2026-12-01 (a reviewer, by email; screenshots not attached)
+
+- **P1** Performance reviews: a reviewer's queue lists people they do not know (4 of the queue, one of them an
+  unknown name) and opening one review shows an unexpected screen. Check how reviewers are assigned (manager /
+  BU head / partner cadence, `performance_reviews_model`), that only real reporting relationships create a review,
+  and what the review page shows; get the screenshot from the reviewer.
+  **Found 2026-12-01:** working as designed (CEO 2026-10-24): `performance_service.run_performance_reviews` opens a
+  monthly review for the BU head and a quarterly one for the BU's Partner for EVERY employee in the BU, so a BU
+  head or Partner reviews people they have never worked with. **CEO DECISION**, recommended: the BU head and the
+  Partner review only the people who report to them directly (their managers and leads); everyone else is
+  reviewed by their reporting manager, with the BU head and Partner seeing those reviews (they are already in the
+  chain that can read them). Also check the unknown name in that queue for a bad employee record.
+- **P1** Expenses and commissions: the reviewer wants approved expenses and commissions paid this week, and
+  November commissions are being calculated now. Check nothing in HRMS holds them (expense approval -> Finance
+  "mark paid" task, partner incentive / commission payout flow) and that November's run is ready.
+- **CEO/HR** Benefits: whether the benefits sent for one employee's offer (US) apply the same to another
+  employee asking about PTO. An HR policy answer, not a code change; check the offer letter / benefits template
+  used for each.
+
 ## Master backlog (compiled 2026-11-28)
 
 Compiled from every open item recorded under C:\dev: this file, `docs/OPEN_REQUIREMENTS_BACKLOG.md` (246 stories), the design docs (`docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md`, `docs/CLIENT_CONTACT_CONFIDENTIALITY_DESIGN.md`, `docs/COMPANY_MODEL_DESIGN.md`, `docs/ACTION_EMAIL_MATRIX.md`, `docs/ACCESS_MODEL_IMPACT.md`), `HANDOFF.md`, `backend/app/DEFECTS_LOG.md`, `C:\dev\defect_log.md`, the CLAUDE.md files, code markers (TODO / not built / stub / NotImplementedError) in `backend/app` and `frontend/src`, the session memory notes, and the 348 open GitHub issues. `archive/` (and its copy in `C:\dev\WROS-deploy`) is historical by its own README and was not re-mined; pre-consolidation repos (`OnboardingModule-*`) and the August root docs at `C:\dev` were scanned, and items fixed since were skipped.
@@ -239,11 +258,11 @@ Story lines (S-nnn) keep the 2026-08-22 verification status; titles start with B
 
 ### Recruitment (106)
 
-- **P1** Finish: Experience Eligibility Engine — <5yr hard rule, flag INELIGIBLE, block from interview (S-107/HRMS-P601, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:301 — note -- 5-year floor is enforced on submissions; check every interview entry point, pipeline and offer
-- **P1** Recruitment vs Workforce PR 2: link tables, requisition status path (DRAFT->APPROVED->OPEN->FILLED|CANCELLED), sourcing gate (Thunder, sub-vendors, Flash only on OPEN requisitions), Flash/Thunder split — docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md:246; rapidtechnologiesllc-byte/WROS-Master#588 — CEO approved 2026-11-27 (D1-D8)
+- **P1** Finish: Experience Eligibility Engine — <5yr hard rule, flag INELIGIBLE, block from interview (S-107/HRMS-P601, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:301 — note -- 5-year floor is enforced on submissions; check every interview entry point, pipeline and offer — **DONE 2026-12-01 (#595)**: client submission interviews recheck the rule; every interview entry point now does
+- **P1** Recruitment vs Workforce PR 2: link tables, requisition status path (DRAFT->APPROVED->OPEN->FILLED|CANCELLED), sourcing gate (Thunder, sub-vendors, Flash only on OPEN requisitions), Flash/Thunder split — docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md:246; rapidtechnologiesllc-byte/WROS-Master#588 — CEO approved 2026-11-27 (D1-D8) — **DONE 2026-12-01 (#596)**: built; sourcing gate and allocation guard switch on with the PR 3 migration
 - **P1** Recruitment vs Workforce PR 4 screens: Workforce -> Client open roles, Submissions move, Recruitment requisitions, candidate page, opportunity role flow — docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md:231-248
-- **P1** Client submissions: recheck the Submissions screen and profile 'Submit Job', and build the CEO direct-submission gates (bench = buddy graduated and unallocated, Core certified for CORE, 5-year/W2/min experience, no open escalation, button by bench state) — rapidtechnologiesllc-byte/WROS-Master#406; auto-memory `next_session_autonomy_backlog.md` (2026-11-05)
-- **P1** Concurrency: lost updates when two users edit the same candidate; duplicate-email create race; handler idempotency; message ordering — auto-memory `critical_finding_concurrent_race_conditions.md` (2026-09-20) — verify: idempotency key fixed 2026-10-14; the edit race may remain
+- **P1** Client submissions: recheck the Submissions screen and profile 'Submit Job', and build the CEO direct-submission gates (bench = buddy graduated and unallocated, Core certified for CORE, 5-year/W2/min experience, no open escalation, button by bench state) — rapidtechnologiesllc-byte/WROS-Master#406; auto-memory `next_session_autonomy_backlog.md` (2026-11-05) — **DONE**: verified 2026-12-01, #406 closed (gates enforced, button by bench state)
+- **P1** Concurrency: lost updates when two users edit the same candidate; duplicate-email create race; handler idempotency; message ordering — auto-memory `critical_finding_concurrent_race_conditions.md` (2026-09-20) — verify: idempotency key fixed 2026-10-14; the edit race may remain — **DONE 2026-12-01 (#595)**: saves carry what the editor saw; a newer change is refused (409), row locked per save
 - **P2** Finish: Unified Conversation Timeline UI (S-005/HRMS-0405, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:71 — verify: code touched after 2026-08-22
 - **P2** Finish: Interview Availability Collection (S-047/HRMS-0447, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:74 — verify: code touched after 2026-08-22
 - **P2** Build: Auto Create Job from Workforce Demand (S-289/HRMS-0701, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:133 — see design -- covered by docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md (requisition from demand)
@@ -348,7 +367,7 @@ Story lines (S-nnn) keep the 2026-08-22 verification status; titles start with B
 
 ### Workforce (72)
 
-- **P1** Finish: Internal Manager Timesheet Approval (S-222/HRMS-0903, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:151 — verify: code touched after 2026-08-22
+- **P1** Finish: Internal Manager Timesheet Approval (S-222/HRMS-0903, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:151 — verify: code touched after 2026-08-22 — **DONE**: verified (timesheet_approval_service, tests/test_timesheet_approval.py)
 - **P2** Build: Core Eligibility Gate — Performance Gate Workflow (S-352/HRMS-0513, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:16 — verify: code touched after 2026-08-22
 - **P2** Build: Welcome Note (Step 1) (S-402/HRMS-ONB-001, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:83 — **needs CEO decision**
 - **P2** Build: Email Access Validation (Step 2) (S-403/HRMS-ONB-002, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:84 — **needs CEO decision**
@@ -473,15 +492,15 @@ Story lines (S-nnn) keep the 2026-08-22 verification status; titles start with B
 
 ### Finance (30)
 
-- **P1** Finish: Map Timesheet to Project Revenue (S-224/HRMS-0905, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:153 — verify: possibly done -- chain client->job->timesheet->invoice verified end to end 2026-10-07 (bc60293a)
-- **P1** Finish: Invoice Generation, Status Tracking & PDF Export (S-226/HRMS-0907, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:154 — note -- PDF export and automatic sending still out of scope (`backend/app/models/invoice.py:5`)
-- **P1** Finish: Monthly Invoice Generation Cycle — scheduled trigger on the 2nd of month (S-388/HRMS-1602, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:208 — verify: possibly done -- `auto_invoicing` scheduled job exists
-- **P1** Finish: AR Follow-Up Agent — 15/30/45-day escalating reminders, LLM-drafted messages queued for review (S-390/HRMS-1604, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:209 — verify: possibly done -- `ar_follow_up` scheduled job exists
+- **P1** Finish: Map Timesheet to Project Revenue (S-224/HRMS-0905, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:153 — verify: possibly done -- chain client->job->timesheet->invoice verified end to end 2026-10-07 (bc60293a) — **DONE**: verified (chain client->job->timesheet->invoice)
+- **P1** Finish: Invoice Generation, Status Tracking & PDF Export (S-226/HRMS-0907, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:154 — note -- PDF export and automatic sending still out of scope (`backend/app/models/invoice.py:5`) — **DONE 2026-12-01 (#596)**: PDF download and attached to the invoice email
+- **P1** Finish: Monthly Invoice Generation Cycle — scheduled trigger on the 2nd of month (S-388/HRMS-1602, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:208 — verify: possibly done -- `auto_invoicing` scheduled job exists — **DONE**: verified 2026-12-01 (auto_invoicing runs daily on the last complete months)
+- **P1** Finish: AR Follow-Up Agent — 15/30/45-day escalating reminders, LLM-drafted messages queued for review (S-390/HRMS-1604, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:209 — verify: possibly done -- `ar_follow_up` scheduled job exists — **DONE 2026-12-01 (#596)**: payment reminders at 15/30/45 days, each held for the account manager's approval
 - **P1** Finish: Bank Statement Reconciliation — PDF/Excel upload, LLM extraction, deterministic matching, Finance-confirmed only (S-391/HRMS-1605, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:210 — verify: possibly done -- bank reconciliation screen built 2026-11-09 (CSV/typed credits); PDF/Excel + LLM extraction not
-- **P1** Finish: Fully Loaded Cost Engine — locked India/US formulas, ESI cap, 4 flagged placeholder constants (S-393/HRMS-1608, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:211
-- **P1** Build: RM Burden Allocation Engine — flat per-hour RM overhead across billable employees (S-394/HRMS-1609, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:212
-- **P1** Build: Minimum Bill Rate Engine — (FLC + RM Burden) × multiplier (S-395/HRMS-1610, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:213 — note -- minimum bill rate shown, but pay-per-hour only until cost rates exist
-- **P1** Build: BXIN/BXUS Separate P&L Engine — Revenue/Salary/EBITDA/Net Profit per legal entity (S-396/HRMS-1607, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:214 — verify: possibly done -- company P&L built (`revenue_chain_service._company_pnl`, PR #540)
+- **P1** Finish: Fully Loaded Cost Engine — locked India/US formulas, ESI cap, 4 flagged placeholder constants (S-393/HRMS-1608, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:211 — **DONE**: config-driven (cost_rate_service); needs the CEO's cost rates to produce numbers
+- **P1** Build: RM Burden Allocation Engine — flat per-hour RM overhead across billable employees (S-394/HRMS-1609, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:212 — **CEO DECISION**: is resource-management cost inside each location's overhead % (recommended) or a separate per-hour charge?
+- **P1** Build: Minimum Bill Rate Engine — (FLC + RM Burden) × multiplier (S-395/HRMS-1610, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:213 — note -- minimum bill rate shown, but pay-per-hour only until cost rates exist — **DONE**: margin_guard_service.minimum_bill_rate (needs cost rates and margin floors)
+- **P1** Build: BXIN/BXUS Separate P&L Engine — Revenue/Salary/EBITDA/Net Profit per legal entity (S-396/HRMS-1607, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:214 — verify: possibly done -- company P&L built (`revenue_chain_service._company_pnl`, PR #540) — **DONE**: verified (company P&L, PR #540)
 - **P1** Supply cost rates (BU x country statutory % and overhead %): 0 configs, so bench loss and P&L cost read $0 — OPEN_ITEMS.md:41; auto-memory `candidate_merge_and_vendor_roles.md` — **needs CEO decision**
 - **P1** Set margin floor values per delivery engine and country and who approves below them (policy table empty, #417) — OPEN_ITEMS.md:54; auto-memory `candidate_merge_and_vendor_roles.md` — **needs CEO decision**
 - **P2** Finish: Forecast vs Actual Comparison (S-242/HRMS-0213, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:47 — verify: code touched after 2026-08-22
@@ -548,8 +567,8 @@ Story lines (S-nnn) keep the 2026-08-22 verification status; titles start with B
 
 - **P1** Verify every registered scheduled job is enabled in production `SCHEDULED_JOBS_ENABLED` (on 2026-10-30 only the Thunder sweep ran; timesheets, AR, invoicing, renewals, reviews were off) — OPEN_ITEMS.md:37 — **needs CEO decision** — memory 2026-11-05 says jobs healthy: confirm the list
 - **P1** Set ANTHROPIC_API_KEY (and real Gemini/OpenAI keys if kept) in production; `flash_mission_sweep`, reply reading and facts extraction wait on it — auto-memory `prod_no_ai_keys_rules_first.md`; auto-memory `next_session_autonomy_backlog.md` (2026-11-05); OPEN_ITEMS.md:37 — **needs CEO decision**
-- **P1** Monitoring, alerting, APM and error tracking for production (none today) — OPEN_ITEMS.md:176; docs/OPEN_REQUIREMENTS_BACKLOG.md:77 (S-080 AI Recruiter go-live checklist & monitoring) — merged with S-080
-- **P1** Document and drill DB backup and restore (pre-deploy dumps exist, restore never tested) — OPEN_ITEMS.md:123, OPEN_ITEMS.md:176
+- **P1** Monitoring, alerting, APM and error tracking for production (none today) — OPEN_ITEMS.md:176; docs/OPEN_REQUIREMENTS_BACKLOG.md:77 (S-080 AI Recruiter go-live checklist & monitoring) — merged with S-080 — **DONE 2026-12-01 (#596)**: hourly uptime check opens/closes an outage issue; in-app error log exists; APM not added
+- **P1** Document and drill DB backup and restore (pre-deploy dumps exist, restore never tested) — OPEN_ITEMS.md:123, OPEN_ITEMS.md:176 — **DONE 2026-12-01 (#596)**: verified pg_dump before every deploy and nightly (14 kept); restore drilled by every masked prod copy
 - **P2** Finish: WhatsApp Business API — Enhancement (S-339/HRMS-1304, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:177
 - **P2** Finish: Email Outreach Automation & Threading — Enhancement (S-340/HRMS-1305, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:178
 - **P2** Finish: Outlook Calendar Integration — Enhancement (S-341/HRMS-1306, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:179 — verify: code touched after 2026-08-22
@@ -607,13 +626,13 @@ Story lines (S-nnn) keep the 2026-08-22 verification status; titles start with B
 ### Security/Compliance (20)
 
 - **P0** Verify SQL Server port 1433 on the production host is closed and rotate its leaked password — OPEN_ITEMS.md:39, OPEN_ITEMS.md:123 — owner action (server access); last probe (2026-10-19) still got a SQL Server reply
-- **P1** Finish: Audit Log Base System (S-208/HRMS-0110, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:40 — note -- audit log is ORM append-only; check coverage of every write
+- **P1** Finish: Audit Log Base System (S-208/HRMS-0110, partial) — docs/OPEN_REQUIREMENTS_BACKLOG.md:40 — note -- audit log is ORM append-only; check coverage of every write — **DONE 2026-12-01 (#596)**: every write to a business record audited in the same transaction
 - **P1** Revoke the old Gemini and Azure secrets — OPEN_ITEMS.md:40, OPEN_ITEMS.md:123 — owner action (provider consoles)
-- **P1** Build client contact confidentiality step 1: visibility (mask contact email/phone/LinkedIn for non-privileged users on every surface, pickers by contact id, log scrubbing, reading sentinel test) — docs/CLIENT_CONTACT_CONFIDENTIALITY_DESIGN.md:146-148 — CEO rule 2026-11-27/28; design v3 approved
-- **P1** Build client contact confidentiality step 2: one `outbound_transport` chokepoint, `guard.decide`, held messages, per-message approval for financial mail, standing approvals, approval task and screen, hold sweep job, egress tests — docs/CLIENT_CONTACT_CONFIDENTIALITY_DESIGN.md:149-150
-- **P1** Add `imports/` to .gitignore (employee import files with personal data are untracked but not ignored) — git status (`?? imports/`); auto-memory `next_session_autonomy_backlog.md` (2026-11-05)
-- **P1** Remove stray `.env` copies at the C:\dev root (`C:devWROS-Master.env`, `C:devWROS-Masterbackend.env`) or move them into the repo's ignored env files — C:\dev directory listing — contents not read
-- **P1** Remove default/test account passwords from CLAUDE.md files and docs (the app now generates or reads ADMIN_PASSWORD, the docs still list fixed ones) — C:\dev\CLAUDE.md, C:\dev\WROS-Master\CLAUDE.md (DB initialization, Login Credentials sections); backend/app/core/db_contract.py:1690
+- **P1** Build client contact confidentiality step 1: visibility (mask contact email/phone/LinkedIn for non-privileged users on every surface, pickers by contact id, log scrubbing, reading sentinel test) — docs/CLIENT_CONTACT_CONFIDENTIALITY_DESIGN.md:146-148 — CEO rule 2026-11-27/28; design v3 approved — **DONE (#592)**
+- **P1** Build client contact confidentiality step 2: one `outbound_transport` chokepoint, `guard.decide`, held messages, per-message approval for financial mail, standing approvals, approval task and screen, hold sweep job, egress tests — docs/CLIENT_CONTACT_CONFIDENTIALITY_DESIGN.md:149-150 — **DONE (#594, in production 2026-12-01)**
+- **P1** Add `imports/` to .gitignore (employee import files with personal data are untracked but not ignored) — git status (`?? imports/`); auto-memory `next_session_autonomy_backlog.md` (2026-11-05) — **DONE**
+- **P1** Remove stray `.env` copies at the C:\dev root (`C:devWROS-Master.env`, `C:devWROS-Masterbackend.env`) or move them into the repo's ignored env files — C:\dev directory listing — contents not read — **DONE 2026-12-01**: moved to C:\dev\old-env-backup (old local dev copies, not used)
+- **P1** Remove default/test account passwords from CLAUDE.md files and docs (the app now generates or reads ADMIN_PASSWORD, the docs still list fixed ones) — C:\dev\CLAUDE.md, C:\dev\WROS-Master\CLAUDE.md (DB initialization, Login Credentials sections); backend/app/core/db_contract.py:1690 — **DONE 2026-12-01 (#595)**: docs list none; startup never creates a fixed-password superuser; prod-ops default-password-check
 - **P2** Build: Compliance & Audit Reporting Engine (S-335/HRMS-1210, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:175
 - **P2** Build: WhatsApp Broadcast Compliance Engine (S-127/HRMS-P309, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:271
 - **P2** Build: Interview decision audit log (immutable, exportable, who/when/outcome/panel-split/override) (S-116/HRMS-P610, not-done) — docs/OPEN_REQUIREMENTS_BACKLOG.md:309
@@ -705,7 +724,7 @@ Story lines (S-nnn) keep the 2026-08-22 verification status; titles start with B
 
 ### Data/Migration (12)
 
-- **P1** Finish and release job kinds (delivery PR 1): staged work for #588 (job_kinds model, guards, one-time classification, Admin -> System -> Job Kinds) is uncommitted; dry run on the masked prod copy, then real run — rapidtechnologiesllc-byte/WROS-Master#588; docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md:242-245; git status (staged files) — in progress
+- **P1** Finish and release job kinds (delivery PR 1): staged work for #588 (job_kinds model, guards, one-time classification, Admin -> System -> Job Kinds) is uncommitted; dry run on the masked prod copy, then real run — rapidtechnologiesllc-byte/WROS-Master#588; docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md:242-245; git status (staged files) — in progress — **DONE (#589)**
 - **P1** Recruitment vs Workforce migration: split client demands with external hiring, historical requisitions for past hires, earmarks and allocation links, with ledger, dry-run parity report approved before the real run — docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md:161-221
 - **P1** Load clients, projects and allocations from the operating model workbook (employees loaded 2026-11-05) — auto-memory `next_session_autonomy_backlog.md` (2026-11-05)
 - **P1** Answer the 23 held employee rows and load the 5 held Corporate rows — auto-memory `next_session_autonomy_backlog.md` (2026-11-05) — **needs CEO decision**

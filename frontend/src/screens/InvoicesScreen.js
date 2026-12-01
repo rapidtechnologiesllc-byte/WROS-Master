@@ -3,13 +3,14 @@
 // Approve -> Send -> Mark Paid. Each transition is always an explicit
 // human action -- no automatic sending, per invoice_service.py.
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { Receipt, RefreshCw, CheckCircle2, Send, DollarSign } from "lucide-react";
+import { Receipt, RefreshCw, CheckCircle2, Send, DollarSign, FileDown } from "lucide-react";
 import { Card, Button, Input } from "../components/ui";
 import cx from "../utils/cx";
 import {
   runAutoInvoicing,
   approveInvoice,
   sendInvoice,
+  downloadInvoicePdf,
   recordExternalDelivery,
   recordInvoicePayment,
   getInvoices,
@@ -137,6 +138,11 @@ function InvoiceRow({ invoice, onChanged }) {
       ) : null}
 
       <div className="mt-3 flex flex-wrap gap-2">
+        {invoice.invoice_number ? (
+          <Button variant="secondary" disabled={busy} onClick={() => run((id) => downloadInvoicePdf(id, invoice.invoice_number))}>
+            <FileDown className="h-4 w-4" /> PDF
+          </Button>
+        ) : null}
         {invoice.status === "DRAFT" ? (
           <Button variant="success" disabled={busy} onClick={() => run(approveInvoice)}>
             <CheckCircle2 className="h-4 w-4" /> Approve

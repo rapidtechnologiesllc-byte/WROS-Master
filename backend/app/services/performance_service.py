@@ -3,9 +3,11 @@
 Reviews
 - Who is reviewed: everyone employed or on leave (bench and HTD included); not before joining, not
   while serving notice, not after exit.
-- Cadence: the reporting manager every PERF_REVIEW_MANAGER_DAYS (periods counted from the joining
-  date), the BU head every calendar month, the partner every calendar quarter. The reviewer is read
-  at the time: manager from the org chart, BU head of the employee's BU and company, the BU's partner.
+- Who reviews (CEO 2026-12-01: "direct reports only"): everyone is reviewed by their reporting manager. When
+  that manager is the BU head, it is the BU head's monthly review; when it is the BU's partner, the partner's
+  quarterly review; anyone else reviews every PERF_REVIEW_MANAGER_DAYS (periods counted from the joining date).
+  A BU head or partner never reviews someone who does not report to them; they read those reviews as part of the
+  reporting chain. One review per person and period, never two for the same person from the same reviewer.
 - The daily job (run_performance_reviews) opens the current period's review with a task for the
   reviewer (due at the period end), books the Teams meeting in the period's last working days
   (PERF_REVIEW_TEAMS_ENABLED; recorded automatically), pulls the recording from Teams after the
@@ -79,6 +81,19 @@ def reviewer_for(db: Session, level: str, employee: Employee) -> Optional[Users]
     if not user_id or user_id == employee.wros_user_id:
         return None
     return db.query(Users).filter(Users.UserID == user_id, Users.terminated_at.is_(None)).first()
+
+
+def review_level(db: Session, employee: Employee) -> Tuple[Optional[str], Optional[Users]]:
+    """(level, reviewer): the reporting manager reviews, at the BU head's or partner's cadence when the manager is
+    one of them (CEO 2026-12-01: BU heads and partners review their direct reports only)."""
+    manager = reviewer_for(db, "MANAGER", employee)
+    if manager is None:
+        return None, None
+    for level in ("PARTNER", "BU_HEAD"):
+        leader = reviewer_for(db, level, employee)
+        if leader is not None and leader.UserID == manager.UserID:
+            return level, manager
+    return "MANAGER", manager
 
 
 def chain_user_ids(db: Session, employee: Employee) -> Set[str]:
@@ -355,31 +370,42 @@ def run_performance_reviews(db: Session, today: Optional[date] = None, now: Opti
 
     for employee in db.query(Employee).filter(Employee.status.in_(REVIEWED_STATUSES),
                                               Employee.joining_date <= today).all():
-        for level in ("MANAGER", "BU_HEAD", "PARTNER"):
-            start, _ = period(level, employee, today)
-            exists = db.query(PerformanceReview.id).filter(
+        level, reviewer = review_level(db, employee)
+        if reviewer is None:
+            result["no_reviewer"] += 1
+            continue
+        start, _end = period(level, employee, today)
+        if db.query(PerformanceReview.id).filter(
                 PerformanceReview.employee_id == employee.id, PerformanceReview.level == level,
-                PerformanceReview.period_start == start).first()
-            if exists:
-                continue
-            reviewer = reviewer_for(db, level, employee)
-            if reviewer is None:
-                result["no_reviewer"] += 1
-                continue
-            try:
-                _open_review(db, employee, level, reviewer, today)
-                db.commit()
-                result["opened"] += 1
-            except Exception as exc:  # one employee must not stop the others; logged and counted
-                db.rollback()
-                logger.error(f"[Performance] {employee.id} {level}: {exc}", exc_info=True)
-                result["failed"] += 1
+                PerformanceReview.period_start == start).first():
+            continue
+        try:
+            _open_review(db, employee, level, reviewer, today)
+            db.commit()
+            result["opened"] += 1
+        except Exception as exc:  # one employee must not stop the others; logged and counted
+            db.rollback()
+            logger.error(f"[Performance] {employee.id} {level}: {exc}", exc_info=True)
+            result["failed"] += 1
 
     # reviews of people no longer reviewed (notice, exit) are cancelled with their tasks
     for review in db.query(PerformanceReview).join(Employee, Employee.id == PerformanceReview.employee_id).filter(
             PerformanceReview.status.in_(("PENDING", "SCHEDULED")), Employee.status.notin_(REVIEWED_STATUSES)).all():
         review.status = "CANCELLED"
         _close_task(db, review)
+    db.commit()
+    # open reviews by someone who is not (or no longer) the person's reporting manager are cancelled with their
+    # tasks: a BU head or partner keeps only their direct reports (CEO 2026-12-01)
+    result["withdrawn"] = 0
+    for review in db.query(PerformanceReview).filter(PerformanceReview.status.in_(("PENDING", "SCHEDULED"))).all():
+        employee = db.query(Employee).filter(Employee.id == review.employee_id).first()
+        if employee is None or employee.status not in REVIEWED_STATUSES:
+            continue
+        level, reviewer = review_level(db, employee)
+        if reviewer is None or reviewer.UserID != review.reviewer_user_id or level != review.level:
+            review.status = "CANCELLED"
+            _close_task(db, review)
+            result["withdrawn"] += 1
     db.commit()
 
     if settings.PERF_REVIEW_TEAMS_ENABLED:

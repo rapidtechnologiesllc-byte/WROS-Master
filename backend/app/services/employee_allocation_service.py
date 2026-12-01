@@ -296,6 +296,33 @@ def placement_target(db: Session, allocation: EmployeeAllocation):
     return ClientPlacement(db.query(Client).filter(Client.id == allocation.client_id).one())
 
 
+def _link_submission(db: Session, allocation, employee, demand, existing_placement: bool) -> None:
+    """Recruitment vs Workforce 2.4: an allocation onto a client role comes from that employee's PLACED submission
+    (allocation_submissions). Refused without one once REQUISITION_RULES_ENABLED, except an imported placement made
+    before HRMS (existing_placement, logged for the migration report)."""
+    from app.core.config import settings
+    from app.models.job_kind import CLIENT_DEMAND
+    from app.models.requisition_links import AllocationSubmission
+    from app.models.submission import Submission
+    from app.services.job_kind_service import job_kind
+
+    if job_kind(db, demand) != CLIENT_DEMAND:
+        return
+    placed = (db.query(Submission).filter(Submission.demand_id == demand.jobID,
+                                          Submission.candidate_id == employee.candidate_id,
+                                          Submission.status == "PLACED").order_by(Submission.created_at.desc()).first()
+              if employee.candidate_id else None)
+    if placed is None and not existing_placement and settings.REQUISITION_RULES_ENABLED:
+        raise AllocationEditInvalid("A client role is filled only from a placed submission: submit the employee to "
+                                    "this role and record the client's selection first.")
+    if placed is not None or existing_placement:
+        db.add(AllocationSubmission(allocation_id=allocation.id, tenant_id=allocation.tenant_id,
+                                    submission_id=placed.id if placed is not None else None,
+                                    existing_placement="yes" if placed is None else "no"))
+        if placed is None:
+            logger.info(f"[Allocation] {allocation.id}: imported placement with no submission (migration report)")
+
+
 def allocate_employee_to_project(
     db: Session,
     *,
@@ -415,6 +442,9 @@ def allocate_employee_to_project(
         billable=is_billable,
     )
     db.add(allocation)
+    if not is_project_work and getattr(demand, "jobID", None):
+        db.flush()
+        _link_submission(db, allocation, employee, demand, existing_placement)
     held = apply_margin_guard(
         db, allocation, employee, demand, changed_by=changed_by, existing_placement=existing_placement,
         reason=reason or ("Existing placement recorded by import" if existing_placement else "Placement"))
