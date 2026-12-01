@@ -167,6 +167,27 @@ def _graph_code(response) -> str:
         return ""
 
 
+def _token_roles(token: str) -> list:
+    """The application permissions Microsoft put in HRMS's token (its "roles" claim). Read only, never verified or
+    printed whole: only the permission names."""
+    import base64
+    import json as json_lib
+
+    try:
+        part = token.split(".")[1]
+        claims = json_lib.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError):
+        return ["(token unreadable)"]
+    return sorted(claims.get("roles") or [])
+
+
+def _graph_message(response) -> str:
+    try:
+        return ((response.json().get("error") or {}).get("message") or "")[:160]
+    except ValueError:
+        return ""
+
+
 def teams_transcript_check() -> int:
     from urllib.parse import quote
 
@@ -183,6 +204,11 @@ def teams_transcript_check() -> int:
         token = ts._token()
         headers = {"Authorization": f"Bearer {token}"}
         graph, timeout = ts.GRAPH, ts.TIMEOUT_SECONDS
+        roles = _token_roles(token)
+        say(f"permissions Microsoft granted HRMS (token roles): {', '.join(roles) or 'none'}")
+        for needed in ("OnlineMeetings.Read.All", "OnlineMeetingTranscript.Read.All", "Calendars.ReadWrite"):
+            if not {needed, needed.replace(".Read.", ".ReadWrite.")} & set(roles):
+                say(f"  MISSING: {needed}")
         interviews = db.query(Interview).filter(Interview.meeting_link.ilike("%teams.microsoft.com%")).order_by(Interview.id).all()
         say(f"{len(interviews)} interview(s) with a Teams link")
         for interview in interviews:
@@ -205,12 +231,17 @@ def teams_transcript_check() -> int:
                                               headers=headers, timeout=timeout)
                         count = len(listed.json().get("value") or []) if listed.status_code == 200 else 0
                         line += f" transcripts={listed.status_code} {_graph_code(listed)} count={count}"
+                        if listed.status_code >= 300:
+                            line += f" ({_graph_message(listed)})"
                         line += (f" recordAutomatically={meetings[0].get('recordAutomatically')}"
                                  f" allowTranscription={meetings[0].get('allowTranscription')}")
                     if interview.outlook_event_id and role == "service mailbox":
                         event = requests.get(f"{graph}/users/{uid}/events/{quote(interview.outlook_event_id, safe='')}?$select=isOnlineMeeting",
                                              headers=headers, timeout=timeout)
                         line += f" calendar_event={event.status_code} {_graph_code(event)}"
+                        raw = requests.get(f"{graph}/users/{uid}/events/{interview.outlook_event_id}?$select=isOnlineMeeting",
+                                           headers=headers, timeout=timeout)
+                        line += f" calendar_event_unencoded={raw.status_code} {_graph_code(raw)}"
                 say(line)
         return 0
     finally:
