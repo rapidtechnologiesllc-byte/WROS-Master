@@ -96,17 +96,20 @@ export default function CandidateDetailsWrapper({
                 setCandidate(updatedCandidate);
               }
             } catch (fetchErr) {
+              console.error("Saved, but reloading the candidate failed:", fetchErr);
             }
             if (typeof refreshCandidates === "function") {
               try {
                 await refreshCandidates();
               } catch (refreshErr) {
+                console.error("Saved, but refreshing the candidate list failed:", refreshErr);
               }
             }
             setActionSuccess("Candidate Updated");
           } catch (err) {
             console.error("Failed to update candidate:", err);
             setActionError(err?.message || "Failed to update candidate.");
+            throw err; // the section being saved shows the failure and stays open, never "saved"
           }
         }}
       />

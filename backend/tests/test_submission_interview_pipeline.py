@@ -431,3 +431,17 @@ def test_outcome_settable_only_once(db_session, base_fixtures):
 
     with pytest.raises(InvalidOutcomeChange):
         set_outcome(db_session, l1, "PASS")
+
+
+def test_a_client_interview_rechecks_the_5_year_rule(db_session, base_fixtures):
+    """CEO: the 5-year rule at every interview entry point. A submitted candidate whose verified experience was
+    corrected below 5 years is not interviewed."""
+    from app.services.submission_service import ExperienceIneligible
+
+    tenant, client, demand = base_fixtures
+    submission, panel = _submission_with_panel(db_session, tenant, demand)
+    candidate = db_session.query(Candidate).filter(Candidate.candidateID == submission.candidate_id).one()
+    candidate.total_experience_months = 36
+    db_session.commit()
+    with pytest.raises(ExperienceIneligible):
+        create_interview(db_session, tenant_id=tenant.id, submission=submission, level="L1", panel=panel)

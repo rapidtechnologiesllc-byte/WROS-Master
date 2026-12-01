@@ -127,3 +127,26 @@ def test_recording_is_required_and_its_status_is_reported(db):
     refused = SimpleNamespace(get=lambda url, **kw: SimpleNamespace(
         status_code=403 if "onlineMeetings" in url else 200, json=lambda: {"id": "x"}))
     assert "refused" in meetings.probe_recording_access(http=refused, token="t")
+
+
+def test_a_refused_organizer_does_not_stop_the_others_and_plain_text_is_the_fallback():
+    """One panel member outside the Teams access policy is skipped; with speaker names switched off in Teams the
+    plain transcript is fetched instead of the WebVTT one."""
+    from app.services.interview_transcript_service import fetch_transcript
+
+    def get(url, headers=None, params=None, timeout=None):
+        if "/users/blocked%40x.com" in url:
+            return SimpleNamespace(status_code=403, text="denied", json=lambda: {})
+        if url.endswith("?$select=id"):
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "u1"}, text="")
+        if url.endswith("/onlineMeetings"):
+            return SimpleNamespace(status_code=200, json=lambda: {"value": [{"id": "m1"}]}, text="")
+        if url.endswith("/transcripts"):
+            return SimpleNamespace(status_code=200, json=lambda: {"value": [{"id": "t1"}]}, text="")
+        if "$format=text/vtt" in url:
+            return SimpleNamespace(status_code=403, text='{"error":{"code":"SpeakerAttributionNotAllowed"}}')
+        assert headers["Accept"] == "application/vnd.microsoft.graph.transcript+text"
+        return SimpleNamespace(status_code=200, text="Hello, tell me about Guidewire.")
+
+    text = fetch_transcript(["blocked@x.com", "ok@x.com"], "https://teams/join", http=SimpleNamespace(get=get), token="t")
+    assert text == "Hello, tell me about Guidewire."

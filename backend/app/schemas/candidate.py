@@ -1,6 +1,6 @@
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, EmailStr
-from typing import Optional, List
+from typing import Any, Dict, Optional, List
 from datetime import datetime, date
 import logging
 from pydantic import Field
@@ -78,6 +78,9 @@ class CandidateUpdateRequest(BaseModel):
     employment_type: Optional[str] = None
     assigned_recruiter_id: Optional[str] = None  # Recruiter assigned to candidate (not HR Manager - different role)
     assigned_report_manager_id: Optional[str] = None
+    # What the editor saw when they opened the section ({field: value}): a field someone else changed since is not
+    # overwritten (409), so two people editing one candidate never lose each other's changes
+    expected: Optional[Dict[str, Any]] = None
 
 class CandidateCreateResponse(BaseModel):
     candidate_id: str

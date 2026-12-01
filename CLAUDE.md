@@ -117,8 +117,8 @@
 3. **Modules:** All 12+ modules (Recruitment, Workforce, Finance, etc.) - created if missing
 4. **Resources & Permissions:** All resources and role-based permissions - created if missing
 5. **Role Templates:** Admin, Super Admin, Manager, User roles - created if missing
-6. **Admin User:** admin@blitzenx.com (password: Admin@123) - created if missing
-7. **Superuser:** superuser@blitzenx.com (password: TestUser@123) - created if missing
+6. **Admin User:** admin@blitzenx.com (password from ADMIN_PASSWORD, generated if unset; reset on first login) - created if missing
+7. **Superuser:** superuser@blitzenx.com (password from the environment, never in docs) - created if missing
 
 ### File Locations (Single Source of Truth)
 
@@ -1836,7 +1836,7 @@ This fixed 401 Unauthorized errors on authenticated requests after login.
 **Browser Test Flow:**
 - Email entry: recruiter@test.com → ✅
 - Email validation: Next button → ✅
-- Password entry: TestRecruiter@123 → ✅
+- Password entry: (the test recruiter's local password) → ✅
 - Login submission: Sign In → ✅
 - Dashboard access: Full page load → ✅
 
@@ -2112,9 +2112,8 @@ See MEMORY.md for full EPIC-04 scope. Next focus:
 
 ### Login Credentials (Testing)
 Current test users for local development:
-- superuser@blitzenx.com / Superuser!123 (or use auto-assigned bcrypt hash)
-- admin@blitzenx.com / Admin@123
-- test@blitzenx.com / Test@123
+- Local accounts are created by `db_contract.initialize_database()`; passwords come from `ADMIN_PASSWORD` and
+  `backend/.env` (or are generated and must be reset on first login). Never write passwords in docs.
 
 Database path: OnboardingModule-Backend/local_dev.sqlite3 (resolved to absolute path by backend)
 

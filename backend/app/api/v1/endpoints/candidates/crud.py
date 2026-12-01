@@ -568,6 +568,42 @@ def replace_candidate_certifications(
     return {"status": "success", "count": len(items)}
 
 
+# request field -> Candidate column, for the edit-conflict check
+_EDIT_COLUMNS = {
+    "candidate_first_name": "candidateFirstName", "candidate_middle_name": "candidateMiddleName",
+    "candidate_last_name": "candidateLastName", "candidate_email": "candidateEmail",
+    "candidate_secondary_email": "candidateSecondaryEmail", "candidate_mobile": "candidateMobile",
+    "candidate_secondary_mobile": "candidateSecondaryMobile", "linkedin_url": "linkedin_url",
+    "candidate_gender": "candidateGender", "candidate_date_of_birth": "candidateDateOfBirth",
+    "candidate_source": "candidateSource", "candidate_experience": "candidateExperience",
+    "candidate_skills": "candidateSkills", "candidate_joining_date": "candidateJoiningDate",
+    "candidate_notice_period": "candidate_notice_period", "candidate_expected_salary": "candidateExpectedSalary",
+    "candidate_current_salary": "candidateCurrentSalary", "candidate_current_location": "candidateCurrentLocation",
+    "candidate_job_title": "candidateJobTitle", "candidate_employee_type": "candidateEmployeeType",
+    "employment_type": "employment_type", "assigned_recruiter_id": "assigned_recruiter_id",
+}
+
+
+def _same(a, b) -> bool:
+    norm = lambda v: "" if v is None else str(v).strip().lower()  # noqa: E731
+    return norm(a) == norm(b)
+
+
+def _edit_conflicts(candidate, request) -> list:
+    """Fields the editor is changing that someone else changed after the editor opened them (their value is neither
+    what the editor saw nor what the editor is saving)."""
+    expected = request.expected or {}
+    conflicts = []
+    for field, seen in expected.items():
+        column = _EDIT_COLUMNS.get(field)
+        if column is None or field not in request.model_fields_set:
+            continue
+        current = getattr(candidate, column, None)
+        if not _same(current, seen) and not _same(current, getattr(request, field)):
+            conflicts.append(field.replace("candidate_", "").replace("_", " "))
+    return conflicts
+
+
 @router.put(
     "/hr/update_candidate/{candidate_id}",
     response_model=CandidateCompleteResponse,
@@ -597,6 +633,14 @@ def update_candidate(candidate_id: str, request: CandidateUpdateRequest, db: Ses
             detail=f"Candidate with ID {candidate_id} not found"
         )
     
+    # one save at a time per candidate, and none over a change made since the editor opened the section
+    db.refresh(candidate, with_for_update=True)
+    conflicts = _edit_conflicts(candidate, request)
+    if conflicts:
+        raise HTTPException(status_code=409, detail=(
+            f"Someone else changed {', '.join(conflicts)} on this candidate after you opened it. Reload the "
+            "candidate to see their change, then make yours."))
+
     # Store original values for SLM correction tracking
     from app.services.candidate_service import find_duplicate_candidate
 

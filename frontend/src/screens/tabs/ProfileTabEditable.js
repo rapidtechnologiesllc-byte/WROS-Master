@@ -56,6 +56,8 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
 
   // Form state
   const [editForm, setEditForm] = useState({});
+  // the profile as it was when the section was opened: a field someone else changes meanwhile is not overwritten
+  const [editSnapshot, setEditSnapshot] = useState({});
 
   // Resume state
   const [resumeExpanded, setResumeExpanded] = useState(false);
@@ -204,6 +206,7 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
         return;
       }
       setEditingSection(section);
+      setEditSnapshot({ ...profile });
       setEditForm({
         first_name: profile?.candidate_first_name || "",
         middle_name: profile?.candidate_middle_name || "",
@@ -278,6 +281,10 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
         updatePayload.candidate_current_salary_type = editForm.current_salary_type || null;
         updatePayload.employment_type = editForm.employment_type || null;
       }
+
+      updatePayload.expected = Object.fromEntries(
+        Object.keys(updatePayload).map((field) => [field, editSnapshot[field] ?? null]),
+      );
 
       if (onRefresh) {
         await onRefresh(candidateId, updatePayload);

@@ -12,6 +12,8 @@ OPS_COMMAND:
   repair-employee-logins-dry-run  employees who can't log in (account created with a password nobody
                    knows, no open set-password link): count and roles, nothing sent
   repair-employee-logins          email each of them a set-password link (up to OPS_LIMIT)
+  default-password-check          read-only: whether admin@ / superuser@ / test@ still have a password that was once
+                                  published in the docs (prints yes/no only)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
                    works (organizer lookup, meeting lookup, transcripts, the calendar event): status codes and
                    Graph error codes only, never addresses or content
@@ -248,6 +250,35 @@ def teams_transcript_check() -> int:
         db.close()
 
 
+def default_password_check() -> int:
+    """Read-only. The docs once listed fixed passwords for the built-in accounts (removed 2026-12-01); this says, per
+    account, whether its stored hash still matches one of them. Prints only yes/no, never a password or hash."""
+    from sqlalchemy import func
+
+    from app.core.database import SessionLocal
+    from app.core.security import verify_password
+    from app.models.user import Users
+
+    published = os.getenv("OPS_PUBLISHED_PASSWORDS", "").split("|")  # passed by the workflow from a secret
+    published = [p for p in published if p]
+    if not published:
+        say("no published passwords given (OPS_PUBLISHED_PASSWORDS secret): nothing to compare")
+        return 2
+    db = SessionLocal()
+    try:
+        for email in ("admin@blitzenx.com", "superuser@blitzenx.com", "test@blitzenx.com"):
+            users = db.query(Users).filter(func.lower(Users.UserEmail) == email).all()
+            if not users:
+                say(f"{email}: no account")
+            for user in users:
+                weak = any(verify_password(p, user.UserPassword) for p in published if user.UserPassword)
+                say(f"{email} ({user.UserID[:8]}...): published password still works={'YES' if weak else 'no'} "
+                    f"active={user.terminated_at is None} reset_required={bool(user.password_reset_required)}")
+        return 0
+    finally:
+        db.close()
+
+
 def main() -> int:
     import importlib
     importlib.import_module("app.models")  # every table known before queries
@@ -260,6 +291,8 @@ def main() -> int:
         return repair_employee_logins(dry_run=True)
     if command == "repair-employee-logins":
         return repair_employee_logins(dry_run=False)
+    if command == "default-password-check":
+        return default_password_check()
     if command == "teams-transcript-check":
         return teams_transcript_check()
     if command == "smoke-candidate":

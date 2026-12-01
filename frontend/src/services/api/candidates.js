@@ -69,6 +69,9 @@ const CANDIDATE_UPDATE_FIELDS = [
   "candidate_current_location", "candidate_job_title", "candidate_employee_type",
   "candidate_country", "employment_type",
   "assigned_hr_manager_id", "assigned_report_manager_id", "assigned_recruiter_id",
+  // edited on the profile's Basic and Professional sections; dropped before 2026-12-01, so they never saved
+  "candidate_secondary_email", "candidate_secondary_mobile", "linkedin_url",
+  "candidate_expected_salary_type", "candidate_current_salary_type",
 ];
 
 // Employment types labelled per country, accepted ones first (configured on the server)
@@ -85,6 +88,10 @@ export const updateCandidate = async (candidateId, payload) => {
   CANDIDATE_UPDATE_FIELDS.forEach((field) => {
     if (payload[field] != null && payload[field] !== "") body[field] = payload[field];
   });
+  // what the editor saw for the fields being saved: the server refuses to overwrite someone else's newer change
+  if (payload.expected) {
+    body.expected = Object.fromEntries(Object.entries(payload.expected).filter(([field]) => field in body));
+  }
   // PUT /candidate/{id} (used before) does not exist -- every save 404'd
   const { data } = await apiRequest(`/candidates/hr/update_candidate/${candidateId}`, {
     method: "PUT",

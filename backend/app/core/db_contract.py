@@ -12,6 +12,7 @@ This module guarantees:
 Run on every backend startup to ensure data integrity.
 """
 
+import os
 import secrets
 import string
 from typing import Optional
@@ -1742,16 +1743,23 @@ def _initialize_admin_user():
                 db.flush()
                 logger.info("[Contract] Created Super Admin role template")
 
+            # never a fixed password: SUPERUSER_PASSWORD when set, else a random one that must be reset
+            superuser_password = os.getenv("SUPERUSER_PASSWORD", "")
+            reset_required = not superuser_password
+            if not superuser_password:
+                superuser_password = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
+                logger.warning("[Contract] SUPERUSER_PASSWORD not set - superuser created with a random password "
+                               "(reset it before use)")
             superuser = Users(
                 UserID="superuser@blitzenx.com",
                 UserEmail="superuser@blitzenx.com",
-                UserPassword=get_password_hash("TestUser@123"),
+                UserPassword=get_password_hash(superuser_password),
                 UserRole="SuperUser",
                 UserName="Super User",
                 role_template_id=super_admin_role.id,
                 tenant_id=primary_tenant_id(db),
                 timezone="Asia/Kolkata",
-                password_reset_required=False,
+                password_reset_required=reset_required,
                 mfa_enabled=False
             )
             db.add(superuser)

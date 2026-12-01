@@ -97,17 +97,27 @@ def _organizers(db: Session, interview: Interview) -> List[str]:
 
 
 def _find_meeting(http, headers: Dict, organizers: List[str], join_url: str):
-    """(user id, meeting id) of the meeting with this join link, or None."""
+    """(user id, meeting id) of the meeting with this join link, or None. Every possible organizer is tried: one that
+    Microsoft refuses (not covered by the Teams access policy, not the organizer) does not stop the others; if all
+    were refused and none found it, TranscriptAccessDenied says so."""
+    refused = None
     for email in organizers:
-        user = _get(http, f"{GRAPH}/users/{quote(email)}?$select=id", headers)
-        if user.status_code != 200:
-            logger.warning(f"[InterviewTranscript] organizer lookup {user.status_code}: skipped")
+        try:
+            user = _get(http, f"{GRAPH}/users/{quote(email)}?$select=id", headers)
+            if user.status_code != 200:
+                logger.warning(f"[InterviewTranscript] organizer lookup {user.status_code}: skipped")
+                continue
+            user_id = user.json()["id"]
+            found = _get(http, f"{GRAPH}/users/{user_id}/onlineMeetings", headers,
+                         params={"$filter": f"JoinWebUrl eq '{join_url}'"})
+        except TranscriptAccessDenied as exc:
+            refused = exc
             continue
-        user_id = user.json()["id"]
-        found = _get(http, f"{GRAPH}/users/{user_id}/onlineMeetings", headers, params={"$filter": f"JoinWebUrl eq '{join_url}'"})
         meetings = found.json().get("value") or [] if found.status_code == 200 else []
         if meetings:
             return user_id, meetings[0]["id"]
+    if refused is not None:
+        raise refused
     return None
 
 
@@ -122,7 +132,14 @@ def fetch_transcript(organizers: List[str], join_url: str, *, http=requests, tok
     transcripts = listed.json().get("value") or [] if listed.status_code == 200 else []
     if not transcripts:
         return None
-    content = _get(http, f"{base}/{transcripts[-1]['id']}/content?$format=text/vtt", headers)
+    url = f"{base}/{transcripts[-1]['id']}/content"
+    content = http.get(f"{url}?$format=text/vtt", headers=headers, timeout=TIMEOUT_SECONDS)
+    if content.status_code == 403 and "SpeakerAttributionNotAllowed" in (content.text or ""):
+        # speaker names are switched off in Teams: the plain transcript is still allowed
+        content = _get(http, url, {**headers, "Accept": "application/vnd.microsoft.graph.transcript+text"})
+        return (content.text or "").strip() or None if content.status_code == 200 else None
+    if content.status_code in (401, 403):
+        raise TranscriptAccessDenied(f"Microsoft refused content: {content.text[:200]}")
     return vtt_to_text(content.text) or None if content.status_code == 200 else None
 
 

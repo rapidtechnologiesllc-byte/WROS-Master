@@ -130,6 +130,15 @@ def create_interview(
     the model's own docstring) only allows a second CURRENT row for
     the same submission+level once the old one is superseded.
     """
+    # The 5-year rule (CEO): checked again at every interview entry point, not only at submission
+    from app.models.candidate import Candidate
+    from app.services.submission_service import assert_experience_eligible
+
+    candidate = db.query(Candidate).filter(Candidate.candidateID == submission.candidate_id).first()
+    if candidate is None:
+        raise ValueError(f"Submission {submission.id} has no candidate")
+    assert_experience_eligible(candidate, "schedule an interview")
+
     if level == "L2":
         l1 = db.query(SubmissionInterview).filter(
             SubmissionInterview.submission_id == submission.id,
