@@ -123,7 +123,7 @@ def test_every_permission_the_screens_check_exists():
     pattern = re.compile(r"hasPermission\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]")
     problems = []
     for path in (APP.parent.parent / "frontend" / "src").rglob("*"):
-        if path.suffix not in {".js", ".jsx"} or "node_modules" in path.parts:
+        if path.suffix not in {".js", ".jsx"} or "node_modules" in path.parts or ".test." in path.name:
             continue
         for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
             for resource, action in pattern.findall(line):

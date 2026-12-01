@@ -1,5 +1,5 @@
 // HRMS-0907 -- Invoice Generation, Status Tracking.
-import { apiRequest } from "./client";
+import { apiFetch, apiRequest } from "./client";
 
 export const generateInvoice = async (projectId, periodStart, periodEnd) => {
   const { data } = await apiRequest("/invoices/generate", {
@@ -127,4 +127,26 @@ export const payVendorInvoice = async (id, paidOn, reference) => {
     body: JSON.stringify({ paid_on: paidOn, reference }),
   });
   return data;
+};
+
+// The invoice as a PDF (what the client receives), saved by the browser
+export const downloadInvoicePdf = async (invoiceId, invoiceNumber) => {
+  const response = await apiFetch(`/invoices/${invoiceId}/pdf`);
+  if (!response.ok) {
+    let detail = "";
+    try {
+      detail = (await response.json())?.detail || "";
+    } catch (parseErr) {
+      detail = `HTTP ${response.status}`;
+    }
+    throw new Error(`Invoice PDF download failed: ${detail || `HTTP ${response.status}`}`);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `invoice-${invoiceNumber || invoiceId}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 };

@@ -79,7 +79,7 @@ class Mailbox:
     def __init__(self):
         self.drafts, self.sent = {}, []
 
-    def create_draft(self, to, subject, html, ref):
+    def create_draft(self, to, subject, html, ref, attachments=None):
         mid = f"g-{uid()}"
         self.drafts[mid] = {"subject": subject, "html": html}
         return mid, f"conv-{mid}", f"<{mid}@x>"

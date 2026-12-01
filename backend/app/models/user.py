@@ -194,6 +194,8 @@ class Jobs(Base):
     demand_status = Column(String(20), nullable=False, default="DRAFT", server_default="DRAFT", index=True)
     sourcing_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     bench_first_checked = Column(Boolean, nullable=False, default=False, server_default="false")
+    # a hiring requisition approved with no client role behind it (D1/D2: the Partner approved anticipated scope)
+    approved_as_anticipated_scope = Column(Boolean, nullable=False, default=False, server_default="false")
     assigned_recruiter_employee_id = Column(String(512), ForeignKey("employees.id"), nullable=True, index=True)
     delivery_engine = Column(String(20), nullable=False, default="SPECIALITY", server_default="SPECIALITY")
     confirmation_status = Column(String(20), nullable=False, default="POTENTIAL", server_default="POTENTIAL")

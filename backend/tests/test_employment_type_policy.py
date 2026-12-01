@@ -247,3 +247,19 @@ def test_db_contract_moves_w2_fulltime_to_fulltime_and_derives_country(db, world
         with db.begin_nested():
             db.execute(text("UPDATE app_schema.candidates SET employment_type = 'BOGUS' "
                             "WHERE \"candidateID\" = :id"), {"id": legacy.candidateID})
+
+
+def test_two_editors_never_overwrite_each_other(api, db, world):
+    """Editor A opened the profile when the job title was empty; editor B saved one since. A's save of an older view
+    is refused (409) instead of silently replacing B's change; a field nobody else changed saves normally."""
+    url = f"/api/v1/candidates/hr/update_candidate/{world.candidate.candidateID}"
+    seen = world.candidate.candidateJobTitle
+    first = api.put(url, headers=_headers(world.user),
+                    json={"candidate_job_title": "Guidewire Architect", "expected": {"candidate_job_title": seen}})
+    assert first.status_code == 200, first.text
+    stale = api.put(url, headers=_headers(world.user),
+                    json={"candidate_job_title": "Developer", "expected": {"candidate_job_title": seen}})
+    assert stale.status_code == 409 and "job title" in stale.json()["detail"]
+    same = api.put(url, headers=_headers(world.user),  # saving the value already there is not a conflict
+                   json={"candidate_job_title": "Guidewire Architect", "expected": {"candidate_job_title": seen}})
+    assert same.status_code == 200, same.text

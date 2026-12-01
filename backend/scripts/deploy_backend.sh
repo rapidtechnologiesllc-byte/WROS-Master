@@ -28,6 +28,8 @@ WORKER_CRON="* * * * * cd $REPO/backend && /usr/bin/flock -n /tmp/wros-queue-wor
 MAIL_SYNC_CRON="*/15 * * * * cd $REPO/backend && /usr/bin/flock -n /tmp/wros-mail-sync.lock $VENV/bin/python -m app.workers.mail_sync_worker >> /home/HRMS/wros-mail-sync.log 2>&1"
 # Background jobs (app/core/scheduled_jobs.py); only names in SCHEDULED_JOBS_ENABLED run
 JOBS_CRON="*/5 * * * * cd $REPO/backend && /usr/bin/flock -n /tmp/wros-scheduled-jobs.lock $VENV/bin/python -m app.workers.scheduled_jobs_worker >> /home/HRMS/wros-scheduled-jobs.log 2>&1"
+# Nightly database backup (backend/scripts/db_backup.sh: verified, newest 14 kept)
+BACKUP_CRON="15 2 * * * /usr/bin/flock -n /tmp/wros-db-backup.lock /bin/bash $REPO/backend/scripts/db_backup.sh nightly >> /home/HRMS/wros-db-backup.log 2>&1"
 ME="$(id -un)"
 
 cd "$REPO"
@@ -64,6 +66,13 @@ echo "[deploy] $PREV -> $SHA"
 
 "$VENV/bin/python" -m pip install -q -r backend/requirements.txt
 
+# A backup before the new code starts (startup applies schema changes); no backup, no deploy
+if ! bash backend/scripts/db_backup.sh pre-deploy; then
+  echo "[deploy] database backup FAILED, staying on $PREV"
+  git reset -q --hard "$PREV"
+  exit 1
+fi
+
 # Refuse to restart into code that cannot even be imported (a broken import
 # is what kept production in a restart loop until 2026-10-05).
 if ! (cd backend && timeout 120 "$VENV/bin/python" -c "import app.main" >/tmp/wros-import-check.log 2>&1); then
@@ -89,6 +98,6 @@ echo "[deploy] backend healthy"
 
 # Queue worker: ensure the watchdog exists, then stop the old worker (SIGTERM
 # lets it finish its cycle); cron starts the new code within a minute.
-( crontab -l 2>/dev/null | grep -v "wros-queue-worker.lock" | grep -v "wros-mail-sync.lock" | grep -v "wros-scheduled-jobs.lock" || true; echo "$WORKER_CRON"; echo "$MAIL_SYNC_CRON"; echo "$JOBS_CRON" ) | crontab -
+( crontab -l 2>/dev/null | grep -v "wros-queue-worker.lock" | grep -v "wros-mail-sync.lock" | grep -v "wros-scheduled-jobs.lock" | grep -v "wros-db-backup.lock" || true; echo "$WORKER_CRON"; echo "$MAIL_SYNC_CRON"; echo "$JOBS_CRON"; echo "$BACKUP_CRON" ) | crontab -
 pkill -u "$ME" -f "$WORKER_PATTERN" || true
 echo "[deploy] queue worker restarting via cron"

@@ -406,6 +406,30 @@ def ar_aging_endpoint(
     return ar_aging(db, invoices)
 
 @router.get(
+    "/{invoice_id}/pdf",
+    summary="The invoice as a PDF (what the client receives)",
+    dependencies=[Depends(require_resource_permission("invoices", "view"))]
+)
+def invoice_pdf_endpoint(
+    invoice_id: str,
+    db: Session = Depends(get_db),
+    current_user: Users = Depends(get_current_internal_user),
+):
+    from fastapi.responses import Response
+
+    from app.services.invoice_pdf_service import invoice_pdf
+
+    invoice = _get_invoice_or_404(db, invoice_id, current_user)
+    try:
+        content = invoice_pdf(db, invoice)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    name = f"invoice-{invoice.invoice_number}.pdf".replace("/", "-")
+    return Response(content=content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get(
     "/{invoice_id}",
     response_model=InvoiceItem,
     summary="Get one invoice with line items",

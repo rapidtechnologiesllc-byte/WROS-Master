@@ -42,6 +42,7 @@ from app.api.v1.endpoints.htd_intake_pause import router as htd_intake_pause_rou
 from app.api.v1.endpoints.notifications import router as notifications_router
 from app.api.v1.endpoints.clients import router as clients_router
 from app.api.v1.endpoints.client_contact_approvals import router as client_contact_approvals_router
+from app.api.v1.endpoints.requisitions import router as requisitions_router
 from app.api.v1.endpoints.opportunities import router as opportunities_router
 from app.api.v1.endpoints.expenses import router as expenses_router
 from app.api.v1.endpoints.partner_incentives import router as partner_incentives_router
@@ -194,6 +195,7 @@ router.include_router(router=htd_intake_pause_router)
 router.include_router(router=notifications_router)
 router.include_router(router=clients_router)
 router.include_router(router=client_contact_approvals_router)
+router.include_router(router=requisitions_router)
 router.include_router(router=opportunities_router)
 router.include_router(router=expenses_router)
 router.include_router(router=partner_incentives_router)

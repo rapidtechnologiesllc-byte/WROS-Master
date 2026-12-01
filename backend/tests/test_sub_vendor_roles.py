@@ -22,7 +22,7 @@ class FakeMailbox:
     def __init__(self):
         self.sent, self.replies = [], []
 
-    def create_draft(self, to, subject, html, ref):
+    def create_draft(self, to, subject, html, ref, attachments=None):
         self.sent.append({"to": to, "subject": subject, "html": html})
         return f"draft-{len(self.sent)}", None, f"<{ref}>"
 

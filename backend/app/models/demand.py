@@ -32,7 +32,8 @@ WORK_LOCATIONS = ("REMOTE", "ONSITE", "HYBRID")
 EMPLOYMENT_TYPES = ("FULLTIME", "CONTRACT")  # what a job hires as; C2C/1099 never (CEO 2026-10-15)
 INTERVIEW_TYPES = ("L1_ONLY", "L1_AND_L2")
 URGENCY_LEVELS = ("IMMEDIATE", "HIGH", "NORMAL", "FLEXIBLE")
-DEMAND_STATUSES = ("DRAFT", "OPEN", "IN_PROGRESS", "FILLED", "CANCELLED", "ON_HOLD")
+# APPROVED: a hiring requisition's step between DRAFT and OPEN (app.services.requisition_service)
+DEMAND_STATUSES = ("DRAFT", "APPROVED", "OPEN", "IN_PROGRESS", "FILLED", "CANCELLED", "ON_HOLD")
 # HRMS-0210 BR-0210-01: a tag, not a schema branch -- opportunity-
 # originated demands get identical sourcing/bench-first/allocation
 # treatment to any other demand.

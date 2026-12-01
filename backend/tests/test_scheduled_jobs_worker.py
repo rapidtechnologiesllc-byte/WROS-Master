@@ -205,6 +205,7 @@ def test_ar_follow_up_one_bad_invoice_does_not_stop_the_run(db):
 
     with patch.object(ar, "scan_overdue_invoices", return_value=rows), \
          patch.object(ar, "trigger_ar_follow_up", side_effect=trigger), \
+         patch.object(ar, "queue_payment_reminder", return_value=None), \
          patch.object(db, "query", return_value=Q()):
         result = ar.run_ar_follow_up_job(db)
     assert result["processed"] == 1 and result["failed"] == 1 and seen == [invoices["good"]]

@@ -90,7 +90,9 @@ class GraphMailbox:
     def _ids(data: Dict) -> Tuple[str, Optional[str], Optional[str]]:
         return data["id"], data.get("conversationId"), data.get("internetMessageId")
 
-    def create_draft(self, to: str, subject: str, html: str, ref: str) -> Tuple[str, Optional[str], Optional[str]]:
+    def create_draft(self, to: str, subject: str, html: str, ref: str,
+                     attachments: Optional[List[Tuple[str, str, bytes]]] = None) -> Tuple[str, Optional[str], Optional[str]]:
+        """attachments: [(file name, content type, bytes)], inline in the draft (Graph allows ~3 MB in total)."""
         ensure_person_email(to, "Recipient")  # never a distribution list (app.core.email_policy)
         from app.services import outbound_transport
 
@@ -104,6 +106,12 @@ class GraphMailbox:
         }
         if self.cc:
             message["ccRecipients"] = self._cc_recipients()
+        if attachments:
+            import base64
+
+            message["attachments"] = [{"@odata.type": "#microsoft.graph.fileAttachment", "name": name,
+                                       "contentType": kind, "contentBytes": base64.b64encode(data).decode("ascii")}
+                                      for name, kind, data in attachments]
         return self._ids(self._call("POST", "/messages", json=message))
 
     def create_reply_draft(self, message_id: str, html: str) -> Tuple[str, Optional[str], Optional[str]]:

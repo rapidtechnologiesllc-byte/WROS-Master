@@ -76,7 +76,7 @@ def test_delete_removes_everything_attached_and_is_audited(db, w):
     assert db.query(Interview).filter_by(id=iid).count() == 0
     assert db.query(CandidateHistory).filter_by(candidateID=cid).count() == 0
     assert db.query(Task).filter_by(candidate_id=cid).count() == 0
-    audit = db.query(AuditLog).filter_by(entity_id=cid, action="delete").one()
+    audit = db.query(AuditLog).filter_by(entity_id=cid, action="delete", entity_type="candidate").one()  # the service's own row
     assert audit.user_id == w.org_user.UserID and "Junk Record" in audit.old_value
 
 

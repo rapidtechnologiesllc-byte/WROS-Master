@@ -32,7 +32,7 @@ This fixed 401 Unauthorized errors on authenticated requests after login.
 **Browser Test Flow:**
 - Email entry: recruiter@test.com → ✅
 - Email validation: Next button → ✅
-- Password entry: TestRecruiter@123 → ✅
+- Password entry: (the test recruiter's local password) → ✅
 - Login submission: Sign In → ✅
 - Dashboard access: Full page load → ✅
 
@@ -267,9 +267,8 @@ See MEMORY.md for full EPIC-04 scope. Next focus:
 
 ### Login Credentials (Testing)
 Current test users for local development:
-- superuser@blitzenx.com / Superuser!123 (or use auto-assigned bcrypt hash)
-- admin@blitzenx.com / Admin@123
-- test@blitzenx.com / Test@123
+- Local accounts are created by `db_contract.initialize_database()`; passwords come from `ADMIN_PASSWORD` and
+  `backend/.env` (or are generated and must be reset on first login). Never write passwords in docs.
 
 Database path: OnboardingModule-Backend/local_dev.sqlite3 (resolved to absolute path by backend)
 

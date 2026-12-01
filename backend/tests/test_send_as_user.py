@@ -39,7 +39,7 @@ class FakeMailbox:
         self.mailbox, self.inbox = address, inbox or []
         self.drafts, self.sent = {}, []
 
-    def create_draft(self, to, subject, html, ref):
+    def create_draft(self, to, subject, html, ref, attachments=None):
         mid = f"g-{uid()}"
         self.drafts[mid] = {"to": to, "subject": subject}
         return mid, f"conv-{mid}", f"<{mid}@blitzenx.com>"

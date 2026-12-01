@@ -108,7 +108,13 @@ def set_level(db: Session, panel: InterviewPanel, level: str) -> InterviewRoundV
 
 
 def candidate_verdicts(db: Session, candidate_id: str, job_id: Optional[str] = None):
-    query = db.query(InterviewPanel).filter(InterviewPanel.candidate_id == candidate_id)
+    """Hiring rounds only: a client's interview of a submitted employee (submission_client_rounds) is not a hiring
+    round, so a client's "no" never changes a hiring stage or blocks a rehire (Recruitment vs Workforce 2.3)."""
+    from app.models.requisition_links import SubmissionClientRound
+
+    client_rounds = db.query(SubmissionClientRound.panel_id)
+    query = db.query(InterviewPanel).filter(InterviewPanel.candidate_id == candidate_id,
+                                            ~InterviewPanel.id.in_(client_rounds))
     if job_id:
         query = query.filter(InterviewPanel.job_id == job_id)
     panels = query.order_by(InterviewPanel.created_at, InterviewPanel.id).all()

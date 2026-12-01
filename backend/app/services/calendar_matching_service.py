@@ -125,6 +125,7 @@ from app.models.interview_pipeline import SubmissionInterview
 from app.models.submission import Submission
 from app.models.user import Users
 from app.services.interview_service import L1NotPassed, NoEligibleInterviewer, create_interview, get_assigned_interviewer
+from app.services.submission_service import ExperienceIneligible
 from app.services.notification_service import send_notification
 
 MIN_VALID_SLOTS = 2  # matches S-047's own BR-03 threshold
@@ -389,6 +390,10 @@ def attempt_calendar_match(
         logger.info(f"[CalendarMatching] Cannot schedule for candidate {candidate.candidateID!r}: {exc}")
         db.rollback()
         return {"outcome": "no_interviewer_assigned"}
+    except ExperienceIneligible as exc:
+        logger.info(f"[CalendarMatching] Not scheduled for candidate {candidate.candidateID!r}: {exc}")
+        db.rollback()
+        return {"outcome": "ineligible", "reason": str(exc)}
     except Exception as exc:
         logger.error(f"Error: {str(exc)}", exc_info=True)
         logger.error(f"[CalendarMatching] Unexpected failure matching candidate {candidate.candidateID!r}: {exc}")

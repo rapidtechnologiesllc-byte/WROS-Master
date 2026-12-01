@@ -12,6 +12,7 @@ This module guarantees:
 Run on every backend startup to ensure data integrity.
 """
 
+import os
 import secrets
 import string
 from typing import Optional
@@ -1742,16 +1743,23 @@ def _initialize_admin_user():
                 db.flush()
                 logger.info("[Contract] Created Super Admin role template")
 
+            # never a fixed password: SUPERUSER_PASSWORD when set, else a random one that must be reset
+            superuser_password = os.getenv("SUPERUSER_PASSWORD", "")
+            reset_required = not superuser_password
+            if not superuser_password:
+                superuser_password = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
+                logger.warning("[Contract] SUPERUSER_PASSWORD not set - superuser created with a random password "
+                               "(reset it before use)")
             superuser = Users(
                 UserID="superuser@blitzenx.com",
                 UserEmail="superuser@blitzenx.com",
-                UserPassword=get_password_hash("TestUser@123"),
+                UserPassword=get_password_hash(superuser_password),
                 UserRole="SuperUser",
                 UserName="Super User",
                 role_template_id=super_admin_role.id,
                 tenant_id=primary_tenant_id(db),
                 timezone="Asia/Kolkata",
-                password_reset_required=False,
+                password_reset_required=reset_required,
                 mfa_enabled=False
             )
             db.add(superuser)
@@ -2012,6 +2020,10 @@ def _apply_schema_migrations(db: Session):
                             f"ALTER TABLE app_schema.api_keys_config ALTER COLUMN {column} TYPE VARCHAR(512)",
                             lock_timeout=True)
 
+    # a requisition approved with no client role behind it (Recruitment vs Workforce PR 2, D1/D2)
+    _migration_step(db, "jobs.approved_as_anticipated_scope",
+                    "ALTER TABLE IF EXISTS app_schema.jobs ADD COLUMN IF NOT EXISTS approved_as_anticipated_scope "
+                    "BOOLEAN NOT NULL DEFAULT FALSE")
     # how an interview happens (CEO 2026-11-28): ONLINE interviews get a recorded Teams meeting; NULL = legacy
     _migration_step(db, "interviews.mode",
                     "ALTER TABLE IF EXISTS app_schema.interviews ADD COLUMN IF NOT EXISTS mode VARCHAR(20) NULL")

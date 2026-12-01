@@ -41,6 +41,7 @@ PURPOSE_KEY = "_outbound_purpose"
 # Queue task -> purpose (an unknown task's purpose is its own name; a name about money counts as financial)
 TASK_PURPOSES = {
     "send_invoice_email": "INVOICE",
+    "send_payment_reminder": "PAYMENT_REMINDER",
     "send_client_timesheet_approval": "TIMESHEET_APPROVAL",
     "interview_meeting_flash": "INTERVIEW",
     "send_pipeline_email": "INTERVIEW",

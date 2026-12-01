@@ -220,7 +220,7 @@ if echo "$STAGED_PYTHON_FILES" | grep -q "^backend/"; then
         TEST_DATABASE_URL=$(grep -E '^DATABASE_URL=' backend/.env | head -1 | cut -d= -f2- | sed -E "s#/[^/?]+(\?|\$)#/${TEST_DB_NAME}\1#")
         export TEST_DATABASE_URL
     fi
-    if (cd backend && python -m pytest -q --tb=short -p no:cacheprovider -o log_cli=false $(grep -v '^#' tests/DEPLOY_GATE)); then
+    if (cd backend && python -m pytest -q --tb=short -p no:cacheprovider -o log_cli=false --durations=15 $(grep -v '^#' tests/DEPLOY_GATE)); then
         log_gate_pass 44 "Happy path tests"
     else
         log_gate_failure 44 "Happy path tests" "tests/" "Regression tests failed (fix before commit)"

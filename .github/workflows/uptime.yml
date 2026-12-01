@@ -1,0 +1,61 @@
+name: Production uptime
+
+# Monitoring (OPEN_ITEMS P1): every hour, production's API health and the app page must answer 200 within 20 seconds,
+# twice in a row a minute apart (one slow answer is not an outage). Down: one open issue labelled production-down
+# (GitHub emails the repository's watchers), updated on every failed check. Back up: the issue is closed with the time.
+# Read-only against production: two GET requests, no credentials.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check production
+        id: probe
+        run: |
+          check() {
+            api=$(curl -s -o /dev/null -m 20 -w "%{http_code}" https://hrms.blitzenx.com/api/health || echo 000)
+            app=$(curl -s -o /dev/null -m 20 -w "%{http_code}" https://hrms.blitzenx.com/ || echo 000)
+            echo "api=$api app=$app"
+            [ "$api" = "200" ] && [ "$app" = "200" ]
+          }
+          if check; then echo "up=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          sleep 60
+          if check; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "up=false" >> "$GITHUB_OUTPUT"; fi
+          echo "detail=api $(curl -s -o /dev/null -m 20 -w '%{http_code}' https://hrms.blitzenx.com/api/health || echo 000), app $(curl -s -o /dev/null -m 20 -w '%{http_code}' https://hrms.blitzenx.com/ || echo 000)" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the outage issue
+        if: steps.probe.outputs.up == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DETAIL: ${{ steps.probe.outputs.detail }}
+        run: |
+          gh label create production-down --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "Production is not answering" 2>/dev/null || true
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label production-down --state open --json number -q '.[0].number')
+          now=$(date -u +"%Y-%m-%d %H:%M UTC")
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Still down at $now ($DETAIL)."
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label production-down \
+              --title "Production is down ($now)" \
+              --body "The hourly uptime check could not reach https://hrms.blitzenx.com twice in a row ($DETAIL). This issue closes itself when production answers again."
+          fi
+          exit 1
+
+      - name: Close the outage issue
+        if: steps.probe.outputs.up == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in $(gh issue list --repo "$GITHUB_REPOSITORY" --label production-down --state open --json number -q '.[].number' 2>/dev/null); do
+            gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "Back up at $(date -u +"%Y-%m-%d %H:%M UTC")."
+          done

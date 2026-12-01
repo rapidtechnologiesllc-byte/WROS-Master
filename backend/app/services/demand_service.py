@@ -50,6 +50,16 @@ def transition_demand_status(
     reason: Optional[str] = None,
     changed_by: Optional[str] = None,
 ) -> Demand:
+    from app.models.job_kind import REQUISITION
+    from app.services.job_kind_service import job_kind
+
+    if job_kind(db, demand) == REQUISITION:  # a requisition has its own path (requisition_service)
+        from app.services.requisition_service import RequisitionError, transition
+
+        try:
+            return transition(db, demand, new_status, reason=reason)
+        except RequisitionError as exc:
+            raise InvalidDemandTransition(str(exc)) from exc
     if new_status == "CANCELLED" and (not reason or len(reason) < 50):
         raise DemandValidationError("Cancelling a demand requires a reason of at least 50 characters.")
 

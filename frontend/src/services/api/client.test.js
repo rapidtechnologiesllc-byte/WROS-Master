@@ -19,3 +19,18 @@ test("date-only values, marked times and other strings are left as sent", () => 
   expect(body.n).toBe(5);
   expect(body.nested[0].at).toBe("2026-01-02T03:04:05Z");
 });
+
+describe("error messages", () => {
+  const { formatApiErrorMessage } = jest.requireActual("./client");
+
+  test("a held client-contact message reads as a sentence", () => {
+    expect(formatApiErrorMessage({ detail: { held_for_approval: true, held_message_id: "h1",
+      message: "Not sent yet: a client contact needs the account manager's approval." } }))
+      .toBe("Not sent yet: a client contact needs the account manager's approval.");
+  });
+
+  test("plain and empty details", () => {
+    expect(formatApiErrorMessage({ detail: "Nope" })).toBe("Nope");
+    expect(formatApiErrorMessage(null)).toBe("Request failed.");
+  });
+});

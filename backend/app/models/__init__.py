@@ -120,6 +120,7 @@ from app.models.sub_vendor import SubVendorAccount, SubVendorRequest, SubVendorU
 from app.models.sub_vendor_submission import SubVendorSubmission, SubVendorViolation, SubVendorDedupRejection
 from app.models.project import Project, ProjectMilestone
 from app.models.invoice import Invoice, InvoiceLineItem
+from app.models.invoice_reminder import InvoiceReminder  # noqa: F401
 from app.models.vendor_invoice import VendorInvoice, VendorInvoiceLine
 from app.models.occasion_email import OccasionEmail
 from app.models.outbound_email import OutboundEmailSender
@@ -447,3 +448,8 @@ __all__ = [
     "LearningCascadeChain",
 ]
 
+
+from app.models.requisition_links import (AllocationSubmission, EmployeeEarmark,  # noqa: E402,F401
+                                           RequisitionDemand, SubmissionClientRound)
+# every write to a business record is audited (app.core.audit: after_flush listener)
+import app.core.audit  # noqa: E402,F401
