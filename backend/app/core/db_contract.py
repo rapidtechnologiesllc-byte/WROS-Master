@@ -2020,6 +2020,12 @@ def _apply_schema_migrations(db: Session):
                             f"ALTER TABLE app_schema.api_keys_config ALTER COLUMN {column} TYPE VARCHAR(512)",
                             lock_timeout=True)
 
+    # performance reviews keep the occurrence's Teams transcript (CEO 2026-12-01)
+    _migration_step(db, "performance_reviews.transcript_text",
+                    "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS transcript_text TEXT NULL")
+    _migration_step(db, "performance_reviews.transcript_fetched_at",
+                    "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS "
+                    "transcript_fetched_at TIMESTAMP NULL")
     # a requisition approved with no client role behind it (Recruitment vs Workforce PR 2, D1/D2)
     _migration_step(db, "jobs.approved_as_anticipated_scope",
                     "ALTER TABLE IF EXISTS app_schema.jobs ADD COLUMN IF NOT EXISTS approved_as_anticipated_scope "

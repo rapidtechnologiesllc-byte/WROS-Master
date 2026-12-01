@@ -9,7 +9,7 @@ allocation_submissions  the PLACED submission an allocation onto a client demand
 submission_client_rounds a client's interview of a submitted employee: kept out of the hiring pipeline, so a
                         client's "no" never changes a hiring stage or blocks a rehire
 """
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 
 from app.models.base import Base
 
@@ -60,4 +60,23 @@ class SubmissionClientRound(Base):
     panel_id = Column(Integer, ForeignKey("interview_panels.id"), primary_key=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
     submission_id = Column(String(512), ForeignKey("submissions.id"), nullable=False, index=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+
+# the Recruitment vs Workforce migration's ledger (app.services.requisition_migration): every change, reversible
+class MigrationMove(Base):
+    __tablename__ = "migration_moves"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(36), nullable=False, index=True)
+    seq = Column(Integer, nullable=False)
+    tenant_id = Column(Integer, nullable=True)
+    op = Column(String(8), nullable=False)  # UPDATE | INSERT | DELETE
+    table_name = Column(String(80), nullable=False)
+    pk = Column(Text, nullable=False)  # JSON {column: value}
+    column_name = Column(String(80), nullable=True)
+    old_value = Column(Text, nullable=True)
+    new_value = Column(Text, nullable=True)
+    row_before = Column(JSON, nullable=True)
+    row_after = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now())

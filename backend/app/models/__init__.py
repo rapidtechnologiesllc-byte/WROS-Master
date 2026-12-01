@@ -450,6 +450,6 @@ __all__ = [
 
 
 from app.models.requisition_links import (AllocationSubmission, EmployeeEarmark,  # noqa: E402,F401
-                                           RequisitionDemand, SubmissionClientRound)
+                                           MigrationMove, RequisitionDemand, SubmissionClientRound)
 # every write to a business record is audited (app.core.audit: after_flush listener)
 import app.core.audit  # noqa: E402,F401

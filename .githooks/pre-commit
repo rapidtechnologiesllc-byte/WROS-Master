@@ -68,6 +68,13 @@ if [ -n "$STAGED_JS_FILES" ]; then
         else
             log_gate_pass 1 "ESLint zero warnings"
         fi
+        # the frontend's unit tests (Jest via react-scripts), whenever frontend code changes
+        if ! (cd frontend && CI=true ./node_modules/.bin/react-scripts test --watchAll=false --silent >/tmp/wros-frontend-tests.log 2>&1); then
+            tail -30 /tmp/wros-frontend-tests.log
+            log_gate_failure 44 "Frontend unit tests" "frontend/src" "frontend unit tests failed"
+        else
+            log_gate_pass 44 "Frontend unit tests"
+        fi
     fi
 fi
 

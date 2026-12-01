@@ -7,6 +7,9 @@ name: Production Ops
 #   smoke-candidate  create a candidate for `email` through the real queue and follow it
 #                    until Thunder's first email is sent
 #   teams-transcript-check  read-only: which Microsoft Graph step fails for interview transcripts
+#   requisition-migration-dry-run  read-only: the Recruitment vs Workforce split report (nothing changed)
+#   requisition-migration-run      the split itself (after the CEO approved the report; Thunder and Flash paused in production's .env)
+#   open-tasks-report       read-only: open tasks grouped by kind, age, overdue, unassigned, assigned to leavers
 #   default-password-check  read-only: whether a built-in account still has a password once written in the docs
 
 on:
@@ -15,7 +18,7 @@ on:
       command:
         description: "Operation"
         type: choice
-        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check]
+        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run]
         default: enroll-dry-run
       limit:
         description: "enroll: maximum candidates to enrol"
@@ -60,7 +63,7 @@ jobs:
           # inside the script on stdin, never on a command line
           PUBLISHED: ${{ secrets.OPS_PUBLISHED_PASSWORDS }}
         run: |
-          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check) ;; *) echo "bad command"; exit 2;; esac
+          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run) ;; *) echo "bad command"; exit 2;; esac
           [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "limit must be a number"; exit 2; }
           [[ -z "$EMAIL" || "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "bad email"; exit 2; }
           [[ "$TZ_NAME" =~ ^[A-Za-z_]+(/[A-Za-z_+-]+)*$ ]] || { echo "bad timezone"; exit 2; }

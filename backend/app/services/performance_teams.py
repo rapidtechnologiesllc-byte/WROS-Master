@@ -8,7 +8,7 @@ Permissions the Graph app needs (granted by an Azure / Teams admin):
 
 Every failure raises GraphError with Microsoft's message, so the caller records why on the review.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, Tuple
 from urllib.parse import quote
 
@@ -97,3 +97,102 @@ def fetch_recording(join_url: str, max_bytes: int) -> Optional[bytes]:
         if len(data) > max_bytes:
             raise GraphError(f"The recording is larger than {max_bytes // (1024 * 1024)} MB")
     return bytes(data)
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday")
+
+
+def book_series(*, subject: str, body_html: str, first_start: datetime, minutes: int, timezone: str,
+                attendee_emails: list, interval_months: int, weekday: str) -> Tuple[str, Optional[str]]:
+    """A recurring Teams meeting on every attendee's calendar: the last `weekday` of every `interval_months`-th
+    month from first_start's month, no end date, recorded and transcribed automatically. Returns (event id, join url)."""
+    weekday = weekday.lower() if weekday.lower() in _WEEKDAYS else "thursday"
+    end = first_start + timedelta(minutes=minutes)
+    payload = {
+        "subject": subject,
+        "body": {"contentType": "HTML", "content": body_html},
+        "start": {"dateTime": first_start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": timezone},
+        "end": {"dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": timezone},
+        "attendees": [{"emailAddress": {"address": e}, "type": "required"} for e in attendee_emails],
+        "isOnlineMeeting": True,
+        "onlineMeetingProvider": "teamsForBusiness",
+        "allowNewTimeProposals": True,
+        "recurrence": {
+            "pattern": {"type": "relativeMonthly", "interval": interval_months, "daysOfWeek": [weekday],
+                        "index": "last"},
+            "range": {"type": "noEnd", "startDate": first_start.strftime("%Y-%m-01")},
+        },
+    }
+    from app.services import outbound_transport  # invites attendees: the one way out
+    response = _check(outbound_transport.graph("POST", f"{GRAPH}/users/{_organizer()}/events",
+                                               token=EmailService._get_token(), json=payload,
+                                               timeout=TIMEOUT_SECONDS), "Booking the recurring Teams meeting")
+    event = response.json()
+    join_url = (event.get("onlineMeeting") or {}).get("joinUrl")
+    if join_url:
+        meeting_id = _online_meeting_id(join_url)
+        _check(requests.patch(f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}", headers=_headers(),
+                              json={"recordAutomatically": True, "allowTranscription": True}, timeout=TIMEOUT_SECONDS),
+               "Turning on automatic recording and transcription")
+    return event["id"], join_url
+
+
+def cancel_series(event_id: str, note: str) -> None:
+    """Cancel a recurring meeting (the attendees are told)."""
+    from app.services import outbound_transport
+
+    response = outbound_transport.graph("POST", f"{GRAPH}/users/{_organizer()}/events/{quote(event_id, safe='')}/cancel",
+                                        token=EmailService._get_token(), json={"comment": note},
+                                        timeout=TIMEOUT_SECONDS)
+    if response.status_code not in (202, 204, 404):
+        _check(response, "Cancelling the recurring Teams meeting")
+
+
+def _in_window(item: dict, start: datetime, end: datetime) -> bool:
+    raw = item.get("createdDateTime") or ""
+    try:
+        created = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return False
+    return start - timedelta(hours=1) <= created <= end + timedelta(days=1)
+
+
+def fetch_occurrence_recording(join_url: str, start: datetime, end: datetime, max_bytes: int) -> Optional[bytes]:
+    """The recording made at this occurrence of a recurring meeting (by its time), or None."""
+    meeting_id = _online_meeting_id(join_url)
+    base = f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}/recordings"
+    recordings = [r for r in _check(requests.get(base, headers=_headers(), timeout=TIMEOUT_SECONDS),
+                                    "Listing the meeting recordings").json().get("value") or []
+                  if _in_window(r, start, end)]
+    if not recordings:
+        return None
+    content = _check(requests.get(f"{base}/{recordings[-1]['id']}/content", headers=_headers(),
+                                  timeout=TIMEOUT_SECONDS * 10, stream=True), "Downloading the recording")
+    data = bytearray()
+    for chunk in content.iter_content(chunk_size=1024 * 1024):
+        data.extend(chunk)
+        if len(data) > max_bytes:
+            raise GraphError(f"The recording is larger than {max_bytes // (1024 * 1024)} MB")
+    return bytes(data)
+
+
+def fetch_occurrence_transcript(join_url: str, start: datetime, end: datetime) -> Optional[str]:
+    """The transcript of this occurrence as text (WebVTT read to text; plain text when Teams speaker names are off),
+    or None when Teams has none for it."""
+    from app.services.interview_transcript_service import vtt_to_text
+
+    meeting_id = _online_meeting_id(join_url)
+    base = f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}/transcripts"
+    transcripts = [t for t in _check(requests.get(base, headers=_headers(), timeout=TIMEOUT_SECONDS),
+                                     "Listing the meeting transcripts").json().get("value") or []
+                   if _in_window(t, start, end)]
+    if not transcripts:
+        return None
+    url = f"{base}/{transcripts[-1]['id']}/content"
+    content = requests.get(f"{url}?$format=text/vtt", headers=_headers(), timeout=TIMEOUT_SECONDS)
+    if content.status_code == 403 and "SpeakerAttributionNotAllowed" in (content.text or ""):
+        content = _check(requests.get(url, headers={**_headers(), "Accept": "application/vnd.microsoft.graph.transcript+text"},
+                                      timeout=TIMEOUT_SECONDS), "Downloading the transcript")
+        return (content.text or "").strip() or None
+    _check(content, "Downloading the transcript")
+    return vtt_to_text(content.text) or None

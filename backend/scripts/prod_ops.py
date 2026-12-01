@@ -250,6 +250,70 @@ def teams_transcript_check() -> int:
         db.close()
 
 
+def requisition_migration(real: bool) -> int:
+    """Recruitment vs Workforce PR 3 (docs/RECRUITMENT_VS_WORKFORCE_DESIGN.md 4-5). Dry run: the report, nothing
+    changed. Real run (only after the CEO approved the dry-run report): Thunder and Flash must be paused for it
+    (THUNDER_ENGAGEMENT_ENABLED and FLASH_MISSIONS_ENABLED false in production's .env); prints the run id that
+    reverses it."""
+    from app.core.config import settings
+    import json as json_lib
+
+    from app.core.database import SessionLocal
+    from app.services import requisition_migration as migration
+
+    db = SessionLocal()
+    try:
+        report = migration.run(db, dry_run=not real, flash_thunder_paused=(not real) or (
+            not settings.THUNDER_ENGAGEMENT_ENABLED and not settings.FLASH_MISSIONS_ENABLED))
+        summary = {k: report[k] for k in ("run_id", "dry_run", "historical", "review", "collisions", "client_rounds",
+                                          "moved", "earmarks", "allocation_links", "moves")}
+        summary["split"] = [{"title": s["title"], "hiring": s["hiring"], "pre_joining": s["pre_joining"]}
+                            for s in report["split"]]
+        summary["allocation_unmatched"] = len(report["allocation_unmatched"])
+        say(json_lib.dumps(summary, indent=1, default=str))
+        return 0
+    except migration.MigrationRefused as exc:
+        say(f"refused: {exc}")
+        return 2
+    finally:
+        db.close()
+
+
+def open_tasks_report() -> int:
+    """Read-only: every open task, grouped by kind (category / type), with counts by age and whether the person it is
+    assigned to still works here, and a few titles per group (no personal data beyond the task's own title)."""
+    from collections import Counter, defaultdict
+    from datetime import datetime
+
+    from app.core.database import SessionLocal
+    from app.models.task import Task
+    from app.models.user import Users
+
+    db = SessionLocal()
+    try:
+        now = datetime.utcnow()
+        tasks = db.query(Task).filter(Task.status.notin_(("COMPLETED", "CANCELLED"))).all()
+        leavers = {u for (u,) in db.query(Users.UserID).filter(Users.terminated_at.isnot(None))}
+        groups = defaultdict(list)
+        for task in tasks:
+            groups[(task.category or "-", task.task_type or "-")].append(task)
+        say(f"{len(tasks)} open task(s) in {len(groups)} group(s)")
+        for (category, kind), rows in sorted(groups.items(), key=lambda g: -len(g[1])):
+            ages = Counter("<7d" if (now - (t.created_at or now)).days < 7 else "7-30d" if (now - (t.created_at or now)).days <= 30
+                           else ">30d" for t in rows)
+            unassigned = sum(1 for t in rows if not t.assigned_to_user_id)
+            to_leavers = sum(1 for t in rows if t.assigned_to_user_id in leavers)
+            overdue = sum(1 for t in rows if t.due_date and t.due_date < now)
+            say(f"- {category} / {kind}: {len(rows)} | age {dict(ages)} | overdue {overdue} | unassigned {unassigned} "
+                f"| assigned to leavers {to_leavers}")
+            for t in sorted(rows, key=lambda t: t.created_at or now)[:3]:
+                say(f"    #{t.id} {(t.title or '')[:90]} (created {t.created_at:%Y-%m-%d})" if t.created_at else
+                    f"    #{t.id} {(t.title or '')[:90]}")
+        return 0
+    finally:
+        db.close()
+
+
 def default_password_check() -> int:
     """Read-only. The docs once listed fixed passwords for the built-in accounts (removed 2026-12-01); this says, per
     account, whether its stored hash still matches one of them. Prints only yes/no, never a password or hash."""
@@ -291,6 +355,12 @@ def main() -> int:
         return repair_employee_logins(dry_run=True)
     if command == "repair-employee-logins":
         return repair_employee_logins(dry_run=False)
+    if command == "open-tasks-report":
+        return open_tasks_report()
+    if command == "requisition-migration-dry-run":
+        return requisition_migration(real=False)
+    if command == "requisition-migration-run":
+        return requisition_migration(real=True)
     if command == "default-password-check":
         return default_password_check()
     if command == "teams-transcript-check":
