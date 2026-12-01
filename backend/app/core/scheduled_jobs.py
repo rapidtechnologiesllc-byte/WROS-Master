@@ -61,6 +61,9 @@ _JOBS = (
                  timedelta(minutes=30), timeout_s=120),
     ScheduledJob("interview_feedback", "app.services.interview_transcript_service:run_interview_feedback_job",
                  timedelta(minutes=15), timeout_s=120),
+    # internal only: held client-contact messages escalate after one business day and expire after five
+    ScheduledJob("client_contact_hold_sweep", "app.services.client_contact_holds:run_hold_sweep",
+                 timedelta(minutes=30), timeout_s=120),
     ScheduledJob("interview_transcripts", "app.services.interview_transcript_service:run_interview_transcripts_job",
                  timedelta(hours=1), timeout_s=300),
     # Existing candidates get what new ones get: resumes read again when the parser improves; blank recruiter and BU

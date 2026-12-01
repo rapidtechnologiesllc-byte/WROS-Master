@@ -565,7 +565,10 @@ class QueueProcessorService:
                 def _execute_handler_with_timeout():
                     nonlocal handler_result, handler_exception
                     try:
-                        handler_result = handler(message, db)
+                        # who/why for any send inside (a new thread: the context is set here, in it)
+                        from app.services import outbound_transport
+                        with outbound_transport.queue_context(message):
+                            handler_result = handler(message, db)
                     except Exception as e:
                         handler_exception = e
 

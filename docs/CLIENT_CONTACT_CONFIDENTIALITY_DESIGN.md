@@ -1,6 +1,6 @@
 # Client contact confidentiality
 
-**Status:** DESIGN v3, ready to build. Ruthless Architect: review #1 BLOCK, review #2 APPROVE WITH CHANGES (2026-11-28),
+**Status:** step 1 in production (2026-11-28); step 2 built 2026-12-01 (section 8). Ruthless Architect: review #1 BLOCK, review #2 APPROVE WITH CHANGES (2026-11-28),
 all applied (section 7). CEO answered Q1-Q4 on 2026-11-28 (section 4).
 
 ## 1. The rule (CEO 2026-11-27, 2026-11-28)
@@ -160,3 +160,24 @@ Each step: architect review, full suite in the gate, browser check, release `mas
 | 4 escalation by SLA only | 3.3 |
 | 5 Partner = `partnered_business_units`; no-BU clients to the CEO | 1, 3.3 |
 | 6 mailbox tenant, held-screen masking, country mapping, LLM context | 2, 3.2 |
+
+## 8. Step 2 as built (2026-12-01)
+- `outbound_transport` is the only module that sends (Graph sendMail and draft send, event create / change / cancel /
+  delete, Twilio, SendGrid, Azure email). `tests/test_outbound_transport.py` fails the build on any other send call.
+  Drafting (POST /messages, createReply) sends nothing: a draft is sent only by `send_draft`, which reads its recipients
+  back. A draft to a client contact is checked before it is written, so no live link waits in Drafts.
+- Who is acting: the signed-in request (auth middleware) or the queue payload (`_outbound_actor`, stamped by
+  `MessageQueueService.enqueue` from the request that queued it). Work queued by a job, Flash or Thunder has no actor.
+  Handler threads run in a copy of the caller's context.
+- One table holds sends and holds (`client_contact_held_messages`): CLEARED is the audit row of a send that went at
+  once; PENDING waits. The same send asked again is the same hold. A held queue message stays PENDING (not sent) and
+  is queued again on release; a hold expires after 5 days and its queue message is marked FAILED (never re-queued by
+  the dead-letter healer).
+- Standing approvals only for named, non-financial purposes (`STANDING_PURPOSES`); an unknown purpose needs an
+  approval every time. Timesheet links and financial messages are never stored to replay: they are rebuilt by their
+  own flow on release.
+- A move or cancel of an event whose client attendees were already approved goes with that approval.
+- Interview meetings are made for the candidate and staff at once; client interviewers wait for approval and are
+  added to the event when approved.
+- Escalation (design 3.3) is by the 30-minute `client_contact_hold_sweep`; Flash's Phalanx reporting of held messages
+  is not built yet.

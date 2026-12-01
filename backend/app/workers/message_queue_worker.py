@@ -48,7 +48,8 @@ def with_timeout(timeout_seconds: int = 30):
                     except Exception as e:
                         exception[0] = e
 
-                thread = threading.Thread(target=target, daemon=True)
+                import contextvars  # the caller's context (who is sending and why) goes with the handler
+                thread = threading.Thread(target=contextvars.copy_context().run, args=(target,), daemon=True)
                 thread.start()
                 thread.join(timeout=timeout_seconds)
 
@@ -227,7 +228,13 @@ def process_message_queue(batch_size: int = 10, timeout_minutes: int = 30) -> Di
                     if handler:
                         timeout_seconds = _handler_timeout(message.type)
                         try:
-                            wrapped_handler = with_timeout(timeout_seconds)(handler)
+                            def _in_context(msg, session, _handler=handler):
+                                # who/why for any send inside (client contact confidentiality)
+                                from app.services import outbound_transport
+                                with outbound_transport.queue_context(msg):
+                                    return _handler(msg, session)
+
+                            wrapped_handler = with_timeout(timeout_seconds)(_in_context)
                             result = wrapped_handler(message, db)
                         except DeliveryDeferred as deferred:
                             # Not sent: stays PENDING as "not sent" until retry_at; never

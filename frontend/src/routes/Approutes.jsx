@@ -53,6 +53,7 @@ const JobWorkspaceWrapper = lazy(() => import("./wrappers/JobWorkspaceWrapper"))
 const ThunderChatScreen = lazy(() => import("../screens/ThunderChatScreen"));
 const CorePullScreen = lazy(() => import("../screens/CorePullScreen"));
 const ClientManagementScreen = lazy(() => import("../screens/ClientManagementScreen"));
+const ClientContactApprovalsScreen = lazy(() => import("../screens/ClientContactApprovalsScreen"));
 const OpportunityPipelineScreen = lazy(() => import("../screens/OpportunityPipelineScreen"));
 const MyExpensesScreen = lazy(() => import("../screens/MyExpensesScreen"));
 const ExpenseVisitScreen = lazy(() => import("../screens/ExpenseVisitScreen"));
@@ -621,6 +622,7 @@ function AuthenticatedApp() {
 
           <Route path="core-pull" element={<CorePullScreen />} />
           <Route path="client-management" element={<ClientManagementScreen />} />
+          <Route path="client-contact-approvals" element={<ClientContactApprovalsScreen />} />
           <Route path="employees" element={<EmployeesConsolidatedScreen />} />
           <Route path="employees/:employeeId" element={<EmployeeProfileScreen />} />
           <Route path="my-performance" element={<MyPerformanceScreen />} />

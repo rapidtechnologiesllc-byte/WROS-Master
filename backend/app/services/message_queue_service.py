@@ -68,6 +68,8 @@ class MessageQueueService:
         tenant_id = int(tenant_id)
         trace_id = trace_id or str(uuid4())  # Generate trace_id if not provided
         data['__trace_id'] = trace_id  # Embed trace_id in payload for propagation
+        from app.services.outbound_transport import stamp_payload
+        stamp_payload(data)  # the signed-in person who queued it: whose send it is (client contact confidentiality)
 
         # HIGH FIX #13: Validate payload size to prevent OOM crashes
         import json as json_module

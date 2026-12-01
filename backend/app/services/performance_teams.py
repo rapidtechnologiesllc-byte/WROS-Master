@@ -54,8 +54,10 @@ def book_meeting(*, subject: str, body_html: str, start: datetime, end: datetime
         "isOnlineMeeting": True,
         "onlineMeetingProvider": "teamsForBusiness",
     }
-    response = _check(requests.post(f"{GRAPH}/users/{_organizer()}/events", headers=_headers(), json=payload,
-                                    timeout=TIMEOUT_SECONDS), "Booking the Teams meeting")
+    from app.services import outbound_transport  # invites attendees: the one way out
+    response = _check(outbound_transport.graph("POST", f"{GRAPH}/users/{_organizer()}/events",
+                                               token=EmailService._get_token(), json=payload,
+                                               timeout=TIMEOUT_SECONDS), "Booking the Teams meeting")
     event = response.json()
     return event["id"], (event.get("onlineMeeting") or {}).get("joinUrl")
 

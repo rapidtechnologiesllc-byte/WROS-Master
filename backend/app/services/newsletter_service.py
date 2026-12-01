@@ -3,7 +3,6 @@ from datetime import datetime
 import logging
 from typing import List, Optional
 
-import requests
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -38,12 +37,10 @@ def _send_via_graph(access_token: str, to_email: str, subject: str, body_html: s
     """
     from app.core.email_policy import ensure_person_email
     ensure_person_email(to_email, "Recipient")  # never a distribution list (counted as that recipient failing)
-    response = requests.post(
-        "https://graph.microsoft.com/v1.0/me/sendMail",
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-        },
+    from app.services import outbound_transport  # the one way out (client contact confidentiality)
+
+    response = outbound_transport.graph(
+        "POST", "https://graph.microsoft.com/v1.0/me/sendMail", token=access_token,
         json={
             "message": {
                 "subject": subject,
@@ -312,16 +309,28 @@ class NewsletterService:
             f"Sending newsletter {newsletter_id} immediately to {len(subscribers)} subscriber(s)"
         )
 
+        # A subscriber who is also a client contact gets newsletters only with a standing NEWSLETTER approval
+        # (client contact confidentiality, design 3.4 #4), whoever sends it
+        from app.services import client_contact_guard, outbound_transport
+
+        allowed, skipped = client_contact_guard.allowed_recipients(
+            db, None, [s.email for s in subscribers], "NEWSLETTER", None)
+        allowed_set = set(allowed)
+        if skipped:
+            logger.info(f"Newsletter {newsletter_id}: {len(skipped)} client contact(s) left out (no standing approval)")
+        subscribers = [s for s in subscribers if s.email in allowed_set]
+
         failed = 0
-        for sub in subscribers:
-            try:
-                _send_via_graph(
-                    graph_access_token, sub.email, newsletter.subject, newsletter.content,
-                )
-            except Exception as exc:
-                logger.error(f"Error: {str(exc)}", exc_info=True)
-                logger.error(f"Failed to send to {sub.email}: {exc}")
-                failed += 1
+        with outbound_transport.context(actor=None, purpose="NEWSLETTER"):
+            for sub in subscribers:
+                try:
+                    _send_via_graph(
+                        graph_access_token, sub.email, newsletter.subject, newsletter.content,
+                    )
+                except Exception as exc:
+                    logger.error(f"Error: {str(exc)}", exc_info=True)
+                    logger.error(f"Failed to send to subscriber {sub.id}: {exc}")
+                    failed += 1
 
         # Cancel any pending scheduled job for this newsletter
         job_id = f"send_newsletter_{newsletter.id}"

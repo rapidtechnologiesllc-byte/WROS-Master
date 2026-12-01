@@ -35,7 +35,8 @@ class EmailService:
             "Content-Type": "application/json",
         }
         try:
-            response = requests.post(endpoint, headers=headers, json=payload, timeout=15)
+            from app.services import outbound_transport  # the one way out (client contact confidentiality)
+            response = outbound_transport.graph("POST", endpoint, token=access_token, json=payload, timeout=15)
             response.raise_for_status()
         except requests.exceptions.HTTPError as e:
             detail = "Unknown error"
@@ -712,11 +713,8 @@ class EmailService:
                     f"https://graph.microsoft.com/v1.0/users/{cls.SERVICE_EMAIL}"
                     f"/events/{quote(outlook_event_id, safe='')}"  # Graph ids hold '/' and '=': encoded
                 )
-                headers = {
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                }
-                resp = requests.delete(delete_url, headers=headers, timeout=15)
+                from app.services import outbound_transport  # the attendees are told: checked first
+                resp = outbound_transport.graph("DELETE", delete_url, token=token, timeout=15)
                 if resp.status_code == 204:
                     event_deleted = True
                     logger.info(

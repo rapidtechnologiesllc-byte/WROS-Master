@@ -513,7 +513,8 @@ function ClientContactsPanel({ clientId, contacts, loading, error, onContactAdde
               {c.details_visible === false ? (
                 <div className="mt-0.5 text-xs text-gray-400">
                   Contact details are visible to the account manager, the client owner, the business unit's Partner
-                  and the CEO.
+                  and the CEO. A message you send to this contact waits for their approval in{" "}
+                  <a className="text-orange-600 underline" href="/client-contact-approvals">Client contact approvals</a>.
                 </div>
               ) : null}
             </div>

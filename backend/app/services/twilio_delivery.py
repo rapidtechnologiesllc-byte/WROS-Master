@@ -12,6 +12,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.services.delivery_service import DeliveryService, DeliveryResult, UnsupportedChannelError
+from app.services.outbound_transport import ClientContactHeld
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +92,9 @@ class TwilioDeliveryService(DeliveryService):
                     f"to {to_number} from {from_number} (body_len={len(body)})"
                 )
 
-                message = self.client.messages.create(
-                    from_=f"whatsapp:{from_number}",
-                    body=body,
-                    to=f"whatsapp:{to_number}"
-                )
+                from app.services import outbound_transport  # the one way out (client contact confidentiality)
+                message = outbound_transport.twilio_send(self.client, from_=f"whatsapp:{from_number}", body=body,
+                                                         to=f"whatsapp:{to_number}")
 
                 logger.info(
                     f"[TwilioDelivery] WhatsApp sent successfully to {to_number}, "
@@ -109,6 +108,8 @@ class TwilioDeliveryService(DeliveryService):
                     error=None
                 )
 
+            except ClientContactHeld:
+                raise  # held for approval: not a delivery failure to retry
             except Exception as e:
                 last_error = e
                 logger.warning(

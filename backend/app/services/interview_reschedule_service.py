@@ -95,7 +95,8 @@ def _default_graph_delete_event_call(organizer_email: str, event_id: str) -> Non
 
     access_token = get_graph_token()
     endpoint = f"https://graph.microsoft.com/v1.0/users/{organizer_email}/events/{event_id}"
-    resp = requests.delete(endpoint, headers={"Authorization": f"Bearer {access_token}"}, timeout=10)
+    from app.services import outbound_transport  # the attendees are told: checked first
+    resp = outbound_transport.graph("DELETE", endpoint, token=access_token, timeout=10)
     resp.raise_for_status()
 
 def _find_current_interview(db: Session, candidate_id: str) -> Optional[SubmissionInterview]:

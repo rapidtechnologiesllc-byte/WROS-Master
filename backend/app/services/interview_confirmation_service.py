@@ -137,7 +137,8 @@ def _default_graph_create_event_call(organizer_email: str, subject: str, start_i
         "body": {"contentType": "Text", "content": body},
         "attendees": [{"emailAddress": {"address": a}, "type": "required"} for a in attendees],
     }
-    resp = requests.post(endpoint, headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}, json=payload, timeout=10)
+    from app.services import outbound_transport  # invites attendees: the one way out
+    resp = outbound_transport.graph("POST", endpoint, token=access_token, json=payload, timeout=10)
     resp.raise_for_status()
     return resp.json()["id"]
 

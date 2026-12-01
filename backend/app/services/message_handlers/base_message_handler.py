@@ -60,8 +60,10 @@ def time_bound(timeout_seconds: float = 15):
                 except Exception as e:
                     exception[0] = e
 
-            # Run handler in thread
-            thread = threading.Thread(target=target, daemon=False)
+            # Run handler in thread, in a copy of the caller's context (who is sending and why: a new thread
+            # would otherwise start with none, client contact confidentiality)
+            import contextvars
+            thread = threading.Thread(target=contextvars.copy_context().run, args=(target,), daemon=False)
             thread.start()
             thread.join(timeout=timeout_seconds)
 
