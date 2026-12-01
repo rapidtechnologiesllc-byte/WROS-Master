@@ -66,11 +66,11 @@ def queue_meeting(interview: Interview, tenant_id: Optional[int]) -> bool:
 
 
 def attendees(db: Session, interview: Interview) -> Tuple[List[str], List[str], str]:
-    """(invited, held back, why): the candidate when they may be emailed; internal panel members; never an address at a
-    client's domain (those need approval)."""
-    from app.core.mail_domains import domain_of, own_domains
+    """(invited, held back, why): the candidate when they may be emailed; internal panel members; a client interviewer
+    only when the person who booked it is privileged for the client, a standing INTERVIEW approval covers them, or this
+    send carries an approval for them (client contact confidentiality); the rest wait for approval."""
+    from app.services import client_contact_guard, outbound_transport
     from app.services.candidate_contact_policy import can_receive_transactional
-    from app.services.client_email_log_service import match_clients
 
     invited, held, notes = [], [], []
     candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
@@ -79,17 +79,21 @@ def attendees(db: Session, interview: Interview) -> Tuple[List[str], List[str], 
         invited.append(candidate.candidateEmail)
     else:
         notes.append(f"the candidate is not invited ({reason})")
-    ours = own_domains(db, candidate.tenant_id if candidate is not None else None)
     panel = [e for (e,) in db.query(Users.UserEmail).join(PanelMember, PanelMember.interviewer_id == Users.UserID)
              .filter(PanelMember.panel_id == interview.panel_id) if e]
-    for email in dict.fromkeys(panel):
-        if domain_of(email) not in ours and match_clients(db, [email]):
-            held.append(email)
-        else:
-            invited.append(email)
+    ctx = outbound_transport.current()
+    approved = []
+    if ctx.get("decision_id"):
+        from app.models.client_contact_hold import ClientContactHeldMessage
+
+        decision = db.get(ClientContactHeldMessage, ctx["decision_id"])
+        approved = decision.recipients if decision is not None and decision.status in ("CLEARED", "RELEASED") else []
+    tenant_id = candidate.tenant_id if candidate is not None else None
+    allowed_panel, held = client_contact_guard.allowed_recipients(
+        db, ctx.get("actor"), list(dict.fromkeys(panel)), "INTERVIEW", tenant_id, approved)
+    invited += allowed_panel
     if held:
-        notes.append(f"{len(held)} client interviewer(s) not invited directly: client contacts need the account "
-                     "manager's approval")
+        notes.append(f"{len(held)} client interviewer(s) not invited yet: waiting for the account manager's approval")
     return invited, held, "; ".join(notes)
 
 
@@ -129,12 +133,16 @@ def ensure_online_meeting(db: Session, interview_id: int, *, http=requests, toke
     if interview is None or not needs_meeting(interview):
         db.commit()  # nothing changed: releases the row lock
         return None
+    from app.services import outbound_transport
+
     invited, held, why = attendees(db, interview)
-    headers = {"Authorization": f"Bearer {token or _token()}", "Content-Type": "application/json"}
+    token = token or _token()
     mailbox = settings.THUNDER_MAILBOX
     try:
-        response = http.post(f"{GRAPH}/users/{mailbox}/events?sendUpdates=all", headers=headers,
-                             json=_event_payload(db, interview, invited), timeout=GRAPH_TIMEOUT_SECONDS)
+        with outbound_transport.context(purpose="INTERVIEW", entity_type="interview", entity_id=interview.id):
+            response = outbound_transport.graph("POST", f"{GRAPH}/users/{mailbox}/events?sendUpdates=all", token=token,
+                                                json=_event_payload(db, interview, invited), http=http,
+                                                timeout=GRAPH_TIMEOUT_SECONDS)
     except requests.RequestException as exc:
         db.commit()  # nothing changed: releases the row lock
         raise MeetingNotCreated(f"Microsoft Graph did not answer: {exc}") from exc
@@ -153,23 +161,40 @@ def ensure_online_meeting(db: Session, interview_id: int, *, http=requests, toke
     interview.meeting_link = (event.get("onlineMeeting") or {}).get("joinUrl")
     _history(db, interview, "Teams meeting created; it is recorded and transcribed." + (f" Note: {why}." if why else ""))
     db.commit()  # the link is kept before anything else can fail
+    _hold_client_interviewers(db, interview, held)
     if interview.meeting_link:
         try:
-            prepare_meeting([mailbox], interview.meeting_link, http=http, token=token or headers["Authorization"][7:])
+            prepare_meeting([mailbox], interview.meeting_link, http=http, token=token)
         except TranscriptAccessDenied as exc:
             logger.error(f"[InterviewMeeting] recording not switched on for interview {interview.id}: {exc}")
     return interview.meeting_link
 
 
-def queue_meeting_change(interview: Interview, tenant_id: Optional[int], action: str) -> bool:
-    """A rescheduled ("move") or cancelled ("cancel") interview's Teams event follows it (queued, never in the request)."""
-    if not interview.outlook_event_id or action not in ("move", "cancel"):
+def _hold_client_interviewers(db: Session, interview: Interview, held: List[str]) -> None:
+    """Client interviewers left off the invitation wait for approval; on release they are added (action "attendees")."""
+    if not held:
+        return
+    from app.services import outbound_transport
+
+    with outbound_transport.context(purpose="INTERVIEW", entity_type="interview", entity_id=interview.id,
+                                    summary="Interview invitation for a client interviewer"):
+        outbound_transport.hold_intent(db, held, "CALENDAR", {"kind": "interview_attendees", "interview_id": interview.id})
+
+
+def queue_meeting_change(interview: Interview, tenant_id: Optional[int], action: str,
+                         decision_id: Optional[str] = None) -> bool:
+    """A rescheduled ("move") or cancelled ("cancel") interview's Teams event follows it; "attendees" adds the client
+    interviewers an approval released (queued, never in the request)."""
+    if not interview.outlook_event_id or action not in ("move", "cancel", "attendees"):
         return False
+    from app.services.outbound_transport import DECISION_KEY
     from app.services.thunder_mail.cadence_service import enqueue_once
 
-    stamp = f"{interview.start_time:%Y%m%dT%H%M}" if action == "move" else "x"
-    return enqueue_once(INTERVIEW_MEETING_TASK, f"interview-meeting-{action}:{interview.id}:{stamp}",
-                        {"interview_id": interview.id, "action": action}, tenant_id)
+    stamp = {"move": f"{interview.start_time:%Y%m%dT%H%M}", "cancel": "x", "attendees": decision_id or "x"}[action]
+    data = {"interview_id": interview.id, "action": action}
+    if decision_id:
+        data[DECISION_KEY] = decision_id
+    return enqueue_once(INTERVIEW_MEETING_TASK, f"interview-meeting-{action}:{interview.id}:{stamp}", data, tenant_id)
 
 
 def change_meeting(db: Session, interview_id: int, action: str, *, http=requests, token: Optional[str] = None) -> str:
@@ -183,23 +208,35 @@ def change_meeting(db: Session, interview_id: int, action: str, *, http=requests
     interview = db.get(Interview, interview_id)
     if interview is None or not interview.outlook_event_id:
         return "no event"
+    from app.services import outbound_transport
+
     url = f"{GRAPH}/users/{quote(settings.THUNDER_MAILBOX)}/events/{quote(interview.outlook_event_id, safe='')}"
-    headers = {"Authorization": f"Bearer {token or _token()}", "Content-Type": "application/json"}
+    token = token or _token()
     try:
-        if action == "cancel":
-            response = http.post(f"{url}/cancel", headers=headers, timeout=GRAPH_TIMEOUT_SECONDS,
-                                 json={"comment": "This interview was cancelled."})
-        else:
-            response = http.patch(url, headers=headers, timeout=GRAPH_TIMEOUT_SECONDS, json={
-                "start": {"dateTime": interview.start_time.isoformat(), "timeZone": "UTC"},
-                "end": {"dateTime": interview.end_time.isoformat(), "timeZone": "UTC"}})
+        with outbound_transport.context(purpose="INTERVIEW", entity_type="interview", entity_id=interview.id):
+            if action == "cancel":
+                response = outbound_transport.graph("POST", f"{url}/cancel", token=token, http=http,
+                                                    timeout=GRAPH_TIMEOUT_SECONDS,
+                                                    json={"comment": "This interview was cancelled."})
+            elif action == "attendees":
+                invited, _held, _why = attendees(db, interview)
+                response = outbound_transport.graph("PATCH", url, token=token, http=http, timeout=GRAPH_TIMEOUT_SECONDS,
+                                                    json={"attendees": [{"emailAddress": {"address": a}, "type": "required"}
+                                                                        for a in invited]})
+            else:
+                response = outbound_transport.graph("PATCH", url, token=token, http=http, timeout=GRAPH_TIMEOUT_SECONDS,
+                                                    json={"start": {"dateTime": interview.start_time.isoformat(),
+                                                                    "timeZone": "UTC"},
+                                                          "end": {"dateTime": interview.end_time.isoformat(),
+                                                                  "timeZone": "UTC"}})
     except requests.RequestException as exc:
         raise MeetingNotCreated(f"Microsoft Graph did not answer: {exc}") from exc
     if response.status_code == 404:
         return "not ours"
     if response.status_code >= 300:
         raise MeetingNotCreated(f"Graph refused to {action} the meeting: {response.status_code}")
-    _history(db, interview, "Teams meeting cancelled." if action == "cancel" else "Teams meeting moved to the new time.")
+    _history(db, interview, {"cancel": "Teams meeting cancelled.", "attendees": "Approved client interviewers invited.",
+                             "move": "Teams meeting moved to the new time."}[action])
     db.commit()
     return action
 
@@ -220,7 +257,7 @@ class InterviewMeetingHandler:
             raise DeliveryDeferred("Microsoft Graph is not configured: the Teams meeting waits")
         action = (message.payload or {}).get("action") or "create"
         try:
-            if action in ("move", "cancel"):
+            if action in ("move", "cancel", "attendees"):
                 return {"interview_id": interview_id, "action": change_meeting(db, int(interview_id), action)}
             link = ensure_online_meeting(db, int(interview_id))
         except MeetingNotCreated as exc:

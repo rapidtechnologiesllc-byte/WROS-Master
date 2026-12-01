@@ -8,6 +8,8 @@ import os
 import logging
 import time
 import uuid
+
+from app.services.outbound_transport import ClientContactHeld
 from typing import Optional
 from sqlalchemy.orm import Session
 
@@ -169,7 +171,8 @@ class EmailDeliveryService(DeliveryService):
                     html_content=body if html else None
                 )
 
-                response = self.client.send(mail)
+                from app.services import outbound_transport  # the one way out (client contact confidentiality)
+                response = outbound_transport.sendgrid_send(self.client, mail, to_email)
 
                 logger.info(
                     f"[SendGrid] Email sent to {to_email}, "
@@ -184,6 +187,8 @@ class EmailDeliveryService(DeliveryService):
                     error=None
                 )
 
+            except ClientContactHeld:
+                raise  # held for approval: not a delivery failure to retry
             except Exception as e:
                 last_error = e
                 logger.warning(f"[SendGrid] Attempt {attempt} failed for {to_email}: {str(e)}")
@@ -227,7 +232,8 @@ class EmailDeliveryService(DeliveryService):
                     plain_text_content=body if not html else None
                 )
 
-                poller = self.client.begin_send(email_message)
+                from app.services import outbound_transport  # the one way out (client contact confidentiality)
+                poller = outbound_transport.acs_send(self.client, email_message, to_email)
                 result = poller.result()
 
                 logger.info(
@@ -243,6 +249,8 @@ class EmailDeliveryService(DeliveryService):
                     error=None
                 )
 
+            except ClientContactHeld:
+                raise  # held for approval: not a delivery failure to retry
             except Exception as e:
                 last_error = e
                 logger.warning(f"[Azure] Attempt {attempt} failed for {to_email}: {str(e)}")

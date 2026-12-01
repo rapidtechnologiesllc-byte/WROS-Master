@@ -92,6 +92,10 @@ class GraphMailbox:
 
     def create_draft(self, to: str, subject: str, html: str, ref: str) -> Tuple[str, Optional[str], Optional[str]]:
         ensure_person_email(to, "Recipient")  # never a distribution list (app.core.email_policy)
+        from app.services import outbound_transport
+
+        # a client contact is checked before anything is drafted (nothing with a live link waits in Drafts)
+        outbound_transport.authorize([to, *self.cc], "EMAIL")
         message = {
             "subject": subject,
             "body": {"contentType": "HTML", "content": html},
@@ -118,7 +122,10 @@ class GraphMailbox:
         return self._ids({**draft, **data, "id": draft["id"]})
 
     def send(self, message_id: str) -> None:
-        self._call("POST", f"/messages/{message_id}/send")
+        """Through outbound_transport: the draft's real recipients are read back and checked first."""
+        from app.services import outbound_transport
+
+        outbound_transport.send_draft(self, message_id)
 
     def is_draft(self, message_id: str) -> bool:
         return bool(self._call("GET", f"/messages/{message_id}", params={"$select": "isDraft"}).get("isDraft"))

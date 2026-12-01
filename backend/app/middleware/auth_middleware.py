@@ -266,6 +266,10 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
         request.state.user_email = payload.get("email")
         request.state.user_type = payload.get("type")
         request.state.user_name = payload.get("name")
+        if payload.get("type") == "user":
+            # who is acting, for every send this request makes or queues (client contact confidentiality)
+            from app.services.outbound_transport import set_request_actor
+            set_request_actor(payload.get("sub"), payload.get("tenant_id"))
 
         # Log successful authentication
         logger.debug(

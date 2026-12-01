@@ -47,6 +47,8 @@ export const formatApiErrorMessage = (payload) => {
         .join("; ");
     }
     if (typeof detail === "object" && detail.msg) return String(detail.msg);
+    // a message to a client contact held for approval: {held_for_approval, message}
+    if (typeof detail === "object" && detail.held_for_approval && detail.message) return String(detail.message);
     // gate refusals: {message, blockers: [...]} -> "message: blocker; blocker"
     if (typeof detail === "object" && Array.isArray(detail.blockers)) {
       const reasons = detail.blockers.filter(Boolean).join("; ");

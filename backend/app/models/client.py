@@ -51,7 +51,7 @@ BILLING_CURRENCIES = ("USD", "INR", "GBP", "EUR", "CAD", "AUD")
 # CLIENT_OWNER (2026-10-30): the person who owns the relationship -- separate from the account manager
 # DETAILS: any other field edit (old/new of each changed field). Emails live in client_emails.
 CLIENT_CHANGE_TYPES = ("CREATED", "STATUS", "ACCOUNT_MANAGER", "CLIENT_OWNER", "TIER", "CONTRACT_TERMS",
-                       "BUSINESS_UNIT", "CONTRACTING_COMPANY", "DETAILS")
+                       "BUSINESS_UNIT", "CONTRACTING_COMPANY", "DETAILS", "CONTACT_MESSAGE")
 # OUT: staff -> client (helpdesk on CC/BCC); IN: client -> us (received in the helpdesk mailbox);
 # TEAM: the system's email to the client's internal team about a change on the client
 CLIENT_EMAIL_DIRECTIONS = ("OUT", "IN", "TEAM")

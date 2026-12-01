@@ -302,7 +302,7 @@ def _graph_client_for(user_id: str) -> dict:
         raise HTTPException(401, "Outlook is not connected or the session expired. Connect Outlook from My Tasks.")
     return {"access_token": token}
 
-def _make_graph_request(method: str, endpoint: str, access_token: str, json_data=None):
+def _make_graph_request(method: str, endpoint: str, access_token: str, json_data=None, auth=None):
     """
     Helper to make Graph API requests using requests library.
     """
@@ -315,7 +315,8 @@ def _make_graph_request(method: str, endpoint: str, access_token: str, json_data
     if method.upper() == "GET":
         response = requests.get(url, headers=headers)
     elif method.upper() == "POST":
-        response = requests.post(url, headers=headers, json=json_data)
+        from app.services import outbound_transport  # every POST here sends mail or invites: the one way out
+        response = outbound_transport.graph("POST", url, token=access_token, json=json_data, auth=auth or "app")
     else:
         raise ValueError(f"Unsupported method: {method}")
     
@@ -392,7 +393,7 @@ def send_mail(to: str, subject: str, body_text: str, account_id: str = Depends(_
         }
     }
 
-    _make_graph_request("POST", "/me/sendMail", token_data["access_token"], message_payload)
+    _make_graph_request("POST", "/me/sendMail", token_data["access_token"], message_payload, auth={"user": account_id})
     return {"status": "Mail sent"}
 
 # ---------- CREATE MEETING (CALENDAR EVENT) ----------
@@ -434,7 +435,7 @@ def schedule_meeting(
         event_payload["isOnlineMeeting"] = True
         event_payload["onlineMeetingProvider"] = "teamsForBusiness"
 
-    resp = _make_graph_request("POST", "/me/events", token_data["access_token"], event_payload)
+    resp = _make_graph_request("POST", "/me/events", token_data["access_token"], event_payload, auth={"user": account_id})
     created_json = resp.json()
 
     # If online meeting, Graph returns onlineMeeting.joinUrl inside event
@@ -721,13 +722,9 @@ def schedule_meeting_for_user(
             event_payload["onlineMeetingProvider"] = "teamsForBusiness"
         
         # Create event in user's calendar
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json"
-        }
         endpoint = f"https://graph.microsoft.com/v1.0/users/{organizer_email}/events"
-        
-        response = requests.post(endpoint, headers=headers, json=event_payload, timeout=10)
+        from app.services import outbound_transport  # invites attendees: the one way out
+        response = outbound_transport.graph("POST", endpoint, token=access_token, json=event_payload, timeout=10)
         response.raise_for_status()
         created_event = response.json()
         
@@ -768,6 +765,8 @@ def schedule_meeting_for_user(
             status_code=e.response.status_code,
             detail=f"Microsoft Graph API error: {error_detail}"
         )
+    except HTTPException:
+        raise  # a meeting held for a client contact's approval (409) stays a 409
     except Exception as e:
         logger.error(f"Error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to schedule meeting: {str(e)}")

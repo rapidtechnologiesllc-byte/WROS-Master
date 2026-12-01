@@ -8,6 +8,7 @@ export const ROUTES = {
   RESOURCE_MANAGEMENT: "/resource-management",
   CORE_PULL: "/core-pull",
   CLIENT_MANAGEMENT: "/client-management",
+  CLIENT_CONTACT_APPROVALS: "/client-contact-approvals",
   OPPORTUNITY_PIPELINE: "/opportunity-pipeline",
   EXECUTIVE_REVENUE_DASHBOARD: "/executive-revenue-dashboard",
   FINANCE_OPERATIONS: "/finance-operations",

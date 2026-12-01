@@ -99,6 +99,8 @@ from app.models.employee import (
     EmployeeEngineHistory,
 )
 from app.models.client import Client, ClientContact, ClientEmail, ClientHistory
+from app.models.client_contact_hold import (ClientContactDecision, ClientContactHeldMessage,  # noqa: F401
+                                           ClientContactStandingApproval, ClientDomain)
 from app.models.client_update import ClientUpdate, RoleOutreach, UpcomingRole
 from app.models.job_search import JobSearchCriteria, JobSearchMatch, SavedCandidateSearch, SkillSynonym
 from app.models.reply_draft import ReplyDraft
