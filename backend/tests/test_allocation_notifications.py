@@ -37,3 +37,17 @@ def test_a_placement_and_a_rate_change_email_the_people_it_concerns(db, world, m
         assert any(c.args[2]["user_id"] == world.head.UserID for c in changed)
         assert "USD 125.00/h" in changed[0].args[2]["html"]
         assert "Client agreed a rate increase" in changed[0].args[2]["html"]
+
+
+def test_an_employee_without_a_login_is_logged_not_skipped_silently(db, world, mail, caplog):  # noqa: F811
+    import logging
+
+    project = Project(tenant_id=1, client_id=world.client.id, name=f"NoLogin {_uid()}",
+                      delivery_engine="SPECIALITY", is_billable=True)
+    db.add(project)
+    worker = _person(db, world)  # no wros_user_id: no login
+    db.flush()
+    with caplog.at_level(logging.WARNING), patch("app.services.thunder_mail.cadence_service.enqueue_once", return_value=True):
+        allocate_employee_to_project(db, tenant_id=1, employee=worker, demand=None, project=project,
+                                     role="Analyst", billing_rate_usd_cents=10000, start_date=date(2026, 9, 1))
+    assert any("has no login with an email address" in r.getMessage() for r in caplog.records)

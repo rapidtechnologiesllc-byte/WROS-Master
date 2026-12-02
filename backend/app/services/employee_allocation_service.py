@@ -493,8 +493,13 @@ def notify_allocation_terms(db: Session, allocation: EmployeeAllocation, employe
     from app.services.timesheet_unlock_service import approver_chain
 
     people = []
-    if employee.wros_user_id:
-        people.append(db.get(Users, employee.wros_user_id))
+    own_login = db.get(Users, employee.wros_user_id) if employee.wros_user_id else None
+    if own_login is None or not own_login.UserEmail:
+        # Staff mail goes only to a login with an address (staff_mail_service). The approvers still hear of it, but
+        # the employee does not: say so in the log rather than skip silently (architect review 2026-12-02).
+        logger.warning(f"[Allocation] employee {employee.id} has no login with an email address; "
+                       f"'{kind}' email for allocation {allocation.id} goes to the approvers only")
+    people.append(own_login)
     people.extend(approver_chain(db, employee)[:3])
     label = _placement_label(db, allocation)
     name = f"{employee.first_name} {employee.last_name}".strip()
