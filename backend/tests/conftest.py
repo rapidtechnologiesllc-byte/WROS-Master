@@ -138,7 +138,8 @@ engine = create_engine(
     connect_args={
         "application_name": "wros_test_suite",
         # Naive timestamps vs datetime.utcnow(): run the session in UTC (as app.core.database does)
-        "options": "-c timezone=UTC",
+        # Same search_path as app.core.database (app_schema first): raw SQL names tables unqualified.
+        "options": "-c timezone=UTC -c search_path=app_schema,public",
     }
 )
 

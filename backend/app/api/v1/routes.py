@@ -44,6 +44,7 @@ from app.api.v1.endpoints.clients import router as clients_router
 from app.api.v1.endpoints.client_contact_approvals import router as client_contact_approvals_router
 from app.api.v1.endpoints.requisitions import router as requisitions_router
 from app.api.v1.endpoints.opportunities import router as opportunities_router
+from app.api.v1.endpoints.hubspot import router as hubspot_router
 from app.api.v1.endpoints.expenses import router as expenses_router
 from app.api.v1.endpoints.partner_incentives import router as partner_incentives_router
 from app.api.v1.endpoints.revenue_targets import router as revenue_targets_router
@@ -197,6 +198,7 @@ router.include_router(router=clients_router)
 router.include_router(router=client_contact_approvals_router)
 router.include_router(router=requisitions_router)
 router.include_router(router=opportunities_router)
+router.include_router(router=hubspot_router)
 router.include_router(router=expenses_router)
 router.include_router(router=partner_incentives_router)
 router.include_router(router=revenue_targets_router)
