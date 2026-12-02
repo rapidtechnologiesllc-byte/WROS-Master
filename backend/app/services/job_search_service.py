@@ -341,7 +341,23 @@ def credibility_score(db: Session, candidate) -> int:
 WEIGHT_SKILLS, WEIGHT_EXPERIENCE, WEIGHT_RECENCY = 60, 25, 15
 
 
-def percent_score(db: Session, candidate, job, today: Optional[date] = None) -> int:
+def skills_points(db: Session, job, found: Dict) -> int:
+    """Skills out of WEIGHT_SKILLS: the share of the job's required skills the candidate matched (a required skill
+    counts when one of its names was found on the profile, in skills, title or resume). Without the matches, or
+    without a structure to count against, the full weight stands."""
+    try:
+        requirements = structure_from_job(job, synonyms_for(db, job.tenant_id))["requirements"]
+    except JobSearchError:
+        return WEIGHT_SKILLS
+    if not requirements or found is None:
+        return WEIGHT_SKILLS
+    hit = {str(term).lower() for term in found}
+    matched = sum(1 for req in requirements
+                  if any(name.lower() in hit for part in req["parts"] for name in part))
+    return round(WEIGHT_SKILLS * matched / len(requirements))
+
+
+def percent_score(db: Session, candidate, job, today: Optional[date] = None, found: Optional[Dict] = None) -> int:
     today = today or date.today()
     years_needed = job.min_experience_years or 0
     months = candidate.total_experience_months
@@ -362,7 +378,7 @@ def percent_score(db: Session, candidate, job, today: Optional[date] = None) -> 
             recency = WEIGHT_RECENCY
         else:
             recency = WEIGHT_RECENCY // 2
-    return min(100, WEIGHT_SKILLS + experience + recency)
+    return min(100, skills_points(db, job, found) + experience + recency)
 
 
 # ---- capture --------------------------------------------------------------------------------------
@@ -388,7 +404,7 @@ def capture_for_job(db: Session, job: Jobs, now: Optional[datetime] = None) -> L
         if match is None:
             continue
         row = JobSearchMatch(tenant_id=job.tenant_id, job_id=job.jobID, candidate_id=candidate.candidateID,
-                             score=percent_score(db, candidate, job), credibility=credibility_score(db, candidate),
+                             score=percent_score(db, candidate, job, found=match.found), credibility=credibility_score(db, candidate),
                              found=match.found,
                              snippet=match.snippet or None, status="CAPTURED")
         db.add(row)

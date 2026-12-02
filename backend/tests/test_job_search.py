@@ -418,3 +418,12 @@ def test_the_endpoint_saves_rows_and_returns_them(db, api):
     assert response.json()["structure"]["requirements"] == [{"parts": [["Gosu", "GS"]]}]
     assert response.json()["query"] == '("Gosu" OR "GS") AND NOT "QA"'
     assert api.put(f"/api/v1/jobs/{job.jobID}/search-criteria", json={}, headers=_h(editor)).status_code == 400
+
+
+def test_the_match_counts_the_required_skills_the_candidate_has(db):
+    job = _billing_job(db)
+    candidate = factories.candidate(db, TENANT, total_experience_months=96)
+    everything = job_search.percent_score(db, candidate, job, found={"gosu": ["skills"], "guidewire billingcenter": ["skills"]})
+    half = job_search.percent_score(db, candidate, job, found={"gosu": ["skills"]})
+    assert everything > half
+    assert everything - half == round(job_search.WEIGHT_SKILLS / 2)
