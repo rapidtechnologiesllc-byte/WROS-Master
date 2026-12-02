@@ -8,6 +8,7 @@ import { Button, Input, Select } from "./ui";
 import { updateClient } from "../services/api/clients";
 import { getAllocationDropdowns, getAllocations, setPlacementBilling } from "../services/api/allocations";
 import { changeWorkOrderStatus, createWorkOrder, listWorkOrders, updateWorkOrder } from "../services/api/workOrders";
+import { getAllEmployees } from "../services/api/employees";
 
 const money = (cents) => (cents == null ? "—" : `$${(cents / 100).toFixed(2)}`);
 
@@ -149,8 +150,14 @@ export function BillingSetupPanel({ client, contacts, onClientChanged }) {
   );
 }
 
-function WorkOrderRow({ workOrder, onChanged }) {
+function WorkOrderRow({ workOrder, onChanged, employees = [] }) {
   const [endDate, setEndDate] = useState(workOrder.end_date || "");
+  const [sow, setSow] = useState({
+    employee_id: workOrder.employee_id || "",
+    sow_end_date: workOrder.sow_end_date || "",
+    sow_hours_total: workOrder.sow_hours_total ?? "",
+    sow_hours_opening: workOrder.sow_hours_opening ?? "",
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -176,8 +183,32 @@ function WorkOrderRow({ workOrder, onChanged }) {
       <div className="mt-1 text-xs text-gray-500">
         {workOrder.start_date} → {workOrder.end_date || "open-ended"} · bill rate {money(workOrder.billing_rate_usd_cents)}/h ·{" "}
         {workOrder.placement_count} placement(s)
+        {workOrder.employee_name ? <> · on PO: {workOrder.employee_name}</> : null}
+        {workOrder.sow_end_date ? <> · SOW ends {workOrder.sow_end_date}</> : null}
+        {sowRemainingPct(workOrder) !== null ? <> · SOW hours left {sowRemainingPct(workOrder)}%</> : null}
       </div>
       <ErrorLine text={error} />
+      {workOrder.status !== "ENDED" ? (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <Select label="Employee on this PO" value={sow.employee_id} onChange={(v) => setSow({ ...sow, employee_id: v })}
+            options={[{ value: "", label: "Not named yet" },
+              ...employees.map((e) => ({ value: e.id, label: `${e.first_name} ${e.last_name}`.trim() }))]} />
+          <Input label="SOW end date" type="date" value={sow.sow_end_date} onChange={(v) => setSow({ ...sow, sow_end_date: v })} />
+          <Input label="SOW hours total" type="number" value={sow.sow_hours_total}
+            onChange={(v) => setSow({ ...sow, sow_hours_total: v })} />
+          <Input label="SOW hours already used (before timesheets)" type="number" value={sow.sow_hours_opening}
+            onChange={(v) => setSow({ ...sow, sow_hours_opening: v })} />
+          <div className="sm:col-span-2">
+            <Button variant="ghost" disabled={busy}
+              onClick={() => run(() => updateWorkOrder(workOrder.id, {
+                employee_id: sow.employee_id || null,
+                sow_end_date: sow.sow_end_date || null,
+                sow_hours_total: sow.sow_hours_total === "" ? null : Number(sow.sow_hours_total),
+                sow_hours_opening: sow.sow_hours_opening === "" ? null : Number(sow.sow_hours_opening),
+              }))}>Save employee and SOW</Button>
+          </div>
+        </div>
+      ) : null}
       {workOrder.status !== "ENDED" ? (
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <Input label="End date" type="date" value={endDate} onChange={setEndDate} />
@@ -195,11 +226,21 @@ function WorkOrderRow({ workOrder, onChanged }) {
   );
 }
 
-const emptyWorkOrder = { po_number: "", demand_id: "", bill_rate: "", start_date: "", end_date: "", sow_reference: "" };
+const emptyWorkOrder = {
+  po_number: "", demand_id: "", employee_id: "", bill_rate: "", start_date: "", end_date: "", sow_reference: "",
+  sow_end_date: "", sow_hours_total: "", sow_hours_opening: "",
+};
+
+// The SOW's hours left as a share of its total, from the server (opening balance + approved timesheets)
+export function sowRemainingPct(workOrder) {
+  if (!workOrder?.sow_hours_total) return null;
+  return workOrder.sow_hours_remaining_pct ?? null;
+}
 
 export function WorkOrdersPanel({ client }) {
   const [workOrders, setWorkOrders] = useState(null);
   const [jobs, setJobs] = useState([]);
+  const [employees, setEmployees] = useState([]);
   const [form, setForm] = useState(emptyWorkOrder);
   const [showAdd, setShowAdd] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -220,6 +261,9 @@ export function WorkOrdersPanel({ client }) {
     getAllocationDropdowns()
       .then((data) => setJobs((data?.demands || []).filter((j) => j.client_id === client.id)))
       .catch((err) => setError(`Could not load the client's jobs: ${err.message}`));
+    getAllEmployees()
+      .then((rows) => setEmployees(rows))
+      .catch((err) => setError(`Could not load the employees: ${err.message}`));
   }, [load, client.id]);
 
   const set = (field) => (value) => setForm((f) => ({ ...f, [field]: value }));
@@ -236,6 +280,10 @@ export function WorkOrdersPanel({ client }) {
       setError("PO number, job, bill rate and start date are required.");
       return;
     }
+    if (form.sow_hours_opening && form.sow_hours_total && Number(form.sow_hours_opening) > Number(form.sow_hours_total)) {
+      setError("SOW hours already used cannot be more than the SOW hours total.");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -245,6 +293,11 @@ export function WorkOrdersPanel({ client }) {
         project_id: job?.project_id || undefined,
         billing_rate_usd_cents: Math.round(parseFloat(form.bill_rate) * 100), start_date: form.start_date,
         end_date: form.end_date || undefined, sow_reference: form.sow_reference || undefined,
+        // The named resource on this PO: the ledger links the hours and the billing to this person
+        employee_id: form.employee_id || undefined,
+        sow_end_date: form.sow_end_date || undefined,
+        sow_hours_total: form.sow_hours_total ? Number(form.sow_hours_total) : undefined,
+        sow_hours_opening: form.sow_hours_opening ? Number(form.sow_hours_opening) : undefined,
       });
       setForm(emptyWorkOrder);
       setShowAdd(false);
@@ -270,9 +323,16 @@ export function WorkOrdersPanel({ client }) {
               options={[{ value: "", label: jobs.length ? "Select job" : "No open jobs for this client" },
                 ...jobs.map((j) => ({ value: j.id, label: j.name }))]} />
             <Input label="Bill rate (USD / hour) *" type="number" value={form.bill_rate} onChange={set("bill_rate")} />
+            <Select label="Employee on this PO" value={form.employee_id} onChange={set("employee_id")}
+              options={[{ value: "", label: "Not named yet" },
+                ...employees.map((e) => ({ value: e.id, label: `${e.first_name} ${e.last_name}`.trim() }))]} />
             <Input label="SOW reference" value={form.sow_reference} onChange={set("sow_reference")} />
             <Input label="Start date *" type="date" value={form.start_date} onChange={set("start_date")} />
             <Input label="End date" type="date" value={form.end_date} onChange={set("end_date")} />
+            <Input label="SOW end date" type="date" value={form.sow_end_date} onChange={set("sow_end_date")} />
+            <Input label="SOW hours total" type="number" value={form.sow_hours_total} onChange={set("sow_hours_total")} />
+            <Input label="SOW hours already used (before timesheets)" type="number" value={form.sow_hours_opening}
+              onChange={set("sow_hours_opening")} />
           </div>
           <Button className="mt-2" onClick={save} disabled={saving}>{saving ? "Saving…" : "Create"}</Button>
         </div>
@@ -283,7 +343,7 @@ export function WorkOrdersPanel({ client }) {
         <div className="text-sm text-gray-400">No work orders yet.</div>
       ) : (
         <div className="space-y-2">
-          {workOrders.map((w) => <WorkOrderRow key={`${w.id}-${w.status}-${w.end_date}`} workOrder={w} onChanged={load} />)}
+          {workOrders.map((w) => <WorkOrderRow key={`${w.id}-${w.status}-${w.end_date}`} workOrder={w} onChanged={load} employees={employees} />)}
         </div>
       )}
     </div>

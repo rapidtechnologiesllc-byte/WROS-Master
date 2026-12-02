@@ -33,6 +33,7 @@ import SignatureModal from "../components/ui/SignatureModal";
 // undefined, so pre-filling an existing offer's dates threw at runtime.
 import dayjs from "dayjs";
 import { mapJobFromApi } from "../utils/jobMappers";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // State for action feedback (replaces toast notifications)
 const useActionFeedback = () => {
@@ -101,6 +102,7 @@ const PreonboardingModal = ({
       );
     }
   }, [offerId, form, setActionError]);
+  useSoftRefresh(fetchOfferDetails);
 
   useEffect(() => {
     if (offerId) {

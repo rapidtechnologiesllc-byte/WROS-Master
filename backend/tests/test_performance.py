@@ -21,6 +21,13 @@ JOINED = date(2026, 1, 5)
 TODAY = date(2026, 1, 20)
 
 
+@pytest.fixture(autouse=True)
+def _teams_off_unless_a_test_turns_it_on(monkeypatch):
+    """Teams booking and fetching are on in production; the tests fake Microsoft where they need it."""
+    monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", False)
+    monkeypatch.setattr(settings, "PERF_REVIEW_FETCH_RECORDINGS", False)
+
+
 @pytest.fixture
 def api(db):
     client = ApiClient(db)
@@ -94,10 +101,12 @@ def _open(db, world, today=TODAY):
 # --- periods and reviewers ---------------------------------------------------------------------
 
 def test_periods_manager_fortnights_from_joining_month_and_quarter(world):
-    assert perf.period("MANAGER", world.employee, TODAY) == (date(2026, 1, 19), date(2026, 2, 1))
-    assert perf.period("MANAGER", world.employee, JOINED) == (JOINED, date(2026, 1, 18))
-    assert perf.period("BU_HEAD", world.employee, TODAY) == (date(2026, 1, 1), date(2026, 1, 31))
+    # CEO 2026-12-01: the manager monthly, the BU head every 2 months, the partner quarterly
+    assert perf.period("MANAGER", world.employee, TODAY) == (date(2026, 1, 1), date(2026, 1, 31))
+    assert perf.period("BU_HEAD", world.employee, TODAY) == (date(2026, 1, 1), date(2026, 2, 28))
+    assert perf.period("BU_HEAD", world.employee, date(2026, 4, 9)) == (date(2026, 3, 1), date(2026, 4, 30))
     assert perf.period("PARTNER", world.employee, date(2026, 5, 9)) == (date(2026, 4, 1), date(2026, 6, 30))
+    assert perf.meeting_day(date(2026, 1, 31)) == date(2026, 1, 29)  # the last Thursday
 
 
 def test_reviewer_at_each_level(db, world):
@@ -126,12 +135,13 @@ def test_job_opens_one_review_by_the_reporting_manager_idempotently(db, world):
     assert len(_reviews(db, world)) == 1
 
 
-@pytest.mark.parametrize("leader,level", [("bu_head", "BU_HEAD"), ("partner", "PARTNER")])
-def test_a_direct_report_of_the_bu_head_or_partner_is_reviewed_at_their_cadence(db, world, leader, level):
+@pytest.mark.parametrize("leader", ["bu_head", "partner"])
+def test_one_reviewer_is_one_touch_point(db, world, leader):
+    """A BU head or partner who is also the reporting manager holds the monthly touch point, not a second one."""
     world.employee.reporting_manager_user_id = getattr(world, leader).UserID
     db.commit()
     _open(db, world)
-    assert {r.level: r.reviewer_user_id for r in _reviews(db, world)} == {level: getattr(world, leader).UserID}
+    assert {r.level: r.reviewer_user_id for r in _reviews(db, world)} == {"MANAGER": getattr(world, leader).UserID}
 
 
 def test_a_review_by_someone_who_is_not_the_manager_is_withdrawn(db, world):
@@ -168,28 +178,41 @@ def test_reviews_past_due_are_missed_and_the_next_period_opens(db, world):
     _open(db, world, today=date(2026, 2, 2))
     manager_reviews = _reviews(db, world, level="MANAGER")
     assert [(r.period_start, r.status) for r in manager_reviews] == [
-        (date(2026, 1, 19), "MISSED"), (date(2026, 2, 2), "PENDING")]
+        (date(2026, 1, 1), "MISSED"), (date(2026, 2, 1), "PENDING")]
 
 
-def test_teams_features_are_off_by_default():
-    assert settings.PERF_REVIEW_TEAMS_ENABLED is False
-    assert settings.PERF_REVIEW_FETCH_RECORDINGS is False
-
-
-def test_meeting_is_booked_and_recorded_when_teams_is_on(db, world, monkeypatch):
-    booked, recorded = [], []
+def test_one_recurring_recorded_meeting_per_pair(db, world, monkeypatch):
+    """CEO 2026-12-01: auto-scheduled on both Teams calendars, recurring, recorded and transcribed."""
+    booked = []
     monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
-    monkeypatch.setattr(performance_teams, "book_meeting",
+    monkeypatch.setattr(performance_teams, "book_series",
                         lambda **kw: (booked.append(kw) or ("event-1", "https://teams.example/join/1")))
-    monkeypatch.setattr(performance_teams, "record_automatically", lambda url: recorded.append(url))
     _open(db, world)
     review = _reviews(db, world, level="MANAGER")[0]
     assert review.status == "SCHEDULED" and review.meeting_join_url == "https://teams.example/join/1"
-    assert review.meeting_start.date() <= review.due_date
-    assert review.meeting_start.weekday() < 5 and review.meeting_start.hour == settings.PERF_REVIEW_MEETING_HOUR
-    assert (review.meeting_end - review.meeting_start) == timedelta(minutes=settings.PERF_REVIEW_MEETING_MINUTES)
+    assert review.meeting_start.date() == perf.meeting_day(review.period_end) <= review.due_date
+    assert review.meeting_start.hour == settings.PERF_REVIEW_MEETING_HOUR
     assert booked[0]["attendee_emails"] == [world.manager.UserEmail, world.employee.email]
-    assert "https://teams.example/join/1" in recorded
+    assert booked[0]["interval_months"] == 1
+    _open(db, world, today=date(2026, 2, 3))  # next month: the same series, no second booking
+    assert len(booked) == 1
+    assert _reviews(db, world, level="MANAGER", status="SCHEDULED")[0].meeting_join_url == "https://teams.example/join/1"
+
+
+def test_the_bu_head_and_partner_review_only_their_reporting_tree(db, world):
+    """The BU head (every 2 months) and the partner (quarterly) review the employee only when they are above them
+    in the org chart; otherwise only the reporting manager does (never BU- or org-wide)."""
+    _open(db, world)
+    assert {r.level for r in _reviews(db, world)} == {"MANAGER"}
+    manager_row = factories.employee(db, wros_user_id=world.bu_head.UserID, first_name="Hari", last_name="Head",
+                                     status="ALLOCATED", joining_date=date(2024, 1, 1),
+                                     reporting_manager_user_id=world.partner.UserID)
+    db.query(perf.Employee).filter(perf.Employee.wros_user_id == world.manager.UserID).update(
+        {"reporting_manager_user_id": world.bu_head.UserID})
+    db.commit()
+    assert manager_row is not None
+    plan = {level: reviewer.UserID for level, reviewer in perf.review_plan(db, world.employee)}
+    assert plan == {"MANAGER": world.manager.UserID, "BU_HEAD": world.bu_head.UserID, "PARTNER": world.partner.UserID}
 
 
 def test_a_booking_failure_is_recorded_and_not_retried(db, world, monkeypatch):
@@ -200,7 +223,7 @@ def test_a_booking_failure_is_recorded_and_not_retried(db, world, monkeypatch):
         raise performance_teams.GraphError("Booking the Teams meeting: HTTP 403 Access denied")
 
     monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
-    monkeypatch.setattr(performance_teams, "book_meeting", fail)
+    monkeypatch.setattr(performance_teams, "book_series", fail)
     _open(db, world)
     review = _reviews(db, world, level="MANAGER")[0]
     assert review.status == "PENDING" and "HTTP 403" in review.meeting_note
@@ -212,6 +235,7 @@ def test_a_booking_failure_is_recorded_and_not_retried(db, world, monkeypatch):
 def _scheduled(db, world):
     review = _reviews(db, world, level="MANAGER")[0]
     review.meeting_join_url = "https://teams.example/join/1"
+    review.meeting_start = datetime(2026, 1, 21, 11, 0)
     review.meeting_end = datetime(2026, 1, 21, 12, 0)
     review.status = "SCHEDULED"
     db.commit()
@@ -223,10 +247,11 @@ def test_recording_is_pulled_from_teams_after_the_meeting(db, world, monkeypatch
     review = _scheduled(db, world)
     monkeypatch.setattr(settings, "PERF_REVIEW_FETCH_RECORDINGS", True)
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
-    monkeypatch.setattr(performance_teams, "fetch_recording", lambda url, max_bytes: b"video-bytes")
+    monkeypatch.setattr(performance_teams, "fetch_occurrence_recording", lambda url, s, e, max_bytes: b"video-bytes")
+    monkeypatch.setattr(performance_teams, "fetch_occurrence_transcript", lambda url, s, e: "We agreed three goals.")
     perf.run_performance_reviews(db, today=date(2026, 1, 22), now=datetime(2026, 1, 22, 9, 0))
     db.refresh(review)
-    assert review.recording_source == "TEAMS"
+    assert review.recording_source == "TEAMS" and review.transcript_text == "We agreed three goals."
     with open(review.recording_path, "rb") as handle:
         assert handle.read() == b"video-bytes"
 
@@ -239,14 +264,15 @@ def test_recording_fetch_problems_are_recorded(db, world, monkeypatch, tmp_path,
     _open(db, world)
     review = _scheduled(db, world)
 
-    def fetch(url, max_bytes):
+    def fetch(url, start, end, max_bytes):
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
     monkeypatch.setattr(settings, "PERF_REVIEW_FETCH_RECORDINGS", True)
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
-    monkeypatch.setattr(performance_teams, "fetch_recording", fetch)
+    monkeypatch.setattr(performance_teams, "fetch_occurrence_recording", fetch)
+    monkeypatch.setattr(performance_teams, "fetch_occurrence_transcript", lambda url, s, e: None)
     perf.run_performance_reviews(db, today=date(2026, 1, 22), now=datetime(2026, 1, 22, 9, 0))
     db.refresh(review)
     assert review.recording_path is None and message in review.recording_fetch_error
@@ -287,11 +313,12 @@ def test_reviewer_writes_and_completes_and_the_employee_sees_only_what_is_shared
     assert db.query(Task).filter(Task.id == manager_review.task_id).one().status == "COMPLETED"
     assert api.put(world.manager, url, json={"summary": "changed"}).status_code == 400  # final
     # a review the reviewer keeps to the chain is never shown to the employee
-    world.employee.reporting_manager_user_id = world.bu_head.UserID  # moved under the BU head: their monthly review
+    db.query(perf.Employee).filter(perf.Employee.wros_user_id == world.manager.UserID).update(
+        {"reporting_manager_user_id": world.partner.UserID})  # the partner is now in the reporting tree
     db.commit()
     _open(db, world)
-    bu_review = _reviews(db, world, level="BU_HEAD")[0]
-    api.put(world.bu_head, f"/api/v1/performance/reviews/{bu_review.id}",
+    bu_review = _reviews(db, world, level="PARTNER")[0]
+    api.put(world.partner, f"/api/v1/performance/reviews/{bu_review.id}",
             json={"rating": 3, "summary": "Chain only", "visibility": "CHAIN_ONLY", "complete": True})
     mine = api.get(world.me, "/api/v1/performance/me").json()
     assert [r["summary"] for r in mine["reviews"]] == ["Good fortnight"]
@@ -372,4 +399,4 @@ def test_my_performance_works_without_an_employee_record(db, api, world):
     assert owed.status_code == 200, owed.text
     data = owed.json()
     assert data["employee_id"] is None and data["reviews"] == []
-    assert [r["level_label"] for r in data["to_review"]] == ["BU head"]
+    assert [r["level_label"] for r in data["to_review"]] == ["Reporting manager"]

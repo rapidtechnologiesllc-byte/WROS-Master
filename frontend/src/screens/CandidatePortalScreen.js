@@ -33,6 +33,7 @@ import {
   uploadPortalDocument,
 } from "../services/api/candidatePortal";
 import { confirmDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // S-346, 2026-08-06: how often the Messages tab checks for new messages
 // arriving on another channel (e.g. a WhatsApp reply) while the portal
@@ -359,6 +360,7 @@ function ProfileTab({ token }) {
       .then((res) => setFields(res))
       .catch(() => setFields({ total_missing: 0, missing_fields: [] }));
   };
+  useSoftRefresh(load);
 
   useEffect(load, [token]);
 

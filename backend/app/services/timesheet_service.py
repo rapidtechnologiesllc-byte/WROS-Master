@@ -29,8 +29,10 @@ from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.task import Task
 from app.models.timesheet import (
+    DAILY_REGULAR_HOURS,
     MAX_SUBMISSION_LOOKBACK_WEEKS,
     MAX_WEEKLY_HOURS,
+    WEEKLY_REGULAR_HOURS,
     Timesheet,
     TimesheetEntry,
 )
@@ -154,6 +156,7 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
     today = date.today()
     week_end = timesheet.week_starting_date + timedelta(days=6)
     allocation = db.get(EmployeeAllocation, timesheet.allocation_id) if timesheet.allocation_id else None
+    db.flush()  # earlier rows of this session must be visible to the week totals below
     by_date = {e.entry_date: e for e in db.query(TimesheetEntry).filter(
         TimesheetEntry.timesheet_id == timesheet.id
     ).all()}
@@ -169,8 +172,13 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
 
         if entry_date > today:
             raise InvalidTimesheetEntry(f"Cannot log hours for a future date: {entry_date}.")
-        if hours < 0 or hours > 24:
-            raise InvalidTimesheetEntry(f"Hours for {entry_date} must be between 0 and 24, got {hours}.")
+        overtime = float(entry.get("overtime_hours") or 0)
+        if hours < 0 or hours > DAILY_REGULAR_HOURS:
+            raise InvalidTimesheetEntry(
+                f"Regular hours for {entry_date} are capped at {DAILY_REGULAR_HOURS} a day, got {hours}. "
+                f"Enter the rest as overtime.")
+        if overtime < 0 or hours + overtime > 24:
+            raise InvalidTimesheetEntry(f"Hours for {entry_date} cannot exceed 24 in a day, got {hours + overtime}.")
         if not timesheet.week_starting_date <= entry_date <= week_end:
             raise InvalidTimesheetEntry(
                 f"{entry_date} is outside this timesheet's week ({timesheet.week_starting_date} to {week_end}).")
@@ -183,24 +191,31 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
         existing = by_date.get(entry_date)
         if existing:
             existing.hours = hours
+            existing.overtime_hours = overtime
             existing.entry_type = entry_type
             existing.notes = entry.get("notes")
             db.add(existing)
         else:
             new_entry = TimesheetEntry(
                 timesheet_id=timesheet.id, entry_date=entry_date,
-                hours=hours, entry_type=entry_type, notes=entry.get("notes"),
+                hours=hours, overtime_hours=overtime, entry_type=entry_type, notes=entry.get("notes"),
             )
             db.add(new_entry)
             by_date[entry_date] = new_entry
 
-    total = sum(float(e.hours) for e in by_date.values())
+    regular = sum(float(e.hours) for e in by_date.values())
+    if regular > WEEKLY_REGULAR_HOURS:
+        raise InvalidTimesheetEntry(
+            f"Regular hours for the week ({regular}) exceed the {WEEKLY_REGULAR_HOURS}-hour weekly limit. "
+            f"Enter the rest as overtime.")
+    total = sum(float(e.hours) + float(e.overtime_hours or 0) for e in by_date.values())
     if total > MAX_WEEKLY_HOURS:
         raise InvalidTimesheetEntry(
             f"Total hours for the week ({total}) exceed the {MAX_WEEKLY_HOURS}-hour weekly maximum."
         )
 
-    billable = sum(float(e.hours) for e in by_date.values() if e.entry_type == "BILLABLE")
+    billable = sum(float(e.hours) + float(e.overtime_hours or 0)
+                   for e in by_date.values() if e.entry_type == "BILLABLE")
     timesheet.total_hours = total
     timesheet.billable_hours = billable
     timesheet.non_billable_hours = total - billable

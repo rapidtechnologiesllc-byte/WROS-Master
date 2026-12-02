@@ -124,7 +124,7 @@ def engage_now(db: Session, candidate: Candidate) -> bool:
     from app.services.thunder_mail.cadence_service import enqueue_once
     from app.services.thunder_pause_service import is_thunder_paused
 
-    if not settings.THUNDER_ENGAGEMENT_ENABLED or is_thunder_paused(db) or candidate.tenant_id is None:
+    if not settings.THUNDER_ENGAGEMENT_ENABLED or candidate.tenant_id is None or is_thunder_paused(db, candidate.tenant_id):
         return False
     if db.query(ThunderCadenceState.candidate_id).filter_by(candidate_id=candidate.candidateID).first():
         return False

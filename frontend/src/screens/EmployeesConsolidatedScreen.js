@@ -25,6 +25,7 @@ import {
   statusLabel,
 } from "../components/EmployeeStatus";
 import { confirmDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Our companies (Users & Access Control > Companies) and business units
 const COMPANIES_PATH = "/api/v1/api/admin/users-access-control/delivery-centers";
@@ -152,6 +153,7 @@ function EmployeeListTab({ past = false }) {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(loadEmployees);
 
   useEffect(() => {
     loadEmployees();

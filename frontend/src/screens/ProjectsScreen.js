@@ -16,12 +16,15 @@ import {
   completeMilestone,
   getUnfilledRoles,
   getExpectedRevenue,
+  getProjectBudget,
+  decideBudgetAlert,
   getProjectOptions,
   updateProject,
 } from "../services/api/projects";
 import { listClients } from "../services/api/clients";
 import { searchUsers } from "../services/api/users";
 import { lineTypeLabel } from "../utils/lineType";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_STYLES = {
   PLANNING: "border-gray-200 bg-gray-50 text-gray-800",
@@ -272,6 +275,8 @@ function ProjectDetailPanel({ project, onChanged }) {
   const [milestones, setMilestones] = useState(null);
   const [unfilledRoles, setUnfilledRoles] = useState(null);
   const [revenue, setRevenue] = useState(null);
+  const [budget, setBudget] = useState(null);
+  const [bidInput, setBidInput] = useState("");
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
   const [title, setTitle] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -290,7 +295,13 @@ function ProjectDetailPanel({ project, onChanged }) {
     } catch (err) {
       setError(err.message || "Failed to load project details.");
     }
+    try {
+      setBudget(await getProjectBudget(project.id));
+    } catch (err) {
+      setError(err.message || "Failed to load the fixed-bid budget.");
+    }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();
@@ -323,12 +334,85 @@ function ProjectDetailPanel({ project, onChanged }) {
     }
   };
 
+  const saveFixedBid = async () => {
+    const dollars = Number(bidInput);
+    if (!dollars || dollars <= 0) {
+      setError("Enter the fixed bid in dollars.");
+      return;
+    }
+    setError("");
+    try {
+      await updateProject(project.id, { billing_type: "FIXED_BID", fixed_bid_amount_usd_cents: Math.round(dollars * 100) });
+      setBidInput("");
+      load();
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || "Failed to save the fixed bid.");
+    }
+  };
+
+  const decide = async (alertId, decision) => {
+    setError("");
+    try {
+      await decideBudgetAlert(project.id, alertId, decision);
+      load();
+    } catch (err) {
+      setError(err.message || "Could not record the decision.");
+    }
+  };
+
   const formatUsdCents = (cents) =>
     cents == null ? "—" : `$${(cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   return (
     <div className="mt-3 grid gap-3 border-t pt-3">
       {error ? <div className="text-xs text-rose-700">{error}</div> : null}
+
+      <div>
+        <div className="mb-1 text-xs font-semibold text-gray-700">Fixed bid</div>
+        {budget && budget.level !== "NO_BUDGET" ? (
+          <div className="grid gap-1 text-xs text-gray-700">
+            <div>
+              {formatUsdCents(budget.total_usd_cents)} of {formatUsdCents(budget.fixed_bid_usd_cents)} used ({budget.percent_used}%)
+              {budget.level === "WARNING" ? <span className="ml-2 font-semibold text-amber-700">80% reached</span> : null}
+              {budget.level === "OVER" ? <span className="ml-2 font-semibold text-rose-700">Over the fixed bid, escalated to the CEO</span> : null}
+            </div>
+            <div className="text-gray-500">
+              Labour {formatUsdCents(budget.labour_usd_cents)} · Approved expenses {formatUsdCents(budget.expenses_usd_cents)}
+              {budget.unpriced_hours > 0 ? ` · ${budget.unpriced_hours} h without a salary on file are not counted` : ""}
+            </div>
+            {(budget.alerts || []).map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1">
+                <span>{a.level}% alert: {a.status.toLowerCase()}</span>
+                <span className="text-gray-500">BU Head {a.bu_head_decision || "pending"} · Partner {a.partner_decision || "pending"}</span>
+                {a.status === "OPEN" ? (
+                  <>
+                    <Button variant="ghost" onClick={() => decide(a.id, "APPROVED")}>Approve</Button>
+                    <Button variant="ghost" onClick={() => decide(a.id, "REJECTED")}>Reject</Button>
+                  </>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs text-gray-500">
+            {project.billing_type === "FIXED_BID" ? "No fixed bid set yet." : "Time and materials: no fixed bid."}
+          </div>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            type="number"
+            min="1"
+            step="0.01"
+            aria-label="Fixed bid in dollars"
+            placeholder="Fixed bid (USD)"
+            value={bidInput}
+            onChange={(e) => setBidInput(e.target.value)}
+            className="w-40 rounded border border-gray-300 px-2 py-1 text-xs"
+          />
+          <Button variant="ghost" onClick={saveFixedBid}>Set as fixed bid</Button>
+        </div>
+      </div>
 
       <div>
         <div className="mb-1 flex items-center justify-between">

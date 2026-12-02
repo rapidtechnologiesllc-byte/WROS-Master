@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func,
+    JSON, Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func,
 )
 from sqlalchemy.orm import relationship
 
@@ -115,3 +115,35 @@ class TicketDetail(Base):
     resolution_breached = Column(Boolean, nullable=False, default=False)
 
     task = relationship("Task")
+
+
+class TicketTemplate(Base):
+    """A standard kind of ticket (CEO 2026-12-01: onboarding, offboarding, timesheet issue, project
+    assignment, roll-off and the rest, so every ticket of a kind reads the same). Picking one fills in
+    the category, the function that works it, impact and urgency, a consistent title and the fields to
+    complete; the description is built from those fields plus the template's checklist. Seeded per
+    organisation by db_contract._initialize_ticket_templates; admins own them afterwards.
+
+    fields: [{"key", "label", "type": text|textarea|date|number|select|yesno, "required", "options"?}]."""
+    __tablename__ = "ticket_templates"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)
+    code = Column(String(64), nullable=False)
+    name = Column(String(200), nullable=False)
+    group_name = Column(String(100), nullable=False)
+    category = Column(String(512), nullable=False)
+    department_id = Column(String(512), ForeignKey("departments.id"), nullable=True)
+    impact = Column(String(30), nullable=False, default="INDIVIDUAL")
+    urgency = Column(String(20), nullable=False, default="MODERATE")
+    title_template = Column(String(300), nullable=False)
+    subject = Column(String(20), nullable=True)  # OFFER (the prospect) or EMPLOYEE
+    triggers = Column(JSON, nullable=False, default=list)  # lifecycle events that raise it automatically
+    steps = Column(JSON, nullable=False, default=list)  # [{"owner", "item"}]: one task per owner
+    checklist = Column(JSON, nullable=False, default=list)
+    fields = Column(JSON, nullable=False, default=list)
+    sort_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("tenant_id", "code", name="uq_ticket_template_code"),)

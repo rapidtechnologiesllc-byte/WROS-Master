@@ -6,6 +6,7 @@ import { Card, Button, Select } from "../components/ui";
 import cx from "../utils/cx";
 import { forecastVsActual, forecastVsActualTrend } from "../services/api/revenue";
 import { listBusinessUnits } from "../services/api/rbac";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function MetricRow({ label, forecast, actual, variance }) {
   const isNegative = variance < 0;
@@ -89,6 +90,7 @@ export default function ForecastVsActualScreen() {
       setLoading(false);
     }
   }, [businessUnitId, year, month]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

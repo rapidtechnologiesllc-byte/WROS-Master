@@ -32,6 +32,7 @@ import ActivityTimeline from "../components/timeline/ActivityTimeline";
 import { lineTypeLabel } from "../utils/lineType";
 import { EmployeeMinimumBillRate } from "../components/MinimumBillRate";
 import { appreciateEmployee, resendWelcomeEmail } from "../services/api/employees";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const TABS = [
   ["about", "About"], ["profile", "Profile"], ["job", "Job"], ["documents", "Documents"],
@@ -680,6 +681,7 @@ function PerformanceTab({ profile }) {
       setError(err.message);
     }
   }, [profile.id, profile.is_self]);
+  useSoftRefresh(load);
   useEffect(() => {
     load();
   }, [load]);

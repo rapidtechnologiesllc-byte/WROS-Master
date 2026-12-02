@@ -184,6 +184,7 @@ def _to_item(db: Session, timesheet: Timesheet, viewer: Optional[Users] = None) 
         entries=[
             TimesheetEntryItem(
                 id=e.id, entry_date=e.entry_date, hours=float(e.hours),
+                overtime_hours=float(e.overtime_hours or 0),
                 entry_type=e.entry_type, notes=e.notes,
             )
             for e in entries

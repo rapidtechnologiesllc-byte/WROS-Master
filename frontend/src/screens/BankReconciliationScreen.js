@@ -12,6 +12,7 @@ import {
   matchBankCredit,
   recordBankCredit,
 } from "../services/api/financeOperations";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function formatUsdCents(cents) {
   if (cents == null) return "—";
@@ -124,6 +125,7 @@ export default function BankReconciliationScreen() {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

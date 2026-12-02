@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission
 from app.models.client import Client
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.resource_agent import BenchAllocationRecommendation
 from app.models.user import Users
@@ -78,7 +78,7 @@ router = APIRouter(prefix="/resource-management", tags=["resource-management"])
 
 def _to_item(db: Session, rec: BenchAllocationRecommendation) -> RecommendationItem:
     employee = db.query(Employee).filter(Employee.id == rec.employee_id).first()
-    demand = db.query(Demand).filter(Demand.id == rec.demand_id).first()
+    demand = db.query(Jobs).filter(Jobs.id == rec.demand_id).first()
     client = None
     if demand is not None and demand.client_id:
         client = db.query(Client).filter(Client.id == demand.client_id).first()
@@ -244,9 +244,9 @@ def matching_bench_resources(
     db: Session = Depends(get_db),
     current_user: Users = Depends(get_current_internal_user),
 ):
-    demand = db.query(Demand).filter(Demand.id == demand_id).first()
+    demand = db.query(Jobs).filter(Jobs.id == demand_id).first()
     if demand is None:
-        raise HTTPException(status_code=404, detail="Demand not found.")
+        raise HTTPException(status_code=404, detail="Job not found.")
 
     matches = match_bench_resources_to_demand(db, demand)
     candidates = [

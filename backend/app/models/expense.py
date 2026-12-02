@@ -69,6 +69,8 @@ class ExpenseRecord(Base):
 
     purpose = Column(Enum(*EXPENSE_PURPOSES, name="expense_purpose", native_enum=False, create_constraint=True), nullable=False)
     client_id = Column(String(512), ForeignKey("clients.id"), nullable=True, index=True)
+    # the project this spend is for: its cost counts against the project (fixed bid = total project cost + expenses)
+    project_id = Column(String(512), ForeignKey("projects.id"), nullable=True, index=True)
     conference_name = Column(String(512), nullable=True)  # the event's name, kept for display
     event_id = Column(String(512), ForeignKey("expense_events.id", ondelete="SET NULL"), nullable=True, index=True)
     spend_for = Column(String(20), nullable=True)  # SPEND_FOR; NULL only on rows not yet backfilled

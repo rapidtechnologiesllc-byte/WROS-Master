@@ -33,6 +33,7 @@ import {
   addInterviewTranscript,
   logCompletedInterview,
 } from "../../services/api/interviews";
+import { useSoftRefresh } from "../../utils/softRefresh";
 import { listAccountManagerOptions } from "../../services/api/clients";
 import { getCandidateApplications } from "../../services/api/jobs";
 import {
@@ -148,15 +149,18 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
   const [showLogInterviewModal, setShowLogInterviewModal] = useState(false);
 
 
-  const fetchData = useCallback(async () => {
+  // silent: a background refresh keeps what is shown (no spinner, no cleared maps) until the new data arrives
+  const fetchData = useCallback(async ({ silent = false } = {}) => {
     if (!candidateId) return;
     try {
-      setLoading(true);
-      setError("");
-      setFeedbackMap({});
-      setPanelMembersMap({});
-      setMyPanelInterviewMap(new Map());
-      setLoggedInInterviewerId("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+        setFeedbackMap({});
+        setPanelMembersMap({});
+        setMyPanelInterviewMap(new Map());
+        setLoggedInInterviewerId("");
+      }
 
       const [candidateHistoryResult, myInterviewsResult] = await Promise.all([
         getCandidateInterviewHistory(candidateId),
@@ -231,10 +235,11 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       console.error("Failed to load interviews tab", err);
       setError(err?.message || "Failed to load interviews");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
       setFeedbackLoading(false);
     }
   }, [candidateId]);
+  useSoftRefresh(() => fetchData({ silent: true }));
 
   useEffect(() => {
     fetchData();

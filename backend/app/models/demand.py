@@ -51,11 +51,8 @@ ALLOWED_DEMAND_TRANSITIONS = {
 
 logger = logging.getLogger(__name__)
 
-# A client demand and a recruiting job are one record: the Jobs row (see
-# app.models.user.Jobs, which carries the demand columns and Demand
-# attribute names as synonyms). `Demand` is kept as the name the delivery
-# code uses for it.
-from app.models.user import Jobs as Demand  # noqa: E402
+# A client demand and a recruiting job are one record: the Jobs row (app.models.user.Jobs).
+# The separate demands table was merged into jobs and dropped; only DemandHistory remains here.
 
 
 class DemandHistory(Base):

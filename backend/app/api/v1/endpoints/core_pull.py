@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission
 from app.models.core_pull import CorePullEvent
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.user import Users
 from app.schemas.core_pull import (
@@ -71,7 +71,7 @@ router = APIRouter(prefix="/core-pull", tags=["core-pull"])
 
 def _to_item(db: Session, event: CorePullEvent) -> CorePullEventItem:
     employee = db.query(Employee).filter(Employee.id == event.employee_id).first()
-    demand = db.query(Demand).filter(Demand.id == event.core_demand_id).first()
+    demand = db.query(Jobs).filter(Jobs.id == event.core_demand_id).first()
     employee_name = (
         f"{employee.first_name} {employee.last_name}".strip() if employee else "(unknown employee)"
     )

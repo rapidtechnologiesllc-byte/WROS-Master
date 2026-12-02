@@ -75,3 +75,19 @@ export const updateProject = async (projectId, changes) => {
   });
   return data;
 };
+
+// Fixed-bid budget: the bid, the cost so far (approved labour + approved expenses) and the 80% / 100% alerts.
+// Reading it raises any alert that is due.
+export const getProjectBudget = async (projectId) => {
+  const { data } = await apiRequest(`/projects/${projectId}/budget`, { method: "GET" });
+  return data;
+};
+
+// The BU Head or the partner approves or rejects continuing past a budget alert.
+export const decideBudgetAlert = async (projectId, alertId, decision) => {
+  const { data } = await apiRequest(`/projects/${projectId}/budget-alerts/${alertId}/decide`, {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  });
+  return data;
+};

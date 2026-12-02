@@ -43,7 +43,7 @@ Real architecture adaptations:
   `Depends` injection and can't be called as a plain function anyway).
 - No "candidate profile summary" generation exists for this purpose --
   the interviewer's calendar invite body includes the job title
-  (`Demand.job_title`) and the real resume link
+  (`Jobs.job_title`) and the real resume link
   (`Submission.submitted_as_resume_url`, the one real resume-URL field
   that exists anywhere in this codebase per its own model comment
   -- `Candidate` itself has no resume_url column) when present, rather
@@ -80,7 +80,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import logger
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.interview_pipeline import DemandInterviewPanel, SubmissionInterview
 from app.models.submission import Submission
@@ -178,7 +178,7 @@ def confirm_interview(
             return {"outcome": "interview_not_found"}
 
         submission = db.query(Submission).filter(Submission.id == interview.submission_id).first()
-        demand = db.query(Demand).filter(Demand.id == submission.demand_id).first() if submission else None
+        demand = db.query(Jobs).filter(Jobs.id == submission.demand_id).first() if submission else None
         panel = db.query(DemandInterviewPanel).filter(DemandInterviewPanel.id == interview.panel_id).first() if interview.panel_id else None
         interviewer_user = _resolve_interviewer_user(db, panel)
         interviewer_employee = db.query(Employee).filter(Employee.id == panel.employee_id).first() if panel else None

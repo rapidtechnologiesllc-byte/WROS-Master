@@ -9,7 +9,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.client import Client
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.opportunity import CLOSED_STAGES, Opportunity
 from app.models.pipeline_leakage import PipelineLeakageFlag
 from app.models.project import Project
@@ -64,17 +64,17 @@ def scan_stalled_opportunities(
 def scan_unfilled_demand(
     db: Session, *, grace_days: int = DEFAULT_UNFILLED_DEMAND_GRACE_DAYS, now: Optional[datetime] = None,
 ) -> List[PipelineLeakageFlag]:
-    """A Demand past its required_start_date with positions still open
+    """A Jobs past its required_start_date with positions still open
     is revenue the pipeline counted that isn't being delivered (and,
     since Invoice is timesheet-driven, isn't billing either)."""
     now = now or datetime.utcnow()
     cutoff_date = (now - timedelta(days=grace_days)).date()
 
-    query = db.query(Demand).filter(
-        Demand.status.in_(("OPEN", "IN_PROGRESS")),
-        Demand.required_start_date.isnot(None),
-        Demand.required_start_date <= cutoff_date,
-        Demand.positions_filled < Demand.headcount,
+    query = db.query(Jobs).filter(
+        Jobs.status.in_(("OPEN", "IN_PROGRESS")),
+        Jobs.required_start_date.isnot(None),
+        Jobs.required_start_date <= cutoff_date,
+        Jobs.positions_filled < Jobs.headcount,
     )
     flags = []
     for demand in query.all():

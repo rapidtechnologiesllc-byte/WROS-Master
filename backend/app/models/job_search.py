@@ -20,6 +20,9 @@ class JobSearchCriteria(Base):
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
     boolean_query = Column(Text, nullable=False)     # the one in use
     generated_query = Column(Text, nullable=False)   # what the system wrote from the job
+    # the search as rows (requirements, their parts and names, exclusions); the boolean text is rendered from it.
+    # Null after a text-only edit: the text is then the search.
+    structure = Column(JSON, nullable=True)
     edited_by = Column(String(512), ForeignKey("users.UserID"), nullable=True)  # None: the system's version
     edited_at = Column(DateTime, nullable=True)
     last_run_at = Column(DateTime, nullable=True)
@@ -33,7 +36,8 @@ class JobSearchMatch(Base):
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
     job_id = Column(String(512), ForeignKey("jobs.jobID", ondelete="CASCADE"), nullable=False, index=True)
     candidate_id = Column(String(512), ForeignKey("candidates.candidateID", ondelete="CASCADE"), nullable=False, index=True)
-    score = Column(Integer, nullable=False, default=0)
+    score = Column(Integer, nullable=False, default=0)  # how well they match the job (0-100)
+    credibility = Column(Integer, nullable=True)  # how far the profile can be trusted (0-100), its own column
     found = Column(JSON, nullable=True)        # term -> where it was found (skills / title / resume)
     snippet = Column(Text, nullable=True)      # the resume line that matched
     status = Column(String(16), nullable=False, default="CAPTURED")  # MATCH_STATUSES

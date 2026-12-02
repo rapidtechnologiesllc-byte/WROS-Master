@@ -29,6 +29,7 @@ import { useRef } from "react";
 import { handleApiError } from "../utils/apiErrorHandler";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import { getReferrers } from "../services/api/referrals";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // The source that records an employee referral (needs "Referred By")
 const EMPLOYEE_REFERRAL = "Employee Referral";
@@ -192,6 +193,7 @@ export default function CandidateCreate({ onBack, onSave }) {
     } catch (error) {
     }
   };
+  useSoftRefresh(loadAvailableJobs);
 
   const handleFieldClick = (fieldName) => {
     const ref = fieldRefs.current[fieldName];

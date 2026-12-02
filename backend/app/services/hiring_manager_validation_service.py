@@ -9,7 +9,7 @@ from typing import Optional, Dict, Any, List
 from app.models.hiring_manager_validation import HiringManagerValidation, HMValidationResponse, HMValidationStatus
 from app.models.user import Users
 from app.models.candidate import Candidate
-from app.models.demand import Demand
+from app.models.user import Jobs
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class HiringManagerValidationService:
 
         Args:
             db: Database session
-            job_id: Job ID (Demand.id)
+            job_id: Job ID (Jobs.id)
             tenant_id: Tenant ID
             questions: List of question dicts with question_id, question_text, question_type, etc.
             timeout_hours: How long before validation expires
@@ -52,8 +52,8 @@ class HiringManagerValidationService:
         """
         try:
             # Fetch job (demand)
-            job = db.query(Demand).filter(
-                and_(Demand.id == job_id, Demand.tenant_id == tenant_id)
+            job = db.query(Jobs).filter(
+                and_(Jobs.id == job_id, Jobs.tenant_id == tenant_id)
             ).first()
 
             if not job:
@@ -113,7 +113,7 @@ class HiringManagerValidationService:
 
         Args:
             db: Database session
-            job_id: Job ID (Demand.id)
+            job_id: Job ID (Jobs.id)
             candidate_id: Candidate ID
             hiring_manager_id: User ID of hiring manager
             tenant_id: Tenant ID
@@ -126,8 +126,8 @@ class HiringManagerValidationService:
         """
         try:
             # Validate job exists and has validation questions
-            job = db.query(Demand).filter(
-                and_(Demand.id == job_id, Demand.tenant_id == tenant_id)
+            job = db.query(Jobs).filter(
+                and_(Jobs.id == job_id, Jobs.tenant_id == tenant_id)
             ).first()
 
             if not job:

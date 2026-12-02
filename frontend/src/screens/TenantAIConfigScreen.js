@@ -15,6 +15,7 @@ import AdminAgentConfig from "./AdminAgentConfig";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import useTabParam from "../utils/useTabParam";
 import { confirmDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const GREETING_CHANNELS = ["BOTH_PARALLEL", "WHATSAPP_FIRST", "EMAIL_FIRST"];
 
@@ -41,6 +42,7 @@ export default function TenantAIConfigScreen() {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { X, AlertTriangle, CheckCircle } from "lucide-react";
 import { decideRehireReview, getRehireReviews } from "../services/api/interviews";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function timeAgo(iso) {
   if (!iso) return "";
@@ -37,6 +38,7 @@ export default function RehireApprovalsScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

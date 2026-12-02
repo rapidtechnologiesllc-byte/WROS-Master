@@ -23,6 +23,7 @@ import {
   startBgv,
   waiveBgv,
 } from "../services/api/hiringPipeline";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STAGES = ["SCREEN", "L1", "L2", "OFFER", "ONBOARDING", "BGV", "BENCH", "SUBMITTED", "CLIENT_SELECTED", "CLIENT_ONBOARDING"];
 const LEVELS = ["SCREEN", "L1", "L2", "OTHER"];
@@ -66,6 +67,7 @@ function CandidateDrawer({ candidateId, onClose, onChanged }) {
       setError(err.message || "Failed to load the candidate's pipeline.");
     }
   }, [candidateId]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { ChevronDown, Plus, Check, X, AlertCircle, CheckCircle } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { Card, Button, Input, Select } from "../components/ui";
 import { apiRequest } from "../services/api/client";
 import { getAllCandidates } from "../services/api/candidates";
@@ -7,6 +7,7 @@ import { listBusinessUnits } from "../services/api/rbac";
 import { listRoleTemplates } from "../services/api/role_templates";
 import { getHrMe } from "../services/api/users";
 import { getBusinessUnitId, hasPermission } from "../utils/permissionsRoleTemplate";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Who may list eligible supervisors (the org chart); others leave placement to the BU head
 const canPickSupervisor = () => hasPermission("admin-settings", "view");
@@ -91,6 +92,7 @@ export default function EmployeeConversionScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadInitialData);
 
   // Eligible supervisors follow the Job Title's level and the business unit
   const orgRoleLevel = orgRoles.find((r) => r.name === formData.org_role)?.hierarchy_level;

@@ -3,11 +3,13 @@
 Reviews
 - Who is reviewed: everyone employed or on leave (bench and HTD included); not before joining, not
   while serving notice, not after exit.
-- Who reviews (CEO 2026-12-01: "direct reports only"): everyone is reviewed by their reporting manager. When
-  that manager is the BU head, it is the BU head's monthly review; when it is the BU's partner, the partner's
-  quarterly review; anyone else reviews every PERF_REVIEW_MANAGER_DAYS (periods counted from the joining date).
-  A BU head or partner never reviews someone who does not report to them; they read those reviews as part of the
-  reporting chain. One review per person and period, never two for the same person from the same reviewer.
+- Who reviews and how often (CEO 2026-12-01): the reporting manager monthly; the BU head every 2 months and the
+  partner quarterly, each only for people in their own reporting tree (above the employee in the org chart), never
+  org- or BU-wide. One reviewer is one touch point: when the BU head or partner is also the reporting manager, the
+  monthly one stands. Periods are calendar months, pairs of months and quarters (PERF_REVIEW_MONTHS).
+- Meetings: each reviewer-employee pair has one recurring Teams meeting (PerformanceReviewSeries) on both
+  calendars, on the last PERF_REVIEW_WEEKDAY of each period, recorded and transcribed automatically; after each
+  occurrence its recording and transcript are kept with that period's review, on the employee's record.
 - The daily job (run_performance_reviews) opens the current period's review with a task for the
   reviewer (due at the period end), books the Teams meeting in the period's last working days
   (PERF_REVIEW_TEAMS_ENABLED; recorded automatically), pulls the recording from Teams after the
@@ -49,19 +51,28 @@ class PerformanceRefused(ValueError):
 
 # --- periods and reviewers ---------------------------------------------------------------------
 
+def months_for(level: str) -> int:
+    """Months between reviews at this level (PERF_REVIEW_MONTHS: manager 1, BU head 2, partner 3)."""
+    pairs = dict(p.split("=") for p in settings.PERF_REVIEW_MONTHS.replace(" ", "").split(",") if "=" in p)
+    return max(1, int(pairs.get(level, {"MANAGER": 1, "BU_HEAD": 2, "PARTNER": 3}[level])))
+
+
 def period(level: str, employee: Employee, today: date) -> Tuple[date, date]:
-    """The review period containing today for this level."""
-    if level == "MANAGER":
-        length = settings.PERF_REVIEW_MANAGER_DAYS
-        anchor = employee.joining_date
-        start = anchor + timedelta(days=((today - anchor).days // length) * length)
-        return start, start + timedelta(days=length - 1)
-    if level == "BU_HEAD":
-        return today.replace(day=1), today.replace(day=monthrange(today.year, today.month)[1])
-    quarter_first_month = 3 * ((today.month - 1) // 3) + 1
-    start = date(today.year, quarter_first_month, 1)
-    last_month = quarter_first_month + 2
-    return start, date(today.year, last_month, monthrange(today.year, last_month)[1])
+    """The review period containing today for this level: a calendar month, pair of months or quarter."""
+    months = months_for(level)
+    first = months * ((today.month - 1) // months) + 1
+    last = first + months - 1
+    return date(today.year, first, 1), date(today.year, last, monthrange(today.year, last)[1])
+
+
+def meeting_day(period_end: date) -> date:
+    """The last PERF_REVIEW_WEEKDAY of the period's last month (where the recurring meeting falls)."""
+    names = ("monday", "tuesday", "wednesday", "thursday", "friday")
+    target = names.index(settings.PERF_REVIEW_WEEKDAY.lower()) if settings.PERF_REVIEW_WEEKDAY.lower() in names else 3
+    day = period_end
+    while day.weekday() != target:
+        day -= timedelta(days=1)
+    return day
 
 
 def reviewer_for(db: Session, level: str, employee: Employee) -> Optional[Users]:
@@ -83,17 +94,36 @@ def reviewer_for(db: Session, level: str, employee: Employee) -> Optional[Users]
     return db.query(Users).filter(Users.UserID == user_id, Users.terminated_at.is_(None)).first()
 
 
-def review_level(db: Session, employee: Employee) -> Tuple[Optional[str], Optional[Users]]:
-    """(level, reviewer): the reporting manager reviews, at the BU head's or partner's cadence when the manager is
-    one of them (CEO 2026-12-01: BU heads and partners review their direct reports only)."""
-    manager = reviewer_for(db, "MANAGER", employee)
-    if manager is None:
-        return None, None
-    for level in ("PARTNER", "BU_HEAD"):
+def management_chain(db: Session, employee: Employee) -> List[Users]:
+    """The people above the employee in the org chart, nearest first."""
+    from app.services.org_structure_service import manager_user_for
+
+    chain: List[Users] = []
+    current = employee
+    for _ in range(MAX_CHAIN_DEPTH):
+        boss = manager_user_for(db, current)
+        if boss is None or boss.UserID in {u.UserID for u in chain} or boss.UserID == employee.wros_user_id:
+            break
+        chain.append(boss)
+        current = db.query(Employee).filter(Employee.wros_user_id == boss.UserID).first()
+        if current is None:
+            break
+    return chain
+
+
+def review_plan(db: Session, employee: Employee) -> List[Tuple[str, Users]]:
+    """[(level, reviewer)]: the reporting manager (monthly); the BU head and the partner only when they are in the
+    employee's reporting tree (above them in the org chart) and not already a reviewer (CEO 2026-12-01)."""
+    chain = management_chain(db, employee)
+    if not chain:
+        return []
+    plan = [("MANAGER", chain[0])]
+    above = {u.UserID for u in chain}
+    for level in ("BU_HEAD", "PARTNER"):
         leader = reviewer_for(db, level, employee)
-        if leader is not None and leader.UserID == manager.UserID:
-            return level, manager
-    return "MANAGER", manager
+        if leader is not None and leader.UserID in above and leader.UserID not in {r.UserID for _, r in plan}:
+            plan.append((level, leader))
+    return plan
 
 
 def chain_user_ids(db: Session, employee: Employee) -> Set[str]:
@@ -164,6 +194,7 @@ def review_item(review: PerformanceReview, names: Dict[str, str], access: Access
         "meeting_join_url": review.meeting_join_url, "meeting_note": review.meeting_note,
         "recording_source": review.recording_source, "has_recording": has_recording,
         "recording_url": review.recording_url,
+        "transcript": review.transcript_text if (is_reviewer or access.oversees) else None,
         "recording_fetch_error": review.recording_fetch_error if (is_reviewer or access.oversees) else None,
         "rating": review.rating, "summary": review.summary, "strengths": review.strengths,
         "improvements": review.improvements, "goals": review.goals, "visibility": review.visibility,
@@ -281,15 +312,6 @@ def add_note(db: Session, viewer: Users, employee: Employee, body: str) -> Perfo
 
 # --- the daily job -----------------------------------------------------------------------------
 
-def _working_days_before(due: date, count: int) -> List[date]:
-    days, day = [], due
-    while len(days) < count:
-        if day.weekday() < 5:
-            days.append(day)
-        day -= timedelta(days=1)
-    return sorted(days)
-
-
 def _open_review(db: Session, employee: Employee, level: str, reviewer: Users, today: date) -> PerformanceReview:
     from app.services.task_service import create_task
 
@@ -314,44 +336,83 @@ def _open_review(db: Session, employee: Employee, level: str, reviewer: Users, t
     return review
 
 
-def _book(db: Session, review: PerformanceReview, employee: Employee, today: date) -> None:
+def _series(db: Session, review: PerformanceReview, employee: Employee):
+    """The pair's recurring Teams meeting, booked when there is none (and the old one cancelled when the reviewer
+    changed). None with review.meeting_note when it could not be booked."""
+    from app.models.performance import PerformanceReviewSeries
     from app.services import performance_teams
 
+    active = (db.query(PerformanceReviewSeries).filter(PerformanceReviewSeries.employee_id == employee.id,
+                                                       PerformanceReviewSeries.level == review.level,
+                                                       PerformanceReviewSeries.cancelled_at.is_(None)).all())
+    for series in active:
+        if series.reviewer_user_id == review.reviewer_user_id and series.join_url:
+            return series
+        if series.event_id:
+            try:
+                performance_teams.cancel_series(series.event_id, "The reviewer changed; a new series replaces this one.")
+            except performance_teams.GraphError as exc:
+                logger.error(f"[Performance] series {series.id} not cancelled: {exc}")
+        series.cancelled_at = datetime.utcnow()
     reviewer = db.query(Users).filter(Users.UserID == review.reviewer_user_id).first()
-    window = [d for d in _working_days_before(review.due_date, settings.PERF_REVIEW_BOOK_WITHIN_DAYS) if d >= today]
-    if not window:
-        return
-    taken = {r.meeting_start.date() for r in db.query(PerformanceReview.meeting_start).filter(
-        PerformanceReview.reviewer_user_id == review.reviewer_user_id, PerformanceReview.meeting_start.isnot(None))}
-    day = next((d for d in window if d not in taken), window[0])
-    start = datetime.combine(day, datetime.min.time()).replace(hour=settings.PERF_REVIEW_MEETING_HOUR)
-    if start in {r.meeting_start for r in db.query(PerformanceReview.meeting_start).filter(
-            PerformanceReview.reviewer_user_id == review.reviewer_user_id)}:
-        start += timedelta(minutes=settings.PERF_REVIEW_MEETING_MINUTES)
-    end = start + timedelta(minutes=settings.PERF_REVIEW_MEETING_MINUTES)
+    months = months_for(review.level)
+    first = datetime.combine(meeting_day(review.period_end), datetime.min.time()).replace(
+        hour=settings.PERF_REVIEW_MEETING_HOUR)
     name = f"{employee.first_name} {employee.last_name}".strip()
+    series = PerformanceReviewSeries(tenant_id=employee.tenant_id, employee_id=employee.id,
+                                     reviewer_user_id=review.reviewer_user_id, level=review.level,
+                                     interval_months=months)
+    db.add(series)
     try:
-        event_id, join_url = performance_teams.book_meeting(
-            subject=f"{LEVEL_LABEL[review.level]} review: {name}",
-            body_html=(f"<p>{LEVEL_LABEL[review.level]} performance review for {name}, "
-                       f"{review.period_start:%d %b} - {review.period_end:%d %b %Y}. "
-                       "This meeting is recorded and the recording is kept with the review.</p>"),
-            start=start, end=end, timezone=reviewer.timezone or "UTC",
-            attendee_emails=[reviewer.UserEmail, employee.email])
-        review.meeting_start, review.meeting_end, review.meeting_event_id = start, end, event_id
-        review.meeting_join_url, review.status, review.meeting_note = join_url, "SCHEDULED", None
-        if join_url:
-            performance_teams.record_automatically(join_url)
+        series.event_id, series.join_url = performance_teams.book_series(
+            subject=f"{LEVEL_LABEL[review.level]} touch point: {name}",
+            body_html=(f"<p>{LEVEL_LABEL[review.level]} touch point with {name}, every "
+                       f"{'month' if months == 1 else f'{months} months'}. It is recorded and transcribed; the "
+                       "recording and transcript are kept with the review on the employee's record.</p>"),
+            first_start=first, minutes=settings.PERF_REVIEW_MEETING_MINUTES,
+            timezone=(reviewer.timezone if reviewer is not None else None) or "UTC",
+            attendee_emails=[e for e in (reviewer.UserEmail if reviewer is not None else None, employee.email) if e],
+            interval_months=months, weekday=settings.PERF_REVIEW_WEEKDAY)
     except performance_teams.GraphError as exc:
-        review.meeting_note = f"Could not book the meeting: {exc}"
+        series.note = str(exc)
+        review.meeting_note = f"Could not book the recurring meeting: {exc}"
         logger.error(f"[Performance] review {review.id}: {review.meeting_note}")
+        return None
+    return series
+
+
+def _schedule(db: Session, review: PerformanceReview, employee: Employee) -> None:
+    """This period's review sits on its occurrence of the pair's recurring meeting."""
+    series = _series(db, review, employee)
+    if series is None:
+        return
+    start = datetime.combine(meeting_day(review.period_end), datetime.min.time()).replace(
+        hour=settings.PERF_REVIEW_MEETING_HOUR)
+    review.meeting_start, review.meeting_end = start, start + timedelta(minutes=settings.PERF_REVIEW_MEETING_MINUTES)
+    review.meeting_event_id, review.meeting_join_url = series.event_id, series.join_url
+    review.status, review.meeting_note = "SCHEDULED", None
+
+
+def _fetch_transcript(review: PerformanceReview) -> None:
+    from app.services import performance_teams
+
+    try:
+        text = performance_teams.fetch_occurrence_transcript(review.meeting_join_url, review.meeting_start,
+                                                             review.meeting_end)
+    except performance_teams.GraphError as exc:
+        review.recording_fetch_error = f"Transcript: {exc}"
+        logger.error(f"[Performance] review {review.id} transcript: {exc}")
+        return
+    if text:
+        review.transcript_text, review.transcript_fetched_at = text, datetime.utcnow()
 
 
 def _fetch_recording(review: PerformanceReview) -> None:
     from app.services import performance_teams
 
     try:
-        data = performance_teams.fetch_recording(review.meeting_join_url, settings.PERF_REVIEW_RECORDING_MAX_BYTES)
+        data = performance_teams.fetch_occurrence_recording(review.meeting_join_url, review.meeting_start,
+                                                            review.meeting_end, settings.PERF_REVIEW_RECORDING_MAX_BYTES)
     except performance_teams.GraphError as exc:
         review.recording_fetch_error = str(exc)
         logger.error(f"[Performance] review {review.id} recording: {exc}")
@@ -370,23 +431,24 @@ def run_performance_reviews(db: Session, today: Optional[date] = None, now: Opti
 
     for employee in db.query(Employee).filter(Employee.status.in_(REVIEWED_STATUSES),
                                               Employee.joining_date <= today).all():
-        level, reviewer = review_level(db, employee)
-        if reviewer is None:
+        plan = review_plan(db, employee)
+        if not plan:
             result["no_reviewer"] += 1
             continue
-        start, _end = period(level, employee, today)
-        if db.query(PerformanceReview.id).filter(
-                PerformanceReview.employee_id == employee.id, PerformanceReview.level == level,
-                PerformanceReview.period_start == start).first():
-            continue
-        try:
-            _open_review(db, employee, level, reviewer, today)
-            db.commit()
-            result["opened"] += 1
-        except Exception as exc:  # one employee must not stop the others; logged and counted
-            db.rollback()
-            logger.error(f"[Performance] {employee.id} {level}: {exc}", exc_info=True)
-            result["failed"] += 1
+        for level, reviewer in plan:
+            start, _end = period(level, employee, today)
+            if db.query(PerformanceReview.id).filter(
+                    PerformanceReview.employee_id == employee.id, PerformanceReview.level == level,
+                    PerformanceReview.period_start == start).first():
+                continue
+            try:
+                _open_review(db, employee, level, reviewer, today)
+                db.commit()
+                result["opened"] += 1
+            except Exception as exc:  # one employee must not stop the others; logged and counted
+                db.rollback()
+                logger.error(f"[Performance] {employee.id} {level}: {exc}", exc_info=True)
+                result["failed"] += 1
 
     # reviews of people no longer reviewed (notice, exit) are cancelled with their tasks
     for review in db.query(PerformanceReview).join(Employee, Employee.id == PerformanceReview.employee_id).filter(
@@ -401,8 +463,7 @@ def run_performance_reviews(db: Session, today: Optional[date] = None, now: Opti
         employee = db.query(Employee).filter(Employee.id == review.employee_id).first()
         if employee is None or employee.status not in REVIEWED_STATUSES:
             continue
-        level, reviewer = review_level(db, employee)
-        if reviewer is None or reviewer.UserID != review.reviewer_user_id or level != review.level:
+        if (review.level, review.reviewer_user_id) not in {(lv, r.UserID) for lv, r in review_plan(db, employee)}:
             review.status = "CANCELLED"
             _close_task(db, review)
             result["withdrawn"] += 1
@@ -412,17 +473,26 @@ def run_performance_reviews(db: Session, today: Optional[date] = None, now: Opti
         for review in db.query(PerformanceReview).filter(PerformanceReview.status == "PENDING",
                                                          PerformanceReview.meeting_note.is_(None)).all():
             employee = db.query(Employee).filter(Employee.id == review.employee_id).first()
-            _book(db, review, employee, today)
-            db.commit()
+            try:
+                _schedule(db, review, employee)
+                db.commit()
+            except Exception as exc:  # one pair's booking must not stop the others; recorded on the review
+                db.rollback()
+                logger.error(f"[Performance] review {review.id}: {exc}", exc_info=True)
             result["booked"] += int(review.status == "SCHEDULED")
 
     if settings.PERF_REVIEW_FETCH_RECORDINGS:
         for review in db.query(PerformanceReview).filter(
                 PerformanceReview.meeting_join_url.isnot(None), PerformanceReview.meeting_end < now,
-                PerformanceReview.recording_path.is_(None), PerformanceReview.recording_url.is_(None)).all():
-            _fetch_recording(review)
+                (PerformanceReview.recording_path.is_(None) & PerformanceReview.recording_url.is_(None))
+                | PerformanceReview.transcript_text.is_(None)).all():
+            if review.recording_path is None and review.recording_url is None:
+                _fetch_recording(review)
+            if review.transcript_text is None:
+                _fetch_transcript(review)
             db.commit()
             result["recordings"] += int(review.recording_path is not None)
+            result["transcripts"] = result.get("transcripts", 0) + int(review.transcript_text is not None)
 
     for review in db.query(PerformanceReview).filter(PerformanceReview.status.in_(("PENDING", "SCHEDULED")),
                                                      PerformanceReview.due_date < today).all():

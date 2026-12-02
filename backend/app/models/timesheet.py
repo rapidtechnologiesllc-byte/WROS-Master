@@ -33,7 +33,11 @@ def _new_uuid() -> str:
 TIMESHEET_STATUSES = ("DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "DISPUTED")
 TIMESHEET_ENTRY_TYPES = ("BILLABLE", "NON_BILLABLE", "LEAVE", "HOLIDAY")
 
-MAX_WEEKLY_HOURS = 60  # BR-01
+MAX_WEEKLY_HOURS = 60  # BR-01: regular + overtime hours in a week
+# CEO 2026-12-02: regular time is capped at 9 hours a day and 45 a week. Anything more is entered as overtime
+# (its own button), which is still capped by MAX_WEEKLY_HOURS and by 24 hours in a day.
+DAILY_REGULAR_HOURS = 9
+WEEKLY_REGULAR_HOURS = 45
 MAX_SUBMISSION_LOOKBACK_WEEKS = 4  # BR-02
 
 logger = logging.getLogger(__name__)
@@ -110,7 +114,9 @@ class TimesheetEntry(Base):
     timesheet_id = Column(String(512), ForeignKey("timesheets.id"), nullable=False, index=True)
 
     entry_date = Column(Date, nullable=False)
-    hours = Column(Numeric(4, 2), nullable=False)
+    hours = Column(Numeric(4, 2), nullable=False)  # regular hours (at most DAILY_REGULAR_HOURS)
+    # overtime submitted for the same day (CEO 2026-12-02): on top of the regular hours, never more than 24 a day
+    overtime_hours = Column(Numeric(4, 2), nullable=False, default=0, server_default="0")
     entry_type = Column(
         Enum(*TIMESHEET_ENTRY_TYPES, name="timesheet_entry_type", native_enum=False, create_constraint=True),
         nullable=False, default="BILLABLE",
@@ -122,4 +128,6 @@ class TimesheetEntry(Base):
     __table_args__ = (
         UniqueConstraint("timesheet_id", "entry_date", name="uq_timesheet_entry_per_day"),
         CheckConstraint("hours >= 0 AND hours <= 24", name="ck_timesheet_entry_hours_range"),
+        CheckConstraint("overtime_hours >= 0 AND hours + overtime_hours <= 24",
+                        name="ck_timesheet_entry_overtime_range"),
     )

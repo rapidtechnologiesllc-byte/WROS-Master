@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, AlertTriangle, Check, Clock, TrendingDown, TrendingUp, X, CheckCircle } from "lucide-react";
+import { RefreshCw, AlertTriangle, Check, Clock, TrendingDown, X, CheckCircle } from "lucide-react";
 import { Tabs } from "antd";
-import { Card, Button, Input, TextArea, Select } from "../components/ui";
+import { Card, Button } from "../components/ui";
 import { apiRequest } from "../services/api/client";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function AgentStandupsScreen() {
+  const [, setError] = useState("");
+  const [, setLoadingDetails] = useState(false);
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [selectedAgent, setSelectedAgent] = useState(null);
   const [agentDetails, setAgentDetails] = useState(null);
-  const [loadingDetails, setLoadingDetails] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
   const [feedbackAction, setFeedbackAction] = useState("encourage");
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
@@ -29,6 +30,7 @@ export default function AgentStandupsScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadDashboard);
 
   const loadAgentDetails = async (agentName) => {
     setLoadingDetails(true);

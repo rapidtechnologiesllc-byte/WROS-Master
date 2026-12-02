@@ -3,14 +3,15 @@
 // fixed, BU-Head-approved constant -- never recruiter-adjustable, per
 // that module's own docstring, so it's safe to duplicate here rather
 // than add a GET endpoint just to fetch static config.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { AlertCircle, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Card, Button, TextArea } from "../components/ui";
 import {
-  createBuddyProgramRecord, exitProgram, extendProgram, getBuddyProgramRecord, getCanExtend,
+  exitProgram, extendProgram, getBuddyProgramRecord, getCanExtend,
   getScorecard, graduateEmployee, submitWeeklyScores,
 } from "../services/api/buddyProgram";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const KPI_DEFINITIONS = {
   1: ["HR", "Timesheet Punctuality"], 2: ["HR", "HR Email Response Time"], 3: ["HR", "Onboarding Task Completion"],
@@ -39,7 +40,7 @@ export default function BuddyProgramScreen() {
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [r, sc, ce] = await Promise.all([
@@ -53,11 +54,12 @@ export default function BuddyProgramScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [recordId]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();
-  }, [recordId]);
+  }, [load]);
 
   const setScore = (kpiNumber, value) => {
     setScores({ ...scores, [kpiNumber]: Number(value) });

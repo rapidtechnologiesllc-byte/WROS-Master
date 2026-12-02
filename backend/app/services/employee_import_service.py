@@ -429,7 +429,7 @@ def _resolve(lk: _Lookups, row: Dict[str, str]) -> Spec:
 def _resolve_allocation(lk: _Lookups, row: Dict[str, str], spec: Spec) -> None:
     from app.api.v1.endpoints.allocations import _visible_demands
     from app.core import authority
-    from app.models.demand import Demand
+    from app.models.user import Jobs
     from app.models.project import Project
 
     errors = spec.errors
@@ -444,13 +444,13 @@ def _resolve_allocation(lk: _Lookups, row: Dict[str, str], spec: Spec) -> None:
         return
     jobs = _visible_demands(lk.db, lk.uploader)
     if row["allocation_job_id"]:
-        spec.job = jobs.filter(Demand.jobID == row["allocation_job_id"]).first()
+        spec.job = jobs.filter(Jobs.jobID == row["allocation_job_id"]).first()
         if spec.job is None:
             errors.append(f"Job '{row['allocation_job_id']}' is not an open client job you can see.")
     else:
         project_ids = [p.id for p in lk.db.query(Project).filter(
             Project.tenant_id == lk.tenant_id, func.lower(Project.name) == row["allocation_project"].lower())]
-        candidates = jobs.filter(Demand.project_id.in_(project_ids or [""])).all()
+        candidates = jobs.filter(Jobs.project_id.in_(project_ids or [""])).all()
         if len(candidates) != 1:
             errors.append(f"Project '{row['allocation_project']}' has {len(candidates)} open jobs you can see; "
                           "give allocation_job_id instead.")

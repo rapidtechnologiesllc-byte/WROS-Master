@@ -3,6 +3,7 @@ import { apiRequest } from "../../services/api/client";
 import { hrCompleteChecklistItem } from "../../services/api/checklists";
 import { getCandidateDocuments } from "../../services/api/documents";
 import CandidateTasks from "../../components/CandidateTasks";
+import { useSoftRefresh } from "../../utils/softRefresh";
 
 const DOCUMENT_TASK_MAPPINGS = [
   { type: "pan", keywords: ["pan"] },
@@ -63,6 +64,7 @@ function OnboardingChecklists({ candidateId }) {
     );
     setData(data || null);
   }, [candidateId]);
+  useSoftRefresh(fetchTasks);
 
   const fetchDocuments = useCallback(async () => {
     const docs = await getCandidateDocuments(candidateId);

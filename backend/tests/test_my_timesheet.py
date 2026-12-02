@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from app.core.config import settings
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.timesheet import MAX_SUBMISSION_LOOKBACK_WEEKS, Timesheet
 from app.services import employee_self_service as self_service
@@ -23,7 +23,7 @@ def worker(db, org):
     """An allocated employee with a login, allocated since six weeks ago."""
     login = _user(db, org.role, "Worker")
     employee = _employee(db, org, login=login.UserID)
-    job = Demand(tenant_id=1, client_id=org.staff_aug.id, job_title="Guidewire Dev", work_location="REMOTE",
+    job = Jobs(tenant_id=1, client_id=org.staff_aug.id, job_title="Guidewire Dev", work_location="REMOTE",
                  status="OPEN")
     db.add(job)
     db.flush()

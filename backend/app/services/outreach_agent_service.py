@@ -33,7 +33,7 @@ from app.core.tenant_context import conversation_tenant_key
 
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.outreach import MAX_TOUCHES, OutreachSequence
 from app.services.ai_conversation_service import AI_AGENT_NAME
 from app.services.notification_service import _is_within_business_hours
@@ -115,7 +115,7 @@ def _candidate_has_replied(db: Session, candidate_id: str, *, since: Optional[da
 def start_outreach_sequence(
     db: Session,
     candidate: Candidate,
-    demand: Demand,
+    demand: Jobs,
     *,
     tenant_id=None,
     conversation_tenant_id: Optional[str] = None,
@@ -181,7 +181,7 @@ def start_outreach_sequence(
     )
 
 def _attempt_send(
-    db: Session, sequence: OutreachSequence, candidate: Candidate, demand: Demand,
+    db: Session, sequence: OutreachSequence, candidate: Candidate, demand: Jobs,
     *, channel: str, conversation_tenant_id, router_evaluate, whatsapp_client, now: datetime,
 ) -> OutreachSequence:
     if sequence.touch_count >= MAX_TOUCHES:
@@ -190,8 +190,8 @@ def _attempt_send(
         return sequence
 
     # AC-6: outside business hours and not p1_emergency -> deferred, not
-    # dropped. Demand.p1_emergency doesn't exist as a column in this
-    # codebase yet (02-DATA-MODEL.md's sketch has it, the built Demand
+    # dropped. Jobs.p1_emergency doesn't exist as a column in this
+    # codebase yet (02-DATA-MODEL.md's sketch has it, the built Jobs
     # model doesn't) -- defaults False via getattr rather than assumed.
     p1_emergency = bool(getattr(demand, "p1_emergency", False))
     if not p1_emergency and not _is_within_business_hours(now, candidate.timezone):
@@ -262,7 +262,7 @@ def advance_outreach_sequence(
     db: Session,
     sequence: OutreachSequence,
     candidate: Candidate,
-    demand: Demand,
+    demand: Jobs,
     *,
     conversation_tenant_id: Optional[str] = None,
     router_evaluate: Optional[Callable[..., object]] = None,

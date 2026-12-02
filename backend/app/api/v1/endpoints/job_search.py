@@ -95,6 +95,7 @@ class CriteriaResponse(BaseModel):
     job_id: str
     query: str
     generated_query: str
+    structure: Optional[dict] = None  # the search as rows (requirements, parts, names, excluded); null for text-only
     edited: bool
     edited_by_name: Optional[str]
     edited_at: Optional[datetime]
@@ -103,7 +104,9 @@ class CriteriaResponse(BaseModel):
 
 
 class CriteriaEdit(BaseModel):
-    query: str
+    """Either the search as rows (structure) or as text (query)."""
+    query: Optional[str] = None
+    structure: Optional[dict] = None
 
 
 class MatchRow(BaseModel):
@@ -113,6 +116,7 @@ class MatchRow(BaseModel):
     location: Optional[str]
     experience_years: Optional[float]
     score: int
+    credibility: Optional[int]  # how far the profile can be trusted (0-100), its own column beside the match
     found: Dict[str, List[str]]
     snippet: Optional[str]
     status: str
@@ -238,8 +242,13 @@ def get_search_criteria(job_id: str, db: Session = Depends(get_db), user: Users 
 def save_search_criteria(job_id: str, body: CriteriaEdit, db: Session = Depends(get_db),
                          user: Users = Depends(get_current_internal_user)):
     job = visible_job_or_404(db, user, job_id, f"Job '{job_id}'")
+    if body.structure is None and body.query is None:
+        raise HTTPException(status_code=400, detail="Send the search as rows (structure) or as text (query).")
     try:
-        job_search.save_criteria(db, job, user, body.query)
+        if body.structure is not None:
+            job_search.save_structure(db, job, user, body.structure)
+        else:
+            job_search.save_criteria(db, job, user, body.query)
     except BooleanQueryError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))

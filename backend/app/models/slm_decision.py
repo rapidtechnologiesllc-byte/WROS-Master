@@ -23,7 +23,7 @@ class SLMDecision(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Message reference (FK to ChannelQueueItem - soft FK, doesn't enforce constraint)
-    message_id = Column(UUID(as_uuid=True), nullable=False)
+    message_id = Column(String(512), nullable=False, index=True)  # the queue message id (not always a UUID)
     message_type = Column(String(100), nullable=False)  # interview_scheduled, offer_generated, etc.
 
     # Pre-flight analysis (PLACE 1)

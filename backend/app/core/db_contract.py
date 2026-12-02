@@ -907,6 +907,8 @@ def _initialize_leadership_roles():
         _initialize_permission_row_tenants(db)
         _initialize_functions(db)
         _initialize_asset_function(db)
+        _initialize_ticket_categories(db)
+        _initialize_ticket_templates(db)
         _initialize_company_codes(db)
         _initialize_partial_unique_indexes(db)
         _initialize_engagement_tenant_keys(db)
@@ -1601,6 +1603,99 @@ def _initialize_asset_function(db):
         logger.info(f"[Contract] Added the {settings.ASSET_OWNER_FUNCTION} function to {added} organisation(s)")
 
 
+# The help desk's standard categories and the function each routes to (CEO 2026-12-01: the ticket form
+# had no Onboarding, Offboarding or the rest). Admins own the list afterwards (Ticket routing): a
+# category already there, active or retired, is never touched.
+STANDARD_TICKET_CATEGORIES = (
+    ("Onboarding", "HR"), ("Offboarding", "HR"), ("Payroll", "Finance"), ("Benefits & Insurance", "HR"),
+    ("Leave & Attendance", "HR"), ("Expenses & Reimbursement", "Finance"), ("Timesheets", "Finance"),
+    ("Letters & Documents", "HR"), ("Immigration & Visa", "HR"), ("Background Verification", "HR"),
+    ("Policy Question", "HR"), ("Recruitment & Hiring", "Recruitment"), ("Laptop & Hardware", None),
+    ("Access & Accounts", None), ("Software & Licenses", None), ("Projects & Allocation", "Project Management"),
+    ("Employee Changes", "HR"), ("Compensation", "HR"), ("Client Billing", "Finance"), ("Vendor Payments", "Finance"),
+    ("Other", "HR"),
+)
+
+
+def _initialize_ticket_categories(db):
+    """Add each standard ticket category that is missing, routed to its function in the first
+    organisation (routes are not per tenant). None = the asset-owning function (IT)."""
+    from sqlalchemy import func as _func
+
+    from app.core.config import settings
+    from app.models.org_structure import Department
+    from app.models.ticket import TicketCategoryRoute
+
+    tenant = db.query(Tenant.id).order_by(Tenant.id).first()
+    if tenant is None:
+        return
+    existing = {c.lower() for (c,) in db.query(TicketCategoryRoute.category).all()}
+    added, missing_functions = 0, set()
+    for category, function in STANDARD_TICKET_CATEGORIES:
+        if category.lower() in existing:
+            continue
+        name = function or settings.ASSET_OWNER_FUNCTION
+        department = db.query(Department.id).filter(Department.tenant_id == tenant[0], Department.active.is_(True),
+                                                     _func.lower(Department.name) == name.lower()).first()
+        if department is None:
+            missing_functions.add(name)
+            continue
+        db.add(TicketCategoryRoute(category=category, subcategory=None, department_id=department[0], is_active=True))
+        added += 1
+    db.commit()
+    if added:
+        logger.info(f"[Contract] Added {added} standard help desk categor{'y' if added == 1 else 'ies'}")
+    if missing_functions:
+        logger.warning(f"[Contract] Help desk categories not added: no active function named "
+                       f"{', '.join(sorted(missing_functions))}")
+
+
+def _initialize_ticket_templates(db):
+    """Every organisation gets each standard ticket template it does not have yet
+    (app.core.ticket_template_catalog); an admin's edits and retirements are never undone."""
+    from sqlalchemy import func as _func
+
+    from app.core.config import settings
+    from app.core.ticket_template_catalog import TEMPLATES
+    from app.models.org_structure import Department
+    from app.models.ticket import TicketTemplate
+
+    added = 0
+    for (tenant_id,) in db.query(Tenant.id).all():
+        have = {c for (c,) in db.query(TicketTemplate.code).filter(TicketTemplate.tenant_id == tenant_id).all()}
+        functions = {name.lower(): dept_id for dept_id, name in db.query(Department.id, Department.name).filter(
+            Department.tenant_id == tenant_id, Department.active.is_(True)).all()}
+        for order, t in enumerate(TEMPLATES):
+            if t["code"] in have:
+                continue
+            db.add(TicketTemplate(
+                tenant_id=tenant_id, code=t["code"], name=t["name"], group_name=t["group"], category=t["category"],
+                department_id=functions.get((t["function"] or settings.ASSET_OWNER_FUNCTION).lower()),
+                impact=t["impact"], urgency=t["urgency"], title_template=t["title"], checklist=list(t.get("checklist", [])),
+                steps=list(t.get("steps", [])), subject=t.get("subject"), triggers=list(t.get("triggers", [])),
+                fields=list(t["fields"]), sort_order=order, is_active=True))
+            added += 1
+    # Templates seeded before steps, triggers and subjects existed: fill only what is still empty, so an
+    # admin's own edits are never overwritten
+    filled = 0
+    catalog = {t["code"]: t for t in TEMPLATES}
+    for row in db.query(TicketTemplate).all():
+        t = catalog.get(row.code)
+        if t is None:
+            continue
+        if not row.steps and t.get("steps"):
+            row.steps, filled = list(t["steps"]), filled + 1
+        if not row.triggers and t.get("triggers"):
+            row.triggers, filled = list(t["triggers"]), filled + 1
+        if row.subject is None and t.get("subject"):
+            row.subject, filled = t["subject"], filled + 1
+    db.commit()
+    if added:
+        logger.info(f"[Contract] Added {added} standard help desk ticket template(s)")
+    if filled:
+        logger.info(f"[Contract] Filled {filled} empty ticket template field(s) from the standard set")
+
+
 def _initialize_functions(db):
     """A tenant with no functions yet gets the standard list once (Manage Functions owns it
     afterwards: renames and retirements are never undone)."""
@@ -2020,6 +2115,53 @@ def _apply_schema_migrations(db: Session):
                             f"ALTER TABLE app_schema.api_keys_config ALTER COLUMN {column} TYPE VARCHAR(512)",
                             lock_timeout=True)
 
+    # a help desk ticket and its per-owner tasks name the employee they are about (CEO 2026-12-01)
+    _migration_step(db, "tasks.employee_id",
+                    "ALTER TABLE IF EXISTS app_schema.tasks ADD COLUMN IF NOT EXISTS employee_id VARCHAR(512) NULL "
+                    "REFERENCES app_schema.employees(id)")
+    # SOW details on the work order: its own end date and hours (CEO 2026-12-01)
+    for column, kind in (("sow_end_date", "DATE NULL"), ("sow_hours_total", "INTEGER NULL"),
+                         ("sow_hours_used", "INTEGER NULL")):
+        _migration_step(db, f"work_orders.{column}",
+                        f"ALTER TABLE IF EXISTS app_schema.work_orders ADD COLUMN IF NOT EXISTS {column} {kind}")
+    _migration_step(db, "tasks.employee_id index",
+                    "CREATE INDEX IF NOT EXISTS ix_tasks_employee_id ON app_schema.tasks (employee_id)")
+    # the legacy demands table was merged into jobs (migration 10); drop it once it is empty and nothing points at it
+    _migration_step(db, "drop legacy demands table",
+                    "DO $$ DECLARE n integer; BEGIN IF to_regclass('app_schema.demands') IS NOT NULL THEN "
+                    "EXECUTE 'SELECT count(*) FROM app_schema.demands' INTO n; "
+                    "IF n = 0 THEN EXECUTE 'DROP TABLE app_schema.demands'; END IF; END IF; END $$")
+    # the SLM decision keeps the queue message id, which is not always a UUID (staff e-mails, job events)
+    _migration_step(db, "slm_decisions.message_id text",
+                    "ALTER TABLE IF EXISTS app_schema.slm_decisions ALTER COLUMN message_id TYPE VARCHAR(512) "
+                    "USING message_id::text")
+    # the search's credibility score sits beside the match score
+    _migration_step(db, "job_search_matches.credibility",
+                    "ALTER TABLE IF EXISTS app_schema.job_search_matches ADD COLUMN IF NOT EXISTS credibility INTEGER NULL")
+    # an expense can be for a project: its cost counts against a fixed-bid project (CEO 2026-12-02)
+    _migration_step(db, "expense_records.project_id",
+                    "ALTER TABLE IF EXISTS app_schema.expense_records ADD COLUMN IF NOT EXISTS project_id VARCHAR(512) NULL "
+                    "REFERENCES app_schema.projects(id)")
+    # the job search as rows (CEO 2026-12-02): job_search_criteria.structure
+    _migration_step(db, "job_search_criteria.structure",
+                    "ALTER TABLE IF EXISTS app_schema.job_search_criteria ADD COLUMN IF NOT EXISTS structure JSON NULL")
+    # overtime on a day, on top of its regular hours (CEO 2026-12-02): timesheet_entries.overtime_hours
+    _migration_step(db, "timesheet_entries.overtime_hours",
+                    "ALTER TABLE IF EXISTS app_schema.timesheet_entries ADD COLUMN IF NOT EXISTS overtime_hours NUMERIC(4,2) NOT NULL DEFAULT 0")
+    # fixed-bid projects: the agreed total they may cost (labour + approved expenses), in USD cents (CEO 2026-12-02)
+    _migration_step(db, "projects.fixed_bid_amount_usd_cents",
+                    "ALTER TABLE IF EXISTS app_schema.projects ADD COLUMN IF NOT EXISTS fixed_bid_amount_usd_cents INTEGER NULL")
+    # standard ticket templates: who the ticket is about, its automatic triggers and its per-owner steps
+    for column, kind in (("subject", "VARCHAR(20) NULL"), ("triggers", "JSON NOT NULL DEFAULT '[]'"),
+                         ("steps", "JSON NOT NULL DEFAULT '[]'")):
+        _migration_step(db, f"ticket_templates.{column}",
+                        f"ALTER TABLE IF EXISTS app_schema.ticket_templates ADD COLUMN IF NOT EXISTS {column} {kind}")
+    # performance reviews keep the occurrence's Teams transcript (CEO 2026-12-01)
+    _migration_step(db, "performance_reviews.transcript_text",
+                    "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS transcript_text TEXT NULL")
+    _migration_step(db, "performance_reviews.transcript_fetched_at",
+                    "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS "
+                    "transcript_fetched_at TIMESTAMP NULL")
     # a requisition approved with no client role behind it (Recruitment vs Workforce PR 2, D1/D2)
     _migration_step(db, "jobs.approved_as_anticipated_scope",
                     "ALTER TABLE IF EXISTS app_schema.jobs ADD COLUMN IF NOT EXISTS approved_as_anticipated_scope "

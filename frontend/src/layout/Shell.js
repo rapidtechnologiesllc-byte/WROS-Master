@@ -38,6 +38,7 @@ import TopBar from "./TopBar";
 import FlashWidget from "../components/FlashWidget";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Outlet } from "react-router-dom";
+import { installClickRefresh } from "../utils/softRefresh";
 
 // Constants
 
@@ -163,6 +164,9 @@ export default function Shell({
     standalone: [],
     groups: []
   });
+
+  // Every click (and every saved change) refreshes the open screen's data in the background
+  useEffect(() => installClickRefresh(), []);
 
   useEffect(() => {
     const loadNavigation = async () => {

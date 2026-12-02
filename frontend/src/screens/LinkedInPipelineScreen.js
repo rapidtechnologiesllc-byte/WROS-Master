@@ -6,6 +6,7 @@ import {
   queueLinkedInCandidate,
   updateLinkedInPipelineStatus,
 } from "../services/api/linkedinPipeline";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function LinkedInPipelineScreen() {
   const [linkedInUrl, setLinkedInUrl] = useState("");
@@ -38,6 +39,7 @@ export default function LinkedInPipelineScreen() {
       setFetching(false);
     }
   }, [statusFilter]);
+  useSoftRefresh(loadPipeline);
 
   // Load on mount and whenever the status filter changes
   useEffect(() => {

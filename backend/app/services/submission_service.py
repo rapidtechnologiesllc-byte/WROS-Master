@@ -37,7 +37,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.candidate import Candidate
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.submission import (
     ALLOWED_SUBMISSION_TRANSITIONS,
@@ -161,7 +161,7 @@ def _log_violation(
         blocked_message=blocked_message,
     ))
 
-def check_job_experience(candidate: Candidate, demand: Demand) -> dict:
+def check_job_experience(candidate: Candidate, demand: Jobs) -> dict:
     """The job's own minimum experience, on top of the company-wide 5-year floor."""
     required_years = demand.min_experience_years
     months = candidate.total_experience_months
@@ -177,7 +177,7 @@ def check_job_experience(candidate: Candidate, demand: Demand) -> dict:
     }
 
 
-def client_submission_blockers(db: Session, candidate: Candidate, demand: Optional[Demand] = None) -> List[dict]:
+def client_submission_blockers(db: Session, candidate: Candidate, demand: Optional[Jobs] = None) -> List[dict]:
     """Every reason the candidate cannot be submitted to a client right now (HRMS-0711 BR-01: all
     of them, not the first). With a demand, the job's own gates too (its minimum experience, the
     job's Direct line, and which allocations hold the employee). The one rule set behind POST /submissions, readiness and the pickers.
@@ -219,7 +219,7 @@ def create_submission(
     db: Session,
     *,
     tenant_id: Optional[int],
-    demand: Demand,
+    demand: Jobs,
     candidate: Candidate,
     submitted_by_user_id: Optional[str] = None,
     submission_rank: Optional[int] = None,
@@ -369,7 +369,7 @@ def update_client_response(
     db.add(submission)
 
     if new_status == "PLACED":
-        demand = db.query(Demand).filter(Demand.id == submission.demand_id).first()
+        demand = db.query(Jobs).filter(Jobs.id == submission.demand_id).first()
         # already allocated to this job: the placement was counted then
         if demand is not None and not _already_allocated(db, submission, demand):
             record_placement(db, demand)

@@ -18,7 +18,8 @@ class CreateWeeklyDraftRequest(BaseModel):
 
 class TimesheetEntryInput(BaseModel):
     entry_date: date
-    hours: float = Field(..., ge=0, le=24)
+    hours: float = Field(..., ge=0, le=24)  # regular hours; the service caps them at 9 a day
+    overtime_hours: float = Field(0, ge=0, le=24)  # overtime on the same day (CEO 2026-12-02)
     entry_type: str = "BILLABLE"  # BILLABLE | NON_BILLABLE | LEAVE | HOLIDAY
     notes: Optional[str] = None
 
@@ -29,6 +30,7 @@ class TimesheetEntryItem(BaseModel):
     id: str
     entry_date: date
     hours: float
+    overtime_hours: float = 0
     entry_type: str
     notes: Optional[str] = None
 

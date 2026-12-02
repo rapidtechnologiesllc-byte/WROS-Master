@@ -28,6 +28,7 @@ import { getHrMe } from "../services/api/users";
 import { apiRequest } from "../services/api/client";
 import { BillingSetupPanel, WorkOrdersPanel } from "../components/ClientBillingTabs";
 import { LINE_TYPE_OPTIONS, lineTypeLabel } from "../utils/lineType";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Our companies (Users & Access Control > Companies): BX-US, BX-IN
 const COMPANIES_PATH = "/api/v1/api/admin/users-access-control/delivery-centers";
@@ -275,6 +276,7 @@ export default function ClientManagementScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

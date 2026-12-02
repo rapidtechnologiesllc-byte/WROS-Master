@@ -11,6 +11,7 @@ import {
   createMarginPolicy, deleteMarginPolicy, getMarginPolicies, updateMarginPolicy,
 } from "../services/api/marginPolicies";
 import { lineTypeLabel } from "../utils/lineType";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const EMPTY = { delivery_engine: "", country: "", role: "", min_margin_pct: "", hard_floor_pct: "", active: true };
 
@@ -32,6 +33,7 @@ export default function RateCardScreen() {
       setError(err.message || "Failed to load the rate card.");
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

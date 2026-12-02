@@ -6,7 +6,7 @@
 // "Submit week" sends what is typed. Each row shows where it stands: reporting manager ->
 // Finance -> invoice. Behind the card each row is its own timesheet (one per placement or work
 // item and week), so approval, invoicing and the P&L work as before.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { X, AlertTriangle, CheckCircle } from "lucide-react";
 import { Card, Button, Select } from "../components/ui";
@@ -15,6 +15,7 @@ import {
   submitMyTimesheet,
 } from "../services/api/myTimesheet";
 import { dayDate, dayName, todayIso, weekDays, weekRange, WORK_TYPE_STYLES } from "../utils/timesheetWeek";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_STYLES = {
   DRAFT: "bg-gray-100 text-gray-600 border-gray-200",
@@ -45,6 +46,10 @@ export default function MyTimesheetScreen() {
   // the week's rows: one timesheet per placement / work item; hours[timesheetId][date] = what is typed
   const [rows, setRows] = useState(null);
   const [hours, setHours] = useState({});
+  // overtime typed per row and day (CEO 2026-12-02): regular hours are capped at 9 a day and 45 a week; the rest
+  // is entered as overtime, from the row's Overtime panel
+  const [overtimeInput, setOvertimeInput] = useState({});
+  const [overtimeOpen, setOvertimeOpen] = useState({});
   const [responses, setResponses] = useState({});
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -65,6 +70,7 @@ export default function MyTimesheetScreen() {
       setActionError(`Could not load your recent timesheets: ${err.message}`);
     }
   }, []);
+  useSoftRefresh(loadHistory);
 
   useEffect(() => {
     const load = async () => {
@@ -121,15 +127,22 @@ export default function MyTimesheetScreen() {
   const days = useMemo(() => (week ? weekDays(week) : []), [week]);
   const today = todayIso();
   const typed = (sheet, day) => Number(hours[sheet.id]?.[day]) || 0;
-  const rowTotal = (sheet) => days.reduce((sum, d) => sum + typed(sheet, d), 0);
-  const dayTotal = (day) => (rows || []).reduce((sum, s) => sum + typed(s, day), 0);
+  const serverOvertime = (sheet, day) => Number((sheet.entries || []).find((e) => e.entry_date === day)?.overtime_hours) || 0;
+  const overtimeText = (sheet, day) => overtimeInput[sheet.id]?.[day] ?? String(serverOvertime(sheet, day) || "");
+  const typedOvertime = (sheet, day) => Number(overtimeText(sheet, day)) || 0;
+  const rowTotal = (sheet) => days.reduce((sum, d) => sum + typed(sheet, d) + typedOvertime(sheet, d), 0);
+  const dayTotal = (day) => (rows || []).reduce((sum, s) => sum + typed(s, day) + typedOvertime(s, day), 0);
   const weekTotal = (rows || []).reduce((sum, s) => sum + rowTotal(s), 0);
   const editableRows = (rows || []).filter(isEditable);
   // every day that is typed or was saved before, so a day cleared on the card is cleared on the server
   const entriesOf = (sheet) => days
-    .filter((d) => typed(sheet, d) > 0 || (sheet.entries || []).some((e) => e.entry_date === d))
-    .map((d) => ({ entry_date: d, hours: typed(sheet, d), entry_type: "BILLABLE" }));
-  const changed = (sheet) => days.some((d) => typed(sheet, d) !== (Number(hoursOf(sheet)[d]) || 0));
+    .filter((d) => typed(sheet, d) > 0 || typedOvertime(sheet, d) > 0 || (sheet.entries || []).some((e) => e.entry_date === d))
+    .map((d) => ({ entry_date: d, hours: typed(sheet, d), overtime_hours: typedOvertime(sheet, d), entry_type: "BILLABLE" }));
+  const changed = (sheet) => days.some((d) => typed(sheet, d) !== (Number(hoursOf(sheet)[d]) || 0)
+    || typedOvertime(sheet, d) !== serverOvertime(sheet, d));
+  // the overtime typed for these rows is saved now: the server's figures take over
+  const clearOvertimeInput = (sheets) => setOvertimeInput((current) =>
+    Object.fromEntries(Object.entries(current).filter(([id]) => !sheets.some((s) => s.id === id))));
 
   const replaceRow = (updated) => setRows((current) => sortRows(current.map((s) => (s.id === updated.id ? updated : s))));
 
@@ -165,6 +178,7 @@ export default function MyTimesheetScreen() {
   const handleSave = () => run(async () => {
     const saved = await Promise.all(editableRows.filter(changed).map((sheet) => logMyHours(sheet.id, entriesOf(sheet))));
     saved.forEach(replaceRow);
+    clearOvertimeInput(saved);
   }, "Hours saved.");
 
   // Submit sends what is on the card: each row with hours is saved, then submitted to the approver.
@@ -177,6 +191,7 @@ export default function MyTimesheetScreen() {
       return submitMyTimesheet(sheet.id, (responses[sheet.id] || "").trim());
     }));
     submitted.forEach(replaceRow);
+    clearOvertimeInput(submitted);
     setResponses({});
   }, "Submitted. Each row went to your reporting manager for approval.");
 
@@ -256,12 +271,20 @@ export default function MyTimesheetScreen() {
                     const editable = isEditable(sheet);
                     const flagged = sheet.rejection?.flagged_dates || [];
                     return (
-                      <tr key={sheet.id} className="border-t border-bx-border align-top">
+                      <Fragment key={sheet.id}>
+                      <tr className="border-t border-bx-border align-top">
                         <td className="py-2 pr-3">
                           <span className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${WORK_TYPE_STYLES[sheet.work_type] || ""}`}>
                             {sheet.work_group || "Time"}
                           </span>
                           <div className="mt-1 text-gray-900">{sheet.work_label}</div>
+                          {editable && (
+                            <button type="button"
+                              onClick={() => setOvertimeOpen((current) => ({ ...current, [sheet.id]: !current[sheet.id] }))}
+                              className="mt-1 text-xs font-semibold text-bx-orange hover:underline">
+                              {overtimeOpen[sheet.id] ? "Hide overtime" : "Overtime"}
+                            </button>
+                          )}
                           {sheet.pipeline?.text && <div className="mt-0.5 text-xs text-gray-500">{sheet.pipeline.text}</div>}
                           {sheet.rejection && (
                             <div className="mt-1 rounded-bx border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
@@ -287,7 +310,7 @@ export default function MyTimesheetScreen() {
                                 : d > today ? "This day has not happened yet: hours are logged once worked" : undefined}
                               type="number"
                               min="0"
-                              max="24"
+                              max="9"
                               step="0.5"
                               disabled={!editable || d > today}
                               className={`w-16 text-center text-sm border rounded-bx px-1 py-2 outline-none focus:border-bx-orange disabled:bg-bx-light disabled:text-gray-400 ${flagged.includes(d) ? "border-red-500 bg-red-50" : "border-bx-border"}`}
@@ -303,6 +326,31 @@ export default function MyTimesheetScreen() {
                           </span>
                         </td>
                       </tr>
+                      {overtimeOpen[sheet.id] && (
+                        <tr className="bg-bx-light text-xs">
+                          <td className="py-1 pr-3 text-gray-600">Overtime hours, on top of the regular hours</td>
+                          {days.map((d) => (
+                            <td key={d} className="px-1 py-1">
+                              <input
+                                aria-label={`Overtime ${sheet.work_label} ${dayName(d)} ${dayDate(d)}`}
+                                type="number"
+                                min="0"
+                                max="15"
+                                step="0.5"
+                                disabled={!editable || d > today}
+                                className="w-16 text-center text-sm border rounded-bx px-1 py-1 border-bx-border outline-none focus:border-bx-orange disabled:bg-bx-light disabled:text-gray-400"
+                                value={overtimeText(sheet, d)}
+                                onChange={(e) => setOvertimeInput((current) => ({
+                                  ...current, [sheet.id]: { ...current[sheet.id], [d]: e.target.value },
+                                }))}
+                              />
+                            </td>
+                          ))}
+                          <td />
+                          <td />
+                        </tr>
+                      )}
+                      </Fragment>
                     );
                   })}
                 </tbody>

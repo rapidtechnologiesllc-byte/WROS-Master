@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 
 from app.models.tenant import Tenant
 from app.models.client import Client
-from app.models.demand import Demand, DemandHistory
+from app.models.user import Jobs
+from app.models.demand import DemandHistory
 from app.models.employee import Employee, EmployeeEmploymentHistory
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.employee_escalation import EmployeeEscalation
@@ -76,7 +77,7 @@ def base_fixtures(db_session):
     db_session.add(client)
     db_session.commit()
 
-    demand = Demand(
+    demand = Jobs(
         tenant_id=tenant.id, client_id=client.id, job_title="Sr. Guidewire Developer",
         required_skills="[\"Guidewire\"]", min_experience_years=5.0,
         work_location="REMOTE", status="OPEN", billing_rate_usd_cents=15000,

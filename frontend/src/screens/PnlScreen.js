@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BarChart3, RefreshCw } from "lucide-react";
 import { Card, Button, Input, Table as WideTable } from "../components/ui";
 import { getChainLines, getChainSummary, getPnl } from "../services/api/revenueChain";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Many money columns: they scroll inside their card on a narrow window, not the whole page
 const Table = (props) => (
@@ -118,6 +119,7 @@ export default function PnlScreen() {
       setLoading(false);
     }
   }, [month, country]);
+  useSoftRefresh(load);
 
   const openPartner = async (row) => {
     const [start, end] = monthBounds(month);

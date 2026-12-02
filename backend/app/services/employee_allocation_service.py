@@ -35,7 +35,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import HOLDING_STATUSES, AllocationChange, EmployeeAllocation
 from app.services import margin_guard_service as margin_guard
@@ -286,7 +286,7 @@ def placement_target(db: Session, allocation: EmployeeAllocation):
     """What an allocation was placed on: its client job, its project for project work, or the
     client alone for Staff Aug with no job."""
     if allocation.demand_id:
-        return db.query(Demand).filter(Demand.id == allocation.demand_id).one()
+        return db.query(Jobs).filter(Jobs.id == allocation.demand_id).one()
     if allocation.project_id:
         from app.models.project import Project
 
@@ -328,7 +328,7 @@ def allocate_employee_to_project(
     *,
     tenant_id: Optional[int],
     employee: Employee,
-    demand: Optional[Demand],
+    demand: Optional[Jobs],
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     utilization_pct: Optional[float] = None,

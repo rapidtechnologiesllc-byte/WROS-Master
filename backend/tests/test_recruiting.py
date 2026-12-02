@@ -70,7 +70,8 @@ def test_start_recruiting_queues_both_runs_with_unique_ids(job, queued):
     recruiting_service.start_recruiting(job, "approved")
     names = [c[0] for c in queued]
     assert names.count("flash_recruiter") == 2 and names.count("source_candidates_for_job") == 2
-    assert len({c[1] for c in queued}) == 4
+    assert names.count("job_search_on_open") == 2  # Flash's search is queued with each run too
+    assert len({c[1] for c in queued}) == 6
     assert all(c[3]["tenant_id"] == 1 for c in queued)
 
 

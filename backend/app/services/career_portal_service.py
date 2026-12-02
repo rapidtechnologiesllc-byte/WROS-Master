@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
 
 from app.models.candidate import Candidate
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.submission import Submission
 from app.models.candidate_job_score import CandidateJobScore
 
@@ -27,12 +27,12 @@ class CareerPortalService:
     ) -> List[Dict]:
         """Get all open jobs for career site (public browsing)"""
         try:
-            query = db.query(Demand).filter(
-                Demand.status == "OPEN"
+            query = db.query(Jobs).filter(
+                Jobs.status == "OPEN"
             )
 
             if location:
-                query = query.filter(Demand.job_location.ilike(f"%{location}%"))
+                query = query.filter(Jobs.job_location.ilike(f"%{location}%"))
 
             jobs = query.offset(skip).limit(limit).all()
 
@@ -58,8 +58,8 @@ class CareerPortalService:
     def get_job_detail(db: Session, job_id: str) -> Optional[Dict]:
         """Get detailed view of a specific job"""
         try:
-            job = db.query(Demand).filter(
-                and_(Demand.id == job_id, Demand.status == "OPEN")
+            job = db.query(Jobs).filter(
+                and_(Jobs.id == job_id, Jobs.status == "OPEN")
             ).first()
 
             if not job:
@@ -95,7 +95,7 @@ class CareerPortalService:
         """Check if candidate already applied to this job"""
         try:
             # Get demand to find all submissions for that job
-            demand = db.query(Demand).filter(Demand.id == job_id).first()
+            demand = db.query(Jobs).filter(Jobs.id == job_id).first()
             if not demand:
                 return None
 
@@ -123,7 +123,7 @@ class CareerPortalService:
         """Create new application submission"""
         try:
             # Get demand/job
-            demand = db.query(Demand).filter(Demand.id == job_id).first()
+            demand = db.query(Jobs).filter(Jobs.id == job_id).first()
             if not demand:
                 return None
 
@@ -169,7 +169,7 @@ class CareerPortalService:
             result = []
             for sub in submissions:
                 # Get demand details
-                demand = db.query(Demand).filter(Demand.id == sub.demand_id).first()
+                demand = db.query(Jobs).filter(Jobs.id == sub.demand_id).first()
                 if demand:
                     result.append({
                         "id": sub.id,
@@ -206,7 +206,7 @@ class CareerPortalService:
                 return None
 
             # Get demand details
-            demand = db.query(Demand).filter(Demand.id == submission.demand_id).first()
+            demand = db.query(Jobs).filter(Jobs.id == submission.demand_id).first()
             if not demand:
                 return None
 
@@ -270,7 +270,7 @@ class CareerPortalService:
         """Analyze resume fit against job requirements"""
         try:
             # Get job requirements
-            demand = db.query(Demand).filter(Demand.id == job_id).first()
+            demand = db.query(Jobs).filter(Jobs.id == job_id).first()
             if not demand:
                 return None
 
@@ -352,7 +352,7 @@ class CareerPortalService:
         return int((matches / len(required_skills)) * 100) if required_skills else 75
 
     @staticmethod
-    def _score_experience_match(candidate: Candidate, demand: Demand) -> int:
+    def _score_experience_match(candidate: Candidate, demand: Jobs) -> int:
         """Score experience level match (0-100)"""
         if not candidate.total_experience_months:
             return 50  # Unknown experience
@@ -377,7 +377,7 @@ class CareerPortalService:
     @staticmethod
     def _identify_gaps(
         candidate: Candidate,
-        demand: Demand,
+        demand: Jobs,
         resume_text: str
     ) -> List[str]:
         """Identify gaps between candidate and job requirements"""

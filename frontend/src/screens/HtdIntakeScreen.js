@@ -13,6 +13,7 @@ import {
   resumeHtdIntake,
   getHtdPauseLog,
 } from "../services/api/htdIntake";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function ResumeForm({ onResumed }) {
   const [auditFindings, setAuditFindings] = useState("");
@@ -85,6 +86,7 @@ export default function HtdIntakeScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

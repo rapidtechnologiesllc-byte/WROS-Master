@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { X, AlertTriangle, CheckCircle } from "lucide-react";
 import { getInterventionQueue, getInterventionQueueSummary, resolveQueueItem, takeOverQueueItem } from "../services/api/interventionQueue";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const PRIORITY_LABELS = { 1: "CRITICAL", 2: "HIGH", 3: "MEDIUM" };
 const PRIORITY_BADGE = {
@@ -56,6 +57,7 @@ export default function InterventionQueueScreen() {
       // Summary widget is a bonus view -- the queue table below still works without it.
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

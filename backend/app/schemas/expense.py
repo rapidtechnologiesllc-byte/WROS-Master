@@ -21,6 +21,7 @@ class ExpenseCreateRequest(BaseModel):
     # who the spend is on: INTERNAL / CLIENT (client_id) / SPLIT (client_splits)
     spend_for: Optional[str] = None
     client_id: Optional[str] = None
+    project_id: Optional[str] = None  # the project the spend is for (its cost against a fixed bid)
     client_splits: Optional[List[ClientSplit]] = None
     event_id: Optional[str] = None  # the shared conference (GET/POST /expense-events)
     investment_label: Optional[str] = None

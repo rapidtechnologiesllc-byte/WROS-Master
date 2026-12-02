@@ -82,3 +82,20 @@ def notify_milestone_completed(db: Session, project: Project, milestone: Project
                  key=f"project-milestone-completed-{milestone.id}",
                  subject=f"Milestone done on {label}: {milestone.title}",
                  opening=f"{name_of(actor)} completed the milestone {milestone.title} on {label}{late}.")
+
+
+def notify_budget_alert(db: Session, project: Project, alert, *, actor: Users) -> int:
+    """A fixed-bid project reached 80% (BU Head and partner) or 100% (plus the CEO escalation) of its fixed bid."""
+    label = _label(db, project)
+    team: Team = {}
+    add(team, alert.bu_head_user_id, "BU Head")
+    add(team, alert.partner_user_id, "Partner")
+    if not team:
+        return 0
+    over = alert.level >= 100
+    return _send(db, project, team, actor=actor, key=f"budget-{alert.id}",
+                 subject=f"{'Fixed bid exceeded' if over else 'Fixed bid at 80%'}: {label}",
+                 opening=(f"{label} has used {alert.level}% of its fixed bid. Please approve or reject the continuation "
+                          f"in Projects."
+                          + (" It is escalated to the CEO." if alert.escalated_to_ceo else "")),
+                 details=[f"Cost so far: {alert.cost_usd_cents / 100:,.2f} USD of {alert.bid_usd_cents / 100:,.2f} USD."])

@@ -8,7 +8,7 @@ docstring on the HRMS-0312 mislabeling this deliberately does NOT follow.
 
 Bundled in one file, not two, because S-373's guard has no meaningful
 existence separate from being called by S-353's execute step (and by
-S-372's Confirmed/Potential Demand Workflow, and any future manual
+S-372's Confirmed/Potential Jobs Workflow, and any future manual
 transfer) -- same "closely-coupled pieces share a module" convention as
 thunder_service.py's A1 send-governance + test-chat mode.
 
@@ -24,7 +24,7 @@ from typing import Dict, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee, EmployeeEngineHistory
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.core_pull import CorePullEvent, SpecialtyPoolReplacementPlan
@@ -164,13 +164,13 @@ def _has_replacement_plan_since(db: Session, employee_id: str, *, since: datetim
 # ===========================================================================
 
 def detect_core_pull_conflict(
-    db: Session, employee: Employee, core_demand: Demand,
+    db: Session, employee: Employee, core_demand: Jobs,
 ) -> Optional[CorePullEvent]:
     """
     CorePullEngine.detect() -- the single place "does this employee have
     a genuine Direct-vs-Speciality conflict" gets decided. Called per-
     candidate by whoever is proposing the Direct move (HRMS-1105's scan,
-    S-372's Confirmed/Potential Demand Workflow, a manual transfer) --
+    S-372's Confirmed/Potential Jobs Workflow, a manual transfer) --
     not a standalone cron this module owns; the phase doc's own caller
     list is all per-employee-per-demand invocations, not a sweep.
 
@@ -200,11 +200,11 @@ def detect_core_pull_conflict(
 
     active_speciality_allocation = (
         db.query(EmployeeAllocation)
-        .join(Demand, EmployeeAllocation.demand_id == Demand.id)
+        .join(Jobs, EmployeeAllocation.demand_id == Jobs.id)
         .filter(
             EmployeeAllocation.employee_id == employee.id,
             EmployeeAllocation.status == "ACTIVE",
-            Demand.delivery_engine == "SPECIALITY",
+            Jobs.delivery_engine == "SPECIALITY",
         )
         .first()
     )
@@ -239,7 +239,7 @@ def decision_link(event_id: str) -> str:
     return f"/core-pull?event={event_id}"
 
 
-def _decision_task(db: Session, event: CorePullEvent, employee: Employee, core_demand: Demand) -> None:
+def _decision_task(db: Session, event: CorePullEvent, employee: Employee, core_demand: Jobs) -> None:
     """CEO 2026-11-09: a Direct-Pull conflict is a decision, so it goes to the leader who makes it as a task (the
     screen is off the menu): the head of the employee's business unit in their company, else its partner."""
     from app.models.business_unit import BusinessUnit
@@ -299,7 +299,7 @@ def execute_core_pull(
     speciality_allocation = (
         db.query(EmployeeAllocation).filter(EmployeeAllocation.id == event.speciality_allocation_id).first()
     )
-    core_demand = db.query(Demand).filter(Demand.id == event.core_demand_id).first()
+    core_demand = db.query(Jobs).filter(Jobs.id == event.core_demand_id).first()
 
     assert_deployable(db, employee, core_demand)
 

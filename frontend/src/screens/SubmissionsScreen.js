@@ -18,6 +18,7 @@ import {
   getSubmissionViolations,
   recordClientResponse,
 } from "../services/api/submissions";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const jobLabel = (job) =>
   `${job.client_name} — ${job.job_title}${job.delivery_line_label ? ` · ${job.delivery_line_label}` : ""}`;
@@ -312,6 +313,7 @@ export default function SubmissionsScreen() {
     if (failed.length) setError(failed.map((r) => r.reason?.message || "Request failed.").join(" "));
     setLoading(false);
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

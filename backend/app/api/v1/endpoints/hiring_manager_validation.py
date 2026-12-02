@@ -12,7 +12,7 @@ from typing import Optional, List
 
 from app.models.hiring_manager_validation import HiringManagerValidation, HMValidationStatus, HMValidationResponse
 from app.models.candidate import Candidate
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.services.hiring_manager_validation_service import HiringManagerValidationService
 from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission

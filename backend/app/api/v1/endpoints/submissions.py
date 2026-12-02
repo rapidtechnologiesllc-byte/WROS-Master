@@ -51,7 +51,7 @@ from app.core.dependencies import get_current_internal_user, require_resource_pe
 from app.models.candidate import Candidate
 from app.models.client import Client
 from app.models.employee import Employee
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.submission import (
     ALLOWED_SUBMISSION_TRANSITIONS,
     SUBMISSION_STATUS_LABELS,
@@ -101,7 +101,7 @@ def _submissions_in_scope(db: Session, user: Users):
 
 
 def _to_item(db: Session, submission: Submission) -> SubmissionItem:
-    demand = db.query(Demand).filter(Demand.id == submission.demand_id).first()
+    demand = db.query(Jobs).filter(Jobs.id == submission.demand_id).first()
     candidate = db.query(Candidate).filter(Candidate.candidateID == submission.candidate_id).first()
     candidate_name = (
         f"{candidate.candidateFirstName or ''} {candidate.candidateLastName or ''}".strip()
@@ -236,14 +236,14 @@ def submission_options(
     say why a pair would be blocked. Job scope matches POST: the caller's business units plus
     jobs not yet assigned to one. The compliance gates still run on POST /submissions."""
     jobs = (
-        db.query(Demand, Client.company_name)
-        .join(Client, Client.id == Demand.client_id)
+        db.query(Jobs, Client.company_name)
+        .join(Client, Client.id == Jobs.client_id)
         .filter(
-            or_(Demand.tenant_id == current_user.tenant_id, Demand.tenant_id.is_(None)),
-            Demand.demand_status.in_(("OPEN", "IN_PROGRESS")),
-            job_filter(db, current_user, Demand.jobID),
+            or_(Jobs.tenant_id == current_user.tenant_id, Jobs.tenant_id.is_(None)),
+            Jobs.demand_status.in_(("OPEN", "IN_PROGRESS")),
+            job_filter(db, current_user, Jobs.jobID),
         )
-        .order_by(Client.company_name, Demand.jobTitle)
+        .order_by(Client.company_name, Jobs.jobTitle)
         .all()
     )
     candidates = (
@@ -298,19 +298,19 @@ def list_internal_submissions(
     from app.models.hiring_pipeline import HiringPipeline
 
     query = (
-        db.query(CandidateJobApplication, Candidate, Demand)
+        db.query(CandidateJobApplication, Candidate, Jobs)
         .join(Candidate, Candidate.candidateID == CandidateJobApplication.candidate_id)
-        .join(Demand, Demand.jobID == CandidateJobApplication.job_id)
+        .join(Jobs, Jobs.jobID == CandidateJobApplication.job_id)
         .outerjoin(Employee, Employee.candidate_id == Candidate.candidateID)
         .filter(
             Employee.id.is_(None),
             Candidate.tenant_id == current_user.tenant_id,
-            job_filter(db, current_user, Demand.jobID),
+            job_filter(db, current_user, Jobs.jobID),
             candidate_scope_filter(db, current_user, Candidate.candidateID),
         )
     )
     if demand_id:
-        query = query.filter(Demand.jobID == demand_id)
+        query = query.filter(Jobs.jobID == demand_id)
     rows = query.order_by(CandidateJobApplication.applied_at.desc()).all()
     candidate_ids = {candidate.candidateID for _, candidate, _ in rows}
     latest_pipeline = {}  # the newest pipeline per candidate, in one query

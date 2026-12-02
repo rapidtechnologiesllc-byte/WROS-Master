@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { hasPermission } from "../../utils/permissionsRoleTemplate";
 import {
   createCandidateHistoryEvent,
   HISTORY_EVENT_TYPES,
@@ -12,6 +11,7 @@ import {
   updateInterview,
   getMyInterviews,
 } from "../../services/api/interviews";
+import { useSoftRefresh } from "../../utils/softRefresh";
 const SKIP_REASON_PREFIX = "[NOT_ATTENDED]";
 
 const recommendationOptions = [
@@ -101,13 +101,15 @@ const getFeedbackBreakdown = (feedbackList = []) => {
   };
 };
 
+// One shared empty list, so memos that depend on the interviews do not rebuild on every render.
+const NO_INTERVIEWS = [];
+
 export default function FeedbackTab({
   candidateId,
   limitedMode = false,
   limitedInterview = null,
 }) {
   // Permission check: User can view all interviews but can only submit feedback if they have interviews.edit
-  const canSubmitFeedback = hasPermission('interviews', 'edit');
 
   const [historyData, setHistoryData] = useState(null);
   const [feedbackMap, setFeedbackMap] = useState({});
@@ -303,6 +305,7 @@ export default function FeedbackTab({
       setFeedbackLoading(false);
     }
   }, [candidateId, limitedMode, limitedInterview]);
+  useSoftRefresh(fetchFeedbackData);
 
   useEffect(() => {
     fetchFeedbackData();
@@ -310,7 +313,7 @@ export default function FeedbackTab({
 
   const interviews = Array.isArray(historyData?.interviews)
     ? historyData.interviews
-    : [];
+    : NO_INTERVIEWS;
 
   // 2026-08-05 -- group rounds by job (a candidate can be interviewed
   // for more than one job over time; without this every round from
@@ -470,7 +473,7 @@ Panel Feedback:
 ${feedbackSummary}
 `.trim();
       try {
-        const historyResponse = await createCandidateHistoryEvent(candidateId, {
+        await createCandidateHistoryEvent(candidateId, {
           event_type: HISTORY_EVENT_TYPES.INTERVIEW_COMPLETED,
           note: historyNote,
           interview_id: interviewId,

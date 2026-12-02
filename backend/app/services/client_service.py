@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.client import (
     CLIENT_STATUSES, CONTACT_ROLE_TYPES, Client, ClientContact, ClientHistory, STATUSES_REQUIRING_CONTACT,
 )
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.business_unit import BusinessUnit
 from app.models.submission import Submission
@@ -399,8 +399,8 @@ def assign_account_manager(
 
 def account_manager_workload(db: Session, client: Client) -> str:
     """HRMS-0709 BR-01: what a newly assigned account manager is told they are taking on."""
-    active_demands = db.query(Demand).filter(
-        Demand.client_id == client.id, Demand.status.in_(("OPEN", "IN_PROGRESS")),
+    active_demands = db.query(Jobs).filter(
+        Jobs.client_id == client.id, Jobs.status.in_(("OPEN", "IN_PROGRESS")),
     ).count()
     open_submissions = db.query(Submission).filter(
         Submission.client_id == client.id,
@@ -522,7 +522,7 @@ def get_client_activity_timeline(db: Session, client_id: str) -> List[dict]:
     """
     events: List[dict] = []
 
-    demands = db.query(Demand).filter(Demand.client_id == client_id).all()
+    demands = db.query(Jobs).filter(Jobs.client_id == client_id).all()
     demand_ids = [d.id for d in demands]
     for d in demands:
         events.append({

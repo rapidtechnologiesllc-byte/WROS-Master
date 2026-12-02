@@ -1,10 +1,12 @@
 """Employee performance (CEO 2026-10-24): scheduled reviews by the reporting chain, peer praise and
 feedback, and internal notes. Who sees what is decided in app.services.performance_service.
 
-- PerformanceReview: one per employee, reviewer level and period. Reporting manager every
-  PERF_REVIEW_MANAGER_DAYS (bi-weekly), BU head every calendar month, partner every calendar
-  quarter. Each has a task for the reviewer, a Teams meeting on both calendars and the recording;
-  the reviewer writes it up and chooses who sees it: the employee and their chain, or the chain only.
+- PerformanceReview: one per employee, reviewer level and period (CEO 2026-12-01): the reporting manager
+  monthly, the BU head every 2 months, the partner quarterly, each only for people in their own reporting tree.
+  Each has a task for the reviewer, an occurrence of a recurring Teams meeting on both calendars (recorded and
+  transcribed automatically), and the recording and transcript kept with it; the reviewer writes it up and
+  chooses who sees it: the employee and their chain, or the chain only.
+- PerformanceReviewSeries: the recurring Teams meeting of one reviewer with one employee at one level.
 - PeerFeedback: praise (everyone sees it) or feedback (the employee, their chain and HR), named or
   anonymous; an anonymous author is visible to HR only.
 - PerformanceNote: internal notes, the reporting chain and HR only.
@@ -55,6 +57,8 @@ class PerformanceReview(Base):
     recording_path = Column(Text, nullable=True)  # a stored file (UPLOAD_DIR) for TEAMS / UPLOAD
     recording_url = Column(Text, nullable=True)  # an external link for LINK
     recording_fetch_error = Column(Text, nullable=True)
+    transcript_text = Column(Text, nullable=True)  # the occurrence's Teams transcript, kept with the review
+    transcript_fetched_at = Column(DateTime, nullable=True)
     # the write-up
     rating = Column(Integer, nullable=True)  # 1..PERF_REVIEW_RATING_MAX
     summary = Column(Text, nullable=True)
@@ -91,3 +95,21 @@ class PerformanceNote(Base):
     author_user_id = Column(String(512), ForeignKey("users.UserID"), nullable=False)
     body = Column(Text, nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
+class PerformanceReviewSeries(Base):
+    """One recurring Teams meeting: a reviewer and an employee at one level, every PERF_REVIEW_MONTHS months on the
+    last PERF_REVIEW_WEEKDAY of the period. Cancelled (and a new one made) when the reviewer changes."""
+    __tablename__ = "performance_review_series"
+
+    id = Column(String(64), primary_key=True, default=_uuid)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)
+    employee_id = Column(String(512), ForeignKey("employees.id"), nullable=False, index=True)
+    reviewer_user_id = Column(String(512), ForeignKey("users.UserID"), nullable=False, index=True)
+    level = Column(String(20), nullable=False)
+    interval_months = Column(Integer, nullable=False)
+    event_id = Column(Text, nullable=True)
+    join_url = Column(Text, nullable=True)
+    note = Column(Text, nullable=True)  # why it could not be booked, when it could not
+    created_at = Column(DateTime, server_default=func.now())
+    cancelled_at = Column(DateTime, nullable=True)

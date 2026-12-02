@@ -9,9 +9,14 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle, X } from "lucide-react";
 import { Card, Button, Input, Select } from "../components/ui";
 import {
-  approveTaskReplyDraft, completeTask, confirmUrgentTask, createTask, discardTaskReplyDraft, getMyDayTasks,
-  getScheduledTasks, getTaskReplyDraft, getUpcomingUrgentTasks,
+  approveTaskReplyDraft, assignTask, completeTask, reopenTask, withdrawTask, confirmUrgentTask, createTask, discardTaskReplyDraft, getMyDayTasks,
+  getScheduledTasks, getTask, getTaskOptions, getTaskReplyDraft, getUpcomingUrgentTasks,
 } from "../services/api/tasks";
+import { getAssignees } from "../services/api/tasks";
+import EmailTaskActions from "../components/EmailTaskActions";
+import PersonPicker from "../components/PersonPicker";
+import ItemLines from "../components/ItemLines";
+import TaskHistory from "../components/TaskHistory";
 import TaskUpdateModal from "../components/TaskUpdateModal";
 import ExpenseReviewModal from "../components/ExpenseReviewModal";
 import { SubmitFeedbackModal } from "./tabs/InterviewsTab";
@@ -19,7 +24,8 @@ import { getFeedbackForm, markCandidateNoShow, submitInterviewFeedback } from ".
 import { ROUTES } from "../utils/Routes";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import { connectOutlook, disconnectOutlook, getOutlookStatus } from "../services/api/msgraph";
-import { createTicket, getTicketCategories } from "../services/api/tickets";
+import { createTicket, createTicketFromTemplate, getTicketCategories, getTicketTemplates } from "../services/api/tickets";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const TICKET_IMPACTS = ["INDIVIDUAL", "DEPARTMENT", "MULTIPLE_DEPARTMENTS", "ORG_WIDE"];
 const TICKET_URGENCIES = ["LOW", "MODERATE", "CRITICAL"];
@@ -106,8 +112,59 @@ function TaskFeedbackModal({ task, onClose, onDone }) {
   );
 }
 
-function TaskPanel({ task, onClose, onNavigate, onComplete, onLogUpdate, onSubmitFeedback, onChanged }) {
+const personLabel = (u) => `${u.user_name || u.user_email} (${u.user_email})`;
+const EMPTY_TASK = { title: "", priority: "MEDIUM", due_date: "", is_external: false, assigned_to_user_id: "", department_id: "" };
+// A template whose title names the person gets a name field, even when its list of fields omits one
+const templateFields = (template) => (
+  template.title_template.includes("{employee_name}") && !template.fields.some((f) => f.key === "employee_name")
+    ? [{ key: "employee_name", label: "Person (name)", type: "text", required: true }, ...template.fields]
+    : template.fields
+);
+const EMPTY_TICKET = {
+  title: "", description: "", impact: "INDIVIDUAL", urgency: "MODERATE", category: "", is_external: false,
+  assigned_to_user_id: "", department_id: "", template_code: "", fields: {}, about: null,
+};
+
+// One field of a ticket template: text, textarea, date, number, select or yes/no
+function TemplateField({ field, value, onChange, person, onPerson }) {
+  const label = `${field.label}${field.required ? " *" : ""}`;
+  if (field.key === "employee_name") {
+    return <PersonPicker label={label} value={person} onChange={onPerson} />;
+  }
+  if (field.type === "lines") {
+    return <ItemLines label={label} value={value} onChange={onChange} />;
+  }
+  if (field.type === "select" || field.type === "yesno") {
+    const options = field.type === "yesno" ? ["Yes", "No"] : field.options || [];
+    return <Select label={label} value={value || ""} onChange={onChange}
+                   options={[{ value: "", label: "Select..." }, ...options.map((o) => ({ value: o, label: o }))]} />;
+  }
+  if (field.type === "textarea") {
+    return (
+      <label className="block w-full">
+        <div className="mb-1 text-xs font-semibold text-gray-700">{label}</div>
+        <textarea className="w-full rounded-xl border border-bx-border bg-white px-3 py-2 text-sm outline-none focus:border-bx-orange"
+                  rows={2} value={value || ""} onChange={(e) => onChange(e.target.value)} />
+      </label>
+    );
+  }
+  return <Input label={label} type={field.type === "date" ? "date" : field.type === "number" ? "number" : "text"}
+                value={value || ""} onChange={onChange} />;
+}
+
+function TaskPanel({ task, people, categories, functions, onClose, onNavigate, onComplete, onLogUpdate, onSubmitFeedback, onChanged }) {
   const [draft, setDraft] = useState(undefined);
+  const [full, setFull] = useState(false); // full screen, or the side panel
+  const [reason, setReason] = useState("");
+  // Reassign target: "u:<user id>" for a person, "f:<function id>" for a function (round-robin)
+  const [target, setTarget] = useState("");
+  const reassign = () => {
+    const [kind, id] = [target.slice(0, 1), target.slice(2)];
+    return act(
+      () => assignTask(task.id, kind === "f" ? { departmentId: id, reason } : { assignedToUserId: id, reason }),
+      kind === "f" ? "Reassigned to the function; the next person in round-robin has it and was emailed."
+                   : "Reassigned. They have been emailed.");
+  };
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -141,7 +198,7 @@ function TaskPanel({ task, onClose, onNavigate, onComplete, onLogUpdate, onSubmi
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
-      <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div className={`h-full w-full overflow-y-auto bg-white p-5 shadow-xl ${full ? "" : "max-w-xl"}`} onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
             <div className="text-xs text-gray-500">Task #{task.id} · {task.priority}{task.due_date ? ` · due ${new Date(task.due_date).toLocaleString()}` : ""}</div>
@@ -157,7 +214,7 @@ function TaskPanel({ task, onClose, onNavigate, onComplete, onLogUpdate, onSubmi
               </div>
             ) : null}
           </div>
-          <button className="text-gray-400 hover:text-gray-700" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button>
+          <div className="flex items-center gap-3"><button className="text-xs font-semibold text-gray-500 hover:text-gray-800" onClick={() => setFull((v) => !v)}>{full ? "Restore" : "Maximize"}</button><button className="text-gray-400 hover:text-gray-700" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button></div>
         </div>
 
         {done ? <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{done}</div> : null}
@@ -197,6 +254,52 @@ function TaskPanel({ task, onClose, onNavigate, onComplete, onLogUpdate, onSubmi
           {task.description || "No details were recorded on this task."}
         </div>
 
+        <TaskHistory taskId={task.id} />
+
+        {task.status !== "COMPLETED" && task.category === "MAILBOX_INTAKE" ? (
+          <EmailTaskActions task={task} people={people} categories={categories} functions={functions} onDone={onChanged} />
+        ) : null}
+
+        {task.status !== "COMPLETED" && (task.link || task.candidate_id) && !task.system_action ? (
+          <div className="mb-4">
+            <Button onClick={() => { onNavigate(task); onClose(); }}>Go and do it</Button>
+          </div>
+        ) : null}
+
+        {task.status !== "COMPLETED" ? (
+          <div className="mb-4 flex items-end gap-2">
+            <Select label="Reassign to" value={target} onChange={setTarget}
+                    options={[{ value: "", label: "Choose a person or a function..." },
+                      ...people.map((u) => ({ value: `u:${u.user_id}`, label: `Person: ${personLabel(u)}` })),
+                      ...functions.map((f) => ({ value: `f:${f.value}`, label: `Function (round-robin): ${f.label}` }))]} />
+            <Button variant="ghost" disabled={busy || !target || target === `u:${task.assigned_to_user_id}`}
+                    onClick={reassign}>
+              Reassign
+            </Button>
+          </div>
+        ) : null}
+
+        {task.status !== "COMPLETED" && task.status !== "CANCELLED" ? (
+          <div className="mb-4 space-y-2">
+            <Input label="Reason (kept on the task's history)" value={reason} onChange={setReason} />
+            <Button variant="ghost" disabled={busy || reason.trim().length < 3}
+                    onClick={() => act(() => withdrawTask(task.id, reason.trim()), "Withdrawn. Its open steps are withdrawn with it.")}>
+              Withdraw
+            </Button>
+          </div>
+        ) : null}
+
+        {task.status === "CANCELLED" ? (
+          <div className="mb-4 space-y-2 rounded-lg border bg-gray-50 p-3">
+            <div className="text-sm text-gray-600">This task was withdrawn.</div>
+            <Input label="Reason to reopen" value={reason} onChange={setReason} />
+            <Button variant="ghost" disabled={busy || reason.trim().length < 3}
+                    onClick={() => act(() => reopenTask(task.id, reason.trim()), "Reopened.")}>
+              Reopen
+            </Button>
+          </div>
+        ) : null}
+
         {task.status !== "COMPLETED" && task.system_action === SUBMIT_FEEDBACK ? (
           <Button variant="ghost" onClick={() => { onSubmitFeedback(task); onClose(); }}>Submit feedback</Button>
         ) : task.status !== "COMPLETED" ? (
@@ -210,7 +313,7 @@ function TaskPanel({ task, onClose, onNavigate, onComplete, onLogUpdate, onSubmi
   );
 }
 
-function TaskRow({ task, now, onComplete, onConfirmUrgent, onNavigate, onLogUpdate, onSubmitFeedback, onOpen }) {
+function TaskRow({ task, now, onComplete, onConfirmUrgent, onNavigate, onLogUpdate, onSubmitFeedback, onOpen, functionNames = {} }) {
   const overdue = isOverdue(task, now);
   return (
     <tr className="border-b border-bx-border last:border-0">
@@ -234,6 +337,7 @@ function TaskRow({ task, now, onComplete, onConfirmUrgent, onNavigate, onLogUpda
           </div>
         )}
       </td>
+      <td className="py-2 px-3 text-sm text-gray-700">{task.assigned_to_name || <span className="text-xs text-gray-400">Unassigned</span>}</td>
       <td className="py-2 px-3 text-sm">
         {task.related_name ? (
           <div>
@@ -259,7 +363,7 @@ function TaskRow({ task, now, onComplete, onConfirmUrgent, onNavigate, onLogUpda
         {task.due_date ? new Date(task.due_date).toLocaleString() : "--"}
         {task.is_escalated && <span className="ml-1 text-[10px] uppercase tracking-wide">escalated</span>}
       </td>
-      <td className="py-2 px-3 text-xs text-gray-500">{task.department_id ?? "--"}</td>
+      <td className="py-2 px-3 text-xs text-gray-500">{task.department_id ? functionNames[task.department_id] || "Retired function" : "--"}</td>
       <td className="py-2 px-3 text-xs text-gray-500">{task.is_external ? "Yes" : "No"}</td>
       <td className="py-2 px-3 whitespace-nowrap">
         {task.status !== "COMPLETED" && task.system_action === SUBMIT_FEEDBACK && (
@@ -367,10 +471,11 @@ export default function MyTasksScreen() {
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [mode, setMode] = useState("TASK"); // TASK | TICKET
-  const [form, setForm] = useState({ title: "", priority: "MEDIUM", due_date: "", is_external: false });
-  const [ticketForm, setTicketForm] = useState({
-    title: "", description: "", impact: "INDIVIDUAL", urgency: "MODERATE", category: "", is_external: false,
-  });
+  const [form, setForm] = useState(EMPTY_TASK);
+  const [ticketForm, setTicketForm] = useState(EMPTY_TICKET);
+  const [people, setPeople] = useState([]);
+  const [functions, setFunctions] = useState([]);
+  const [templates, setTemplates] = useState([]);
   const [categories, setCategories] = useState([]);
   const [actionError, setActionError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
@@ -390,6 +495,7 @@ export default function MyTasksScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     const outlook = searchParams.get("outlook");
@@ -406,16 +512,29 @@ export default function MyTasksScreen() {
     const taskId = Number(searchParams.get("task"));
     if (!taskId || loading) return;
     const found = [...tasks, ...upcoming, ...scheduled].find((t) => t.id === taskId);
-    if (found?.system_action === REVIEW_EXPENSE) setReviewTask(found);
-    else if (found?.system_action === OPEN_FINANCE) navigate(found.link);
-    else if (found) setUpdatingTask(found);
-    else setActionError(`Task #${taskId} is not open on your list (it may be completed or assigned to someone else).`);
     setSearchParams({}, { replace: true });
+    const open = (task) => {
+      if (task.system_action === REVIEW_EXPENSE) setReviewTask(task);
+      else if (task.system_action === OPEN_FINANCE) navigate(task.link);
+      else setOpenTask(task);
+    };
+    if (found) open(found);
+    // Not on today's lists (a ticket due later, a completed task): fetch it on its own
+    else getTask(taskId).then(open).catch((err) => setActionError(`Task #${taskId} could not be opened: ${err.message}`));
   }, [searchParams, setSearchParams, loading, tasks, upcoming, scheduled, navigate]);
 
   useEffect(() => {
     load();
-    getTicketCategories().then(setCategories).catch(() => setCategories([]));
+    getTicketCategories().then(setCategories).catch((err) => setActionError(`Could not load help desk categories: ${err.message}`));
+    getTicketTemplates()
+      .then((rows) => setTemplates(rows || []))
+      .catch((err) => setActionError(`Could not load the ticket templates: ${err.message}`));
+    getTaskOptions()
+      .then((opts) => setFunctions(opts?.functions || []))
+      .catch((err) => setActionError(`Could not load the functions: ${err.message}`));
+    getAssignees()
+      .then((rows) => setPeople(rows))
+      .catch((err) => setActionError(`Could not load the people list: ${err.message}`));
   }, []);
 
   const handleComplete = async (taskId) => {
@@ -495,38 +614,67 @@ export default function MyTasksScreen() {
         priority: form.priority,
         due_date: form.due_date ? new Date(form.due_date).toISOString() : null,
         is_external: form.is_external,
+        assigned_to_user_id: form.assigned_to_user_id || null, // empty = me, or the function's round-robin
+        department_id: form.department_id || null,
       });
       if (created?.priority_challenged) {
         setActionError(`Thunder: ${created.priority_challenge_note}`);
       } else {
         setActionSuccess(`Task #${created.id} created.`);
       }
-      setForm({ title: "", priority: "MEDIUM", due_date: "", is_external: false });
+      setForm(EMPTY_TASK);
       setShowCreate(false);
       load();
-    } catch {
-      setActionError("Could not create task.");
+    } catch (err) {
+      setActionError(`Could not create the task: ${err.message}`);
     }
   };
 
   const handleCreateTicket = async (e) => {
     e.preventDefault();
-    if (!ticketForm.title.trim() || !ticketForm.category) return;
+    if (!ticketForm.template_code && (!ticketForm.title.trim() || !ticketForm.category)) return;
     try {
-      const created = await createTicket(ticketForm);
-      setActionSuccess(`Ticket #${created.id} created -- routed to ${created.department_id ? `department ${created.department_id}` : "unassigned (no route configured for this category yet)"}.`);
-      setTicketForm({ title: "", description: "", impact: "INDIVIDUAL", urgency: "MODERATE", category: "", is_external: false });
+      const routing = { assigned_to_user_id: ticketForm.assigned_to_user_id || null, department_id: ticketForm.department_id || null };
+      const created = ticketForm.template_code
+        ? await createTicketFromTemplate({
+          template_code: ticketForm.template_code, fields: ticketForm.fields, impact: ticketForm.impact,
+          urgency: ticketForm.urgency, is_external: ticketForm.is_external, ...routing,
+          about_employee_id: ticketForm.about?.kind === "employee" ? ticketForm.about.id : null,
+          about_candidate_id: ticketForm.about?.kind === "candidate" ? ticketForm.about.id : null,
+        })
+        : await createTicket({ ...ticketForm, ...routing });
+      const owner = people.find((u) => u.user_id === created.assigned_to_user_id);
+      setActionSuccess(`Ticket #${created.id} created and assigned to ${owner ? personLabel(owner) : "you"}.`);
+      setTicketForm(EMPTY_TICKET);
       setShowCreate(false);
       load();
-    } catch {
-      setActionError("Could not create ticket.");
+    } catch (err) {
+      setActionError(`Could not create the ticket: ${err.message}`);
     }
   };
 
   const categoryOptions = [
     { value: "", label: "Select category..." },
-    ...categories.map((c) => ({ value: c.category, label: c.category })),
+    ...[...new Set(categories.map((c) => c.category))].map((c) => ({ value: c, label: c })),
   ];
+  const peopleOptions = people.map((u) => ({ value: u.user_id, label: personLabel(u) }));
+  const functionOptions = [{ value: "", label: "No function" }, ...functions];
+  const functionNames = Object.fromEntries(functions.map((f) => [f.value, f.label]));
+  // Picking a category fills in the function its route sends tickets to (it can be changed)
+  const template = templates.find((t) => t.code === ticketForm.template_code);
+  const templateOptions = [{ value: "", label: "Blank ticket (describe it yourself)" },
+    ...templates.map((t) => ({ value: t.code, label: `${t.group_name}: ${t.name}` }))];
+  // A template sets the category, function, impact and urgency (all can still be changed) and its fields
+  const pickTemplate = (code) => {
+    const t = templates.find((x) => x.code === code);
+    setTicketForm(t ? { ...ticketForm, template_code: code, fields: {}, about: null, category: t.category,
+      department_id: t.department_id || "", impact: t.impact, urgency: t.urgency }
+      : { ...ticketForm, template_code: "", fields: {}, about: null });
+  };
+  const pickCategory = (category) => {
+    const route = categories.find((c) => c.category === category);
+    setTicketForm({ ...ticketForm, category, department_id: route?.department_id || "" });
+  };
 
   return (
     <div className="p-6 max-w-5xl mx-auto">
@@ -605,6 +753,10 @@ export default function MyTasksScreen() {
               <div className="flex flex-wrap gap-3">
                 <Select label="Priority" value={form.priority} onChange={(v) => setForm({ ...form, priority: v })} options={TASK_PRIORITIES} />
                 <Input label="Due date" type="datetime-local" value={form.due_date} onChange={(v) => setForm({ ...form, due_date: v })} />
+                <Select label="Function" value={form.department_id} onChange={(v) => setForm({ ...form, department_id: v })}
+                        options={functionOptions} />
+                <Select label="Assign to" value={form.assigned_to_user_id} onChange={(v) => setForm({ ...form, assigned_to_user_id: v })}
+                        options={[{ value: "", label: form.department_id ? "Next in the function (round-robin)" : "Me" }, ...peopleOptions]} />
                 <label className="flex items-center gap-2 text-sm text-gray-600 self-end pb-2.5">
                   <input
                     type="checkbox"
@@ -618,6 +770,28 @@ export default function MyTasksScreen() {
             </form>
           ) : (
             <form onSubmit={handleCreateTicket} className="space-y-3">
+              <Select label="Type of request" value={ticketForm.template_code} onChange={pickTemplate} options={templateOptions} />
+              {template ? (
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {templateFields(template).filter((f) => !f.when || ticketForm.fields[f.when.key] === f.when.equals).map((f) => (
+                      <div key={f.key} className={f.type === "textarea" || f.type === "lines" ? "sm:col-span-2" : ""}>
+                        <TemplateField field={f} value={ticketForm.fields[f.key]} person={ticketForm.about}
+                                       onPerson={(p) => setTicketForm({ ...ticketForm, about: p,
+                                         fields: { ...ticketForm.fields, employee_name: p ? p.label : "" } })}
+                                       onChange={(v) => setTicketForm({ ...ticketForm, fields: { ...ticketForm.fields, [f.key]: v } })} />
+                      </div>
+                    ))}
+                  </div>
+                  {template.checklist.length ? (
+                    <div className="rounded-lg border bg-gray-50 p-3 text-xs text-gray-600">
+                      <div className="mb-1 font-semibold text-gray-700">The team will work through:</div>
+                      <ul className="list-disc pl-4">{template.checklist.map((item) => <li key={item}>{item}</li>)}</ul>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+              <>
               <Input label="What's the issue?" value={ticketForm.title} onChange={(v) => setTicketForm({ ...ticketForm, title: v })} />
               <label className="block">
                 <div className="mb-1 text-xs font-semibold text-gray-700">Description (optional)</div>
@@ -628,8 +802,14 @@ export default function MyTasksScreen() {
                   onChange={(e) => setTicketForm({ ...ticketForm, description: e.target.value })}
                 />
               </label>
+              </>
+              )}
               <div className="flex flex-wrap gap-3">
-                <Select label="Category" value={ticketForm.category} onChange={(v) => setTicketForm({ ...ticketForm, category: v })} options={categoryOptions} />
+                {template ? null : (
+                  <Select label="Category" value={ticketForm.category} onChange={pickCategory} options={categoryOptions} />
+                )}
+                <Select label="Function" value={ticketForm.department_id} onChange={(v) => setTicketForm({ ...ticketForm, department_id: v })}
+                        options={functionOptions} />
                 <Select
                   label="Impact"
                   value={ticketForm.impact}
@@ -637,6 +817,9 @@ export default function MyTasksScreen() {
                   options={TICKET_IMPACTS.map((v) => ({ value: v, label: v.replace(/_/g, " ") }))}
                 />
                 <Select label="Urgency" value={ticketForm.urgency} onChange={(v) => setTicketForm({ ...ticketForm, urgency: v })} options={TICKET_URGENCIES} />
+                <Select label="Assign to" value={ticketForm.assigned_to_user_id}
+                        onChange={(v) => setTicketForm({ ...ticketForm, assigned_to_user_id: v })}
+                        options={[{ value: "", label: ticketForm.department_id ? "Next in the function (round-robin)" : "Me" }, ...peopleOptions]} />
               </div>
               <p className="text-xs text-gray-500">Priority is derived from Impact + Urgency, not picked directly.</p>
               <Button type="submit">Submit Ticket</Button>
@@ -656,19 +839,20 @@ export default function MyTasksScreen() {
                   <th className="py-2 px-3">Task #</th>
                   <th className="py-2 px-3">Task</th>
                   <th className="py-2 px-3">Related to</th>
+                  <th className="py-2 px-3">Assigned to</th>
                   <th className="py-2 px-3">Priority</th>
                   <th className="py-2 px-3">Due Date</th>
-                  <th className="py-2 px-3">Department</th>
+                  <th className="py-2 px-3">Function</th>
                   <th className="py-2 px-3">External</th>
                   <th className="py-2 px-3"></th>
                 </tr>
               </thead>
               <tbody>
                 {tasks.length === 0 ? (
-                  <tr><td colSpan={8} className="py-6 text-center text-sm text-gray-400">Nothing due today. Nice.</td></tr>
+                  <tr><td colSpan={9} className="py-6 text-center text-sm text-gray-400">Nothing due today. Nice.</td></tr>
                 ) : (
                   tasks.map((t) => (
-                    <TaskRow key={t.id} task={t} now={now} onComplete={handleComplete} onConfirmUrgent={handleConfirmUrgent} onNavigate={handleNavigateTask} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onOpen={openOrReview} />
+                    <TaskRow key={t.id} task={t} now={now} onComplete={handleComplete} onConfirmUrgent={handleConfirmUrgent} onNavigate={handleNavigateTask} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onOpen={openOrReview} functionNames={functionNames} />
                   ))
                 )}
               </tbody>
@@ -682,7 +866,7 @@ export default function MyTasksScreen() {
                 <table className="w-full text-left">
                   <tbody>
                     {scheduled.map((t) => (
-                      <TaskRow key={t.id} task={t} now={now} onComplete={handleComplete} onConfirmUrgent={handleConfirmUrgent} onNavigate={handleNavigateTask} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onOpen={openOrReview} />
+                      <TaskRow key={t.id} task={t} now={now} onComplete={handleComplete} onConfirmUrgent={handleConfirmUrgent} onNavigate={handleNavigateTask} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onOpen={openOrReview} functionNames={functionNames} />
                     ))}
                   </tbody>
                 </table>
@@ -697,7 +881,7 @@ export default function MyTasksScreen() {
                 <table className="w-full text-left">
                   <tbody>
                     {upcoming.map((t) => (
-                      <TaskRow key={t.id} task={t} now={now} onComplete={handleComplete} onConfirmUrgent={handleConfirmUrgent} onNavigate={handleNavigateTask} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onOpen={openOrReview} />
+                      <TaskRow key={t.id} task={t} now={now} onComplete={handleComplete} onConfirmUrgent={handleConfirmUrgent} onNavigate={handleNavigateTask} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onOpen={openOrReview} functionNames={functionNames} />
                     ))}
                   </tbody>
                 </table>
@@ -708,7 +892,7 @@ export default function MyTasksScreen() {
       )}
 
       {openTask && (
-        <TaskPanel task={openTask} onClose={() => setOpenTask(null)} onNavigate={handleNavigateTask}
+        <TaskPanel task={openTask} people={people} categories={categories} functions={functions} onClose={() => setOpenTask(null)} onNavigate={handleNavigateTask}
           onComplete={handleComplete} onLogUpdate={setUpdatingTask} onSubmitFeedback={setFeedbackTask} onChanged={load} />
       )}
 

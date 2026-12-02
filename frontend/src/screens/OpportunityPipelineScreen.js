@@ -32,6 +32,7 @@ import {
   listEligibleOpportunityOwners,
   listClientOwners, createUpcomingRole, listUpcomingRoles,
 } from "../services/api/opportunities";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Stage-based win probability -- mirrors app.services.opportunity_service.
 // STAGE_PROBABILITY. Display-only: the server is the source of truth and
@@ -870,6 +871,7 @@ export default function OpportunityPipelineScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   const loadList = useCallback(async () => {
     setListLoading(true);

@@ -22,6 +22,9 @@ class CreateWorkOrderRequest(BaseModel):
     project_id: Optional[str] = None
     pay_rate_usd_cents: Optional[int] = Field(None, ge=0, description="Pay rate to employee in USD cents")
     end_date: Optional[date] = None
+    sow_end_date: Optional[date] = None  # the SOW's own end (may differ from the PO's)
+    sow_hours_total: Optional[int] = Field(None, ge=0)  # hours the SOW covers
+    sow_hours_opening: Optional[int] = Field(None, ge=0)  # SOW hours already used before timesheets were tracked
     invoicing_contact_email: Optional[str] = None
     invoicing_contact_name: Optional[str] = None
 
@@ -29,6 +32,9 @@ class UpdateWorkOrderRequest(BaseModel):
     """Update an existing Work Order (only mutable fields)."""
     pay_rate_usd_cents: Optional[int] = Field(None, ge=0, description="Pay rate to employee in USD cents")
     end_date: Optional[date] = None
+    sow_end_date: Optional[date] = None  # the SOW's own end (may differ from the PO's)
+    sow_hours_total: Optional[int] = Field(None, ge=0)  # hours the SOW covers
+    sow_hours_opening: Optional[int] = Field(None, ge=0)  # SOW hours already used before timesheets were tracked
     employee_id: Optional[str] = None
     project_id: Optional[str] = None
     invoicing_contact_email: Optional[str] = None
@@ -38,6 +44,11 @@ class UpdateWorkOrderRequest(BaseModel):
 class WorkOrderItem(BaseModel):
     """Work Order response item."""
     id: str
+    employee_name: Optional[str] = None  # the named resource on this PO (the ledger link)
+    # SOW hours: opening balance + approved billable timesheet hours booked against this PO
+    sow_hours_booked: Optional[float] = None
+    sow_hours_used: Optional[float] = None  # total used: opening + booked
+    sow_hours_remaining_pct: Optional[int] = None
     tenant_id: int
     po_number: str
     sow_reference: Optional[str] = None
@@ -50,6 +61,9 @@ class WorkOrderItem(BaseModel):
     pay_rate_usd_cents: Optional[int] = None
     start_date: date
     end_date: Optional[date] = None
+    sow_end_date: Optional[date] = None  # the SOW's own end (may differ from the PO's)
+    sow_hours_total: Optional[int] = Field(None, ge=0)  # hours the SOW covers
+    sow_hours_opening: Optional[int] = Field(None, ge=0)  # SOW hours already used before timesheets were tracked
     invoicing_contact_email: Optional[str] = None
     invoicing_contact_name: Optional[str] = None
     status: str
@@ -65,6 +79,9 @@ class WorkOrderListResponse(BaseModel):
 class EndWorkOrderRequest(BaseModel):
     """End a work order."""
     end_date: Optional[date] = None
+    sow_end_date: Optional[date] = None  # the SOW's own end (may differ from the PO's)
+    sow_hours_total: Optional[int] = Field(None, ge=0)  # hours the SOW covers
+    sow_hours_opening: Optional[int] = Field(None, ge=0)  # SOW hours already used before timesheets were tracked
 
 class PauseWorkOrderRequest(BaseModel):
     """Pause a work order."""

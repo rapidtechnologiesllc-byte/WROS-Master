@@ -16,6 +16,7 @@ import {
   getInvoices,
   getArAging,
 } from "../services/api/invoices";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_STYLES = {
   DRAFT: "border-gray-200 bg-gray-50 text-gray-800",
@@ -268,18 +269,22 @@ export default function InvoicesScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  // silent: a background refresh keeps the invoices on screen, with no spinner
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const res = await getInvoices(statusFilter ? { status: statusFilter } : {});
       setInvoices(res?.invoices || []);
     } catch (err) {
       setError(err.message || "Failed to load invoices.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [statusFilter]);
+  useSoftRefresh(() => load({ silent: true }));
 
   useEffect(() => {
     load();
@@ -292,7 +297,7 @@ export default function InvoicesScreen() {
         subtitle="Client invoices draft themselves from approved timesheets; Finance approves and the client is emailed. Sub-vendors are paid only after the client pays."
         icon={<Receipt className="h-4 w-4" />}
         right={
-          <Button variant="ghost" onClick={load} disabled={loading}>
+          <Button variant="ghost" onClick={() => load()} disabled={loading}>
             <RefreshCw className={cx("h-4 w-4", loading ? "animate-spin" : "")} /> Refresh
           </Button>
         }

@@ -9,6 +9,7 @@ import {
 import { getUserDirectory } from "../services/api/users";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import cx from "../utils/cx";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_LABELS = {
   OPEN: "Open",
@@ -51,6 +52,7 @@ function IssueDetail({ issueId, people, onChanged, onClose }) {
       setError(`Could not open the issue: ${err.message}`);
     }
   }, [issueId]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

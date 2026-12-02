@@ -86,6 +86,9 @@ class Project(Base):
     # HRMS-0910 BR-0910-02: weekend timesheet entries are only flagged as
     # an anomaly when the project does NOT opt in to weekend billing.
     allow_weekend_billing = Column(Boolean, nullable=False, default=False)
+    # Fixed-bid projects only: the agreed total the project may cost (labour cost + approved expenses), in USD cents.
+    # Null on T&M projects and on a fixed bid whose total is not set yet (no budget is then tracked).
+    fixed_bid_amount_usd_cents = Column(Integer, nullable=True)
 
     # S-358/HRMS-0519 -- delivery_engine defaults SPECIALITY (same
     # discipline as Employee: no exceptions without explicit action).
@@ -148,3 +151,29 @@ class ProjectMilestone(Base):
     delay_days = Column(Integer, nullable=True)
 
     created_at = Column(DateTime, server_default=func.now())
+
+
+# Budget alerts for a fixed-bid project (CEO 2026-12-02): at 80% of the fixed bid the BU Head and the partner are told;
+# at 100% it is escalated to the CEO as well. The decision needs both the BU Head and the partner.
+BUDGET_ALERT_LEVELS = (80, 100)
+
+
+class ProjectBudgetAlert(Base):
+    __tablename__ = "project_budget_alerts"
+
+    id = Column(String(512), primary_key=True, default=_new_uuid)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True, index=True)
+    project_id = Column(String(512), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    level = Column(Integer, nullable=False)  # 80 or 100 (percent of the fixed bid)
+    cost_usd_cents = Column(Integer, nullable=False)  # cost at the time the alert was raised
+    bid_usd_cents = Column(Integer, nullable=False)
+    escalated_to_ceo = Column(Boolean, nullable=False, default=False)
+    bu_head_user_id = Column(String(512), nullable=True)
+    partner_user_id = Column(String(512), nullable=True)
+    bu_head_decision = Column(String(20), nullable=True)  # APPROVED / REJECTED
+    partner_decision = Column(String(20), nullable=True)
+    bu_head_decided_at = Column(DateTime, nullable=True)
+    partner_decided_at = Column(DateTime, nullable=True)
+    status = Column(String(20), nullable=False, default="OPEN", index=True)  # OPEN / APPROVED / REJECTED
+    created_at = Column(DateTime, server_default=func.now())
+

@@ -29,6 +29,7 @@ from app.core.data_scope import client_filter
 from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission
 from app.models.client import Client
+from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.user import Users
 from app.models.work_order import WorkOrder
@@ -42,6 +43,9 @@ from app.schemas.work_order import (
 )
 from app.services.work_order_service import (
     WorkOrderValidationError,
+    sow_hours_booked,
+    sow_hours_used_total,
+    sow_remaining_pct,
     create_work_order,
     end_work_order,
     pause_work_order,
@@ -57,11 +61,19 @@ def _to_item(db: Session, wo: WorkOrder) -> WorkOrderItem:
     """Convert WorkOrder model to API response item."""
     client = db.get(Client, wo.client_id)
     placements = db.query(EmployeeAllocation.id).filter(EmployeeAllocation.work_order_id == wo.id).count()
+    named = db.get(Employee, wo.employee_id) if wo.employee_id else None
     return WorkOrderItem(
+        employee_name=f"{named.first_name} {named.last_name}".strip() if named else None,
         id=wo.id,
         tenant_id=wo.tenant_id,
         po_number=wo.po_number,
         sow_reference=wo.sow_reference,
+        sow_end_date=wo.sow_end_date,
+        sow_hours_total=wo.sow_hours_total,
+        sow_hours_opening=wo.sow_hours_used,
+        sow_hours_booked=sow_hours_booked(db, wo),
+        sow_hours_used=sow_hours_used_total(db, wo),
+        sow_hours_remaining_pct=sow_remaining_pct(db, wo),
         demand_id=wo.demand_id,
         client_id=wo.client_id,
         client_name=client.company_name if client else None,
@@ -130,6 +142,9 @@ def create_work_order_endpoint(
             billing_rate_usd_cents=req.billing_rate_usd_cents,
             start_date=req.start_date,
             sow_reference=req.sow_reference,
+            sow_end_date=req.sow_end_date,
+            sow_hours_total=req.sow_hours_total,
+            sow_hours_opening=req.sow_hours_opening,
             employee_id=req.employee_id,
             project_id=req.project_id,
             pay_rate_usd_cents=req.pay_rate_usd_cents,

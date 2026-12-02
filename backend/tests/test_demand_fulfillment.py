@@ -1,4 +1,4 @@
-"""Demand fulfillment KPI reads client demand where it lives -- Jobs (Demand) headcount vs
+"""Jobs fulfillment KPI reads client demand where it lives -- Jobs (Jobs) headcount vs
 positions filled. ResourceDemand had no writer anywhere, so the KPI always read an empty table;
 the model is gone (CEO 2026-10-23)."""
 import importlib

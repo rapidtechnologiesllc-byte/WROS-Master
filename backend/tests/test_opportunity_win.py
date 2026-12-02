@@ -82,7 +82,8 @@ def test_role_demand_needs_the_win_then_opens_staffed_for_the_project(db, api, w
     job = db.query(Jobs).filter(Jobs.opportunity_id == opp, Jobs.jobTitle == "Guidewire Developer").one()
     assert (job.project_id, job.business_unit_id, job.demand_status) == (project_id, w.bu_a.id, "OPEN")
     assert job.hiringManagerID == w.org_user.UserID  # no BU head seated: the client owner hires
-    assert {c.kwargs["task_name"] for c in enqueue.call_args_list} == {"flash_recruiter", "source_candidates_for_job"}
+    assert {c.kwargs["task_name"] for c in enqueue.call_args_list} == {
+        "flash_recruiter", "source_candidates_for_job", "job_search_on_open"}
 
 
 def test_stage_rules_endpoint_matches_the_server(api, w):

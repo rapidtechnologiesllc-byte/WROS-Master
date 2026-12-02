@@ -20,6 +20,7 @@ import {
   HISTORY_EVENT_TYPES,
   getHistoryEventTypes,
 } from "../../services/api/candidateHistory";
+import { useSoftRefresh } from "../../utils/softRefresh";
 
 const getEventIcon = (eventType) => {
   switch (eventType) {
@@ -170,6 +171,7 @@ export default function HistoryTab({ candidateId }) {
       setLoading(false);
     }
   }, [candidateId, selectedEventType]);
+  useSoftRefresh(fetchHistory);
 
   // S-070 -- convenience "latest change" card, independent of the
   // event-type filter above so it always reflects the single most
@@ -186,7 +188,7 @@ export default function HistoryTab({ candidateId }) {
 
   useEffect(() => {
     fetchHistory();
-  }, [candidateId, selectedEventType]);
+  }, [fetchHistory]);
 
   useEffect(() => {
     fetchLatestEvent();

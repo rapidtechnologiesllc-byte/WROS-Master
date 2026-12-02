@@ -42,3 +42,8 @@ export const listJobSearchMatches = async (jobId) => (await apiRequest(`/jobs/${
 
 export const runJobSearchNow = async (jobId) =>
   (await apiRequest(`/jobs/${jobId}/search-matches/run`, { method: "POST" })).data;
+
+// The search as rows: { joiner, requirements: [{ parts: [[name, ...], ...] }], excluded: [name, ...] }.
+// The server renders the boolean text from the rows and returns it as `query`.
+export const saveJobSearchRows = async (jobId, structure) =>
+  (await apiRequest(`/jobs/${jobId}/search-criteria`, json("PUT", { structure }))).data;

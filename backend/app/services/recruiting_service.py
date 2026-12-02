@@ -40,6 +40,10 @@ def start_recruiting(job, reason: str, *, slm_analysis: Optional[Dict[str, Any]]
                                 tenant_id=tenant_id)
     MessageQueueService.enqueue(task_name="source_candidates_for_job", task_id=f"source:{job.jobID}:{run}",
                                 data={"job_id": job.jobID, "reason": reason}, tenant_id=tenant_id)
+    # Flash builds the job's boolean search and captures its matches now, not on the daily run;
+    # the best matches go to Thunder for outreach (job_search_on_open handler)
+    MessageQueueService.enqueue(task_name="job_search_on_open", task_id=f"search:{job.jobID}:{run}",
+                                data={"job_id": job.jobID}, tenant_id=tenant_id)
     logger.info(f"[Recruiting] started for job {job.jobID} ({reason})")
 
 

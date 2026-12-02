@@ -224,13 +224,13 @@ class KPIService:
     def _get_demand_fulfillment(db: Session, period: str) -> Dict[str, Any]:
         """Resource management KPI: demand fulfillment % -- positions filled vs positions asked for
         on client demands (Jobs with a client) opened in the period. Client demand lives on Jobs
-        (Demand); the old ResourceDemand table never had a writer and was removed."""
-        from app.models.demand import Demand
+        (Jobs); the old ResourceDemand table never had a writer and was removed."""
+        from app.models.user import Jobs
 
         start_date = KPIService._get_period_start(period)
-        demands = db.query(Demand).filter(
-            Demand.client_id.isnot(None), Demand.demand_status != "CANCELLED",
-            Demand.created_at >= start_date,
+        demands = db.query(Jobs).filter(
+            Jobs.client_id.isnot(None), Jobs.demand_status != "CANCELLED",
+            Jobs.created_at >= start_date,
         ).all()
         total_needed = sum(d.headcount or 0 for d in demands)
         if total_needed <= 0:

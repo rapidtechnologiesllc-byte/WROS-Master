@@ -105,7 +105,8 @@ from app.models.client_update import ClientUpdate, RoleOutreach, UpcomingRole
 from app.models.job_search import JobSearchCriteria, JobSearchMatch, SavedCandidateSearch, SkillSynonym
 from app.models.reply_draft import ReplyDraft
 from app.models.interview_log import InterviewLog
-from app.models.demand import Demand, DemandHistory
+from app.models.user import Jobs
+from app.models.demand import DemandHistory
 from app.models.submission import Submission, SubmissionViolation
 from app.models.interview_pipeline import DemandInterviewPanel, SubmissionInterview
 from app.models.employee_allocation import EmployeeAllocation
@@ -190,8 +191,9 @@ from app.models.event_log import EventLog
 from app.models.agent_execution_log import AgentExecutionLog
 from app.models.preboarding_touchpoint import PreboardingTouchpoint
 from app.models.task import Task, TaskActivity, TaskReassignmentRequest, TaskCapacityAlert
+from app.models.task_communication import TaskCommunication  # noqa: F401 -- the task's communication trail
 from app.models.msgraph_session import MsgraphSession
-from app.models.ticket import TicketCategoryRoute, TicketSLAPolicy, TicketDetail
+from app.models.ticket import TicketCategoryRoute, TicketSLAPolicy, TicketDetail, TicketTemplate
 from app.models.candidate_opportunity_watch import CandidateOpportunityWatch
 from app.models.executive_signal import (
     EmployeeFeedbackCycle, EmployeeFeedbackResponse, RecognitionMessageDraft, EmployeeConcernIntake,
@@ -293,8 +295,8 @@ __all__ = [
     "RoleOutreach",
     "UpcomingRole",
     "ClientHistory",
-    # Demand (HRMS-0103, Phase 2 Domain 2/4)
-    "Demand",
+    # Jobs (HRMS-0103, Phase 2 Domain 2/4)
+    "Jobs",
     "DemandHistory",
     # Submission (HRMS-0711, Phase 2 Domain 2)
     "Submission",
@@ -450,6 +452,6 @@ __all__ = [
 
 
 from app.models.requisition_links import (AllocationSubmission, EmployeeEarmark,  # noqa: E402,F401
-                                           RequisitionDemand, SubmissionClientRound)
+                                           MigrationMove, RequisitionDemand, SubmissionClientRound)
 # every write to a business record is audited (app.core.audit: after_flush listener)
 import app.core.audit  # noqa: E402,F401

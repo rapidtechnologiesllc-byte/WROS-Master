@@ -129,6 +129,14 @@ def create_expense(
         )
     except ExpenseValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    if body.project_id:
+        from app.models.project import Project
+        project = db.query(Project).filter(Project.id == body.project_id, Project.tenant_id == current_user.tenant_id).first()
+        if project is None:
+            raise HTTPException(status_code=422, detail="Pick a project of your organization")
+        expense.project_id = project.id
+        db.commit()
+        db.refresh(expense)
     return expense
 
 @router.get(

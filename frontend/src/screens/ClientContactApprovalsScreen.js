@@ -10,6 +10,7 @@ import {
   approveHeldMessage, listHeldMessages, rejectHeldMessage,
 } from "../services/api/clientContactApprovals";
 import cx from "../utils/cx";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_LABELS = { PENDING: "Waiting", RELEASED: "Approved", REJECTED: "Rejected", EXPIRED: "Expired" };
 const STATUS_STYLES = {
@@ -106,6 +107,7 @@ export default function ClientContactApprovalsScreen() {
       setLoading(false);
     }
   }, [filter]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

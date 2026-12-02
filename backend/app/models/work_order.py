@@ -54,6 +54,9 @@ class WorkOrder(Base):
     # Timeline
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=True)  # Open-ended if null
+    sow_end_date = Column(Date, nullable=True)  # the SOW's own end (may differ from the PO's)
+    sow_hours_total = Column(Integer, nullable=True)  # hours the SOW covers
+    sow_hours_used = Column(Integer, nullable=True, default=0)  # hours booked against it so far
 
     # Invoicing contact
     invoicing_contact_email = Column(String(300), nullable=True)
