@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { Select } from "../components/ui";
 import { FeedbackForm, FeedbackSection, ReviewList } from "../components/PerformancePanel";
 import { getColleagues, getMyPerformance } from "../services/api/performance";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function Section({ title, subtitle, children }) {
   return (
@@ -52,6 +53,7 @@ export default function MyPerformanceScreen() {
       setError(err.message);
     }
   }, []);
+  useSoftRefresh(load);
   useEffect(() => {
     load();
   }, [load]);

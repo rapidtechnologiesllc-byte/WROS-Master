@@ -3,7 +3,6 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
-  ListChecks,
   LayoutDashboard,
   User,
   FileText,
@@ -20,8 +19,6 @@ import {
   Select,
   StatusBadge,
   TextArea,
-  LocationCascadeSelect,
-  formatLocation,
   parseLocation,
 } from "../components/ui";
 import {
@@ -62,15 +59,15 @@ import {
 } from "../services/api/documents";
 import { getActiveJobs, applyForJob } from "../services/api/jobs";
 import {
-  candidateCompleteChecklistItem,
   getMyChecklists,
 } from "../services/api/checklists";
-import { ToastContainer, toast } from "react-toastify";
+import {} from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import SignatureModal from "../components/ui/SignatureModal";
 import { getHrAssignmentByCandidate } from "../services/api/users";
 import { sendEventNotification } from "../services/api/email";
 import { getOfferAcceptedNotificationTemplate } from "../utils/offerAcceptedEmailTemplate";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Removed: import { ToastContainer, toast } from "react-toastify";
 
@@ -87,12 +84,6 @@ const DOC_LABELS = {
   uan_pf: "UAN / PF Document",
 };
 
-function canCandidateCompleteItem(item) {
-  if (!item || item.status === "completed") return false;
-  if (item.item_type === "todo") return item.status === "pending";
-  if (item.item_type === "queue") return item.status === "active";
-  return false;
-}
 
 const normalizeJobStatus = (rawStatus) => {
   const raw = String(rawStatus || "")
@@ -131,6 +122,11 @@ function DocumentUploadRow({ label, onUpload, disabled }) {
 }
 
 export default function CandidateSelfService({ onLogout }) {
+  const [, setPermanentLocationValue] = useState({
+    countryCode: "",
+    stateCode: "",
+    city: "",
+  });
   const [loading, setLoading] = useState(false);
   const [savingEducationId, setSavingEducationId] = useState(null);
   const [savingExperienceId, setSavingExperienceId] = useState(null);
@@ -144,10 +140,6 @@ export default function CandidateSelfService({ onLogout }) {
   const [profile, setProfile] = useState(null);
   const [onboardingStatus, setOnboardingStatus] = useState(null);
   const [activeSection, setActiveSection] = useState("dashboard");
-  const [passwordForm, setPasswordForm] = useState({
-    new_password: "",
-    confirm_password: "",
-  });
   const [myOffers, setMyOffers] = useState([]);
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [selectedOffer, setSelectedOffer] = useState(null);
@@ -158,8 +150,7 @@ export default function CandidateSelfService({ onLogout }) {
   const [educationFiles, setEducationFiles] = useState({});
   const [experienceFiles, setExperienceFiles] = useState({});
   const [jobResumeFile, setJobResumeFile] = useState(null);
-  const [myChecklistsPayload, setMyChecklistsPayload] = useState(null);
-  const [checklistCompletingId, setChecklistCompletingId] = useState(null);
+  const [, setMyChecklistsPayload] = useState(null);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -290,6 +281,7 @@ export default function CandidateSelfService({ onLogout }) {
       showNotice(err.message || "Failed to refresh documents.");
     }
   };
+  useSoftRefresh(fetchDocuments);
 
   const notifyAssignedHr = async (documentName) => {
     try {
@@ -556,11 +548,6 @@ export default function CandidateSelfService({ onLogout }) {
     gender: "",
     current_address: "",
     submitted_at: today(),
-  });
-  const [permanentLocationValue, setPermanentLocationValue] = useState({
-    countryCode: "",
-    stateCode: "",
-    city: "",
   });
 
   const [education, setEducation] = useState([
@@ -832,18 +819,7 @@ export default function CandidateSelfService({ onLogout }) {
     }
   };
 
-  const checklistList = myChecklistsPayload?.checklists || [];
 
-  const profilePipeline = String(
-    profile?.pipeline_status ||
-      profile?.pipline_status ||
-      profile?.status ||
-      "",
-  )
-    .trim()
-    .toLowerCase();
-  const isPreBoarding = profilePipeline.includes("pre");
-  const shouldShowChecklists = checklistList.length > 0 || isPreBoarding;
 
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900">

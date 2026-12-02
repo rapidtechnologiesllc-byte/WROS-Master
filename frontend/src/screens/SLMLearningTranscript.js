@@ -1,8 +1,10 @@
 import { apiFetch } from "../services/api/client";
-import React, { useState, useEffect } from 'react';
-import { AlertCircle, TrendingUp, Zap, Database, RefreshCw, CheckCircle, ChevronDown, ChevronUp, Filter } from 'lucide-react';
+import React, { useCallback, useState, useEffect } from 'react';
+import { TrendingUp, Zap, Database, RefreshCw, CheckCircle, ChevronDown, ChevronUp, Filter } from 'lucide-react';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function SLMLearningTranscript() {
+  const [, setShowDetailView] = useState(false);
   const [transcripts, setTranscripts] = useState([]);
   const [summary, setSummary] = useState(null);
   const [modulePerformance, setModulePerformance] = useState(null);
@@ -21,16 +23,8 @@ export default function SLMLearningTranscript() {
   });
 
   const [selectedTranscript, setSelectedTranscript] = useState(null);
-  const [showDetailView, setShowDetailView] = useState(false);
 
-  useEffect(() => {
-    loadLearningData();
-    // Refresh every 5 minutes
-    const interval = setInterval(loadLearningData, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [filters]);
-
-  const loadLearningData = async () => {
+  const loadLearningData = useCallback(async () => {
     try {
       setLoading(true);
 
@@ -68,7 +62,16 @@ export default function SLMLearningTranscript() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [filters]);
+
+  useEffect(() => {
+    loadLearningData();
+    // Refresh every 5 minutes
+    const interval = setInterval(loadLearningData, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [loadLearningData]);
+
+  useSoftRefresh(loadLearningData);
 
   const loadTranscriptDetail = async (transcriptId) => {
     try {

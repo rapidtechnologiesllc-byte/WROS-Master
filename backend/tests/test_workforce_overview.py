@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.security import create_access_token
 from app.models.business_unit import BusinessUnit
 from app.models.client import Client
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.employee_escalation import EmployeeEscalation
@@ -78,7 +78,7 @@ def _allocate(db, employee, *, line, end_date=None, via_project=False):
         project = Project(tenant_id=1, client_id=client.id, name=f"P {_uid()}", delivery_engine=line)
         db.add(project)
         db.flush()
-    job = Demand(tenant_id=1, client_id=client.id, job_title="Role", work_location="REMOTE", status="OPEN")
+    job = Jobs(tenant_id=1, client_id=client.id, job_title="Role", work_location="REMOTE", status="OPEN")
     db.add(job)
     db.flush()
     db.add(EmployeeAllocation(tenant_id=1, employee_id=employee.id, demand_id=job.id, client_id=client.id,

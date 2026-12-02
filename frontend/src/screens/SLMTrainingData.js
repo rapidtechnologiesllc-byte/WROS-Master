@@ -1,6 +1,7 @@
 import { apiFetch } from "../services/api/client";
 import React, { useState, useEffect } from 'react';
-import { Database, Download, Upload, RefreshCw, AlertCircle, CheckCircle, Zap } from 'lucide-react';
+import { Database, RefreshCw, AlertCircle, CheckCircle, Zap } from 'lucide-react';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function SLMTrainingData() {
   const [trainingBatch, setTrainingBatch] = useState(null);
@@ -24,6 +25,7 @@ export default function SLMTrainingData() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadTrainingBatch);
 
   const copyPromptToClipboard = () => {
     if (trainingBatch?.claude_prompt) {

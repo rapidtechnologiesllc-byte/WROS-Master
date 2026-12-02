@@ -11,6 +11,7 @@ import {
   getTenantThunderEnabled,
   updateTenantThunderEnabled,
 } from "../services/api/tenant";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const DATE_FORMATS = ["MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD"];
 const CURRENCIES = ["USD", "INR", "GBP", "EUR", "CAD", "AUD"];
@@ -52,6 +53,7 @@ export default function TenantLocaleScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   const loadThunderConfig = async () => {
     try {

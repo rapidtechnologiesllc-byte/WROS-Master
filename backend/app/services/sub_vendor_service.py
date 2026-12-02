@@ -1,5 +1,5 @@
 """
-HRMS-P801 (Registration & Onboarding) + HRMS-P804/P811 (Demand
+HRMS-P801 (Registration & Onboarding) + HRMS-P804/P811 (Jobs
 assignment / request lifecycle).
 """
 from datetime import datetime
@@ -9,7 +9,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.security import get_password_hash
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.sub_vendor import SubVendorAccount, SubVendorRequest, SubVendorUser
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def create_sub_vendor_user(
     return user
 
 def create_sub_vendor_request(
-    db: Session, *, tenant_id: Optional[int], demand: Demand, sub_vendor: SubVendorAccount,
+    db: Session, *, tenant_id: Optional[int], demand: Jobs, sub_vendor: SubVendorAccount,
     assigned_by: Optional[str] = None, deadline=None, max_candidates: Optional[int] = None,
 ) -> SubVendorRequest:
     """HRMS-P804 BR-01: sub-vendors see only explicitly assigned demands

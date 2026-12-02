@@ -9,6 +9,7 @@ import {
   acceptSubVendorSubmission, getContractors, getSubVendorRoles, getSubVendors, getSubVendorSubmissions,
   rejectSubVendorSubmission, requestSubVendorW9, updateSubVendor,
 } from "../services/api/invoices";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const usd = (cents) => (cents == null ? "—" : `$${(cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const th = "px-3 py-2 text-left text-xs font-semibold text-gray-500";
@@ -21,6 +22,7 @@ function useLoad(loader) {
     setError("");
     return loader().then(setData).catch((err) => setError(err.message || "Could not load."));
   }, [loader]);
+  useSoftRefresh(reload);
   useEffect(() => { reload(); }, [reload]);
   return { data, error, setError, reload };
 }

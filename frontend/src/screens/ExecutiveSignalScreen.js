@@ -5,9 +5,10 @@ import { useEffect, useState } from "react";
 import { X, AlertTriangle, CheckCircle } from "lucide-react";
 import { Card, Button, Input } from "../components/ui";
 import {
-  approveRecognition, closeFeedbackCycle, createFeedbackCycle, generateBirthdayDrafts,
+  approveRecognition, createFeedbackCycle, generateBirthdayDrafts,
   getOrgHealth, getPendingRecognition, rejectRecognition, submitConcern,
 } from "../services/api/executiveSignal";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function ExecutiveSignalScreen() {
   const [health, setHealth] = useState(null);
@@ -32,6 +33,7 @@ export default function ExecutiveSignalScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

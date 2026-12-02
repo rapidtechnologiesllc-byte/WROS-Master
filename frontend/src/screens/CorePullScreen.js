@@ -13,6 +13,7 @@ import {
   overrideCorePullEvent,
   submitReplacementPlan,
 } from "../services/api/corePull";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function PoolStatusBanner({ status }) {
   if (!status) return null;
@@ -157,6 +158,7 @@ export default function CorePullScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

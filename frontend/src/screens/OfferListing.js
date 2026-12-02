@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Label } from "../styles/Pre-onboardingModal";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
@@ -33,6 +33,7 @@ import RejectModal from "../components/ui/RejectModal";
 import { updateCandidateStatus } from "../services/api/candidates";
 import { getRejectionEmailHTML } from "../utils/rejectionEmailTemplate";
 import { mapJobFromApi } from "../utils/jobMappers";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const OfferListing = () => {
   const navigate = useNavigate();
@@ -105,25 +106,27 @@ const OfferListing = () => {
     fetchList();
   }, [selectedJob]);
 
-  useEffect(() => {
-    const fetchOfferList = async () => {
-      if (!statusSelected) {
-        setOfferDetails([]);
-        return;
-      }
-      try {
-        setLoading(true);
-        const list = await getAllOffers({ status: statusSelected });
-        setOfferDetails(list?.offers);
-      } catch (err) {
-        console.error("[OfferListing] Failed to fetch offers:", err);
-        setActionError(`Failed to fetch offers: ${err?.message || "Unknown error"}`);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchOfferList();
+  const fetchOfferList = useCallback(async () => {
+    if (!statusSelected) {
+      setOfferDetails([]);
+      return;
+    }
+    try {
+      setLoading(true);
+      const list = await getAllOffers({ status: statusSelected });
+      setOfferDetails(list?.offers);
+    } catch (err) {
+      console.error("[OfferListing] Failed to fetch offers:", err);
+      setActionError(`Failed to fetch offers: ${err?.message || "Unknown error"}`);
+    } finally {
+      setLoading(false);
+    }
   }, [statusSelected]);
+
+  useEffect(() => {
+    fetchOfferList();
+  }, [fetchOfferList]);
+  useSoftRefresh(fetchOfferList);
 
   const jobOptions = [
     { label: "Please select job", value: "", disabled: true },

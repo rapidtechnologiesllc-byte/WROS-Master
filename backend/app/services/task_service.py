@@ -111,6 +111,7 @@ def create_task(
     link: Optional[str] = None,
     candidate_id: Optional[str] = None,
     recurrence: Optional[str] = None,
+    employee_id: Optional[str] = None,
 ) -> Task:
     if priority not in TASK_PRIORITIES:
         raise ValueError(f"Unknown priority {priority!r}")
@@ -127,7 +128,7 @@ def create_task(
         task_type=task_type, category=category, subcategory=subcategory,
         parent_task_id=parent_task_id, tenant_id=tenant_id,
         assigned_to_user_id=assigned_to_user_id, expense_id=expense_id, invoice_id=invoice_id, link=link,
-        candidate_id=candidate_id, recurrence=recurrence,
+        candidate_id=candidate_id, recurrence=recurrence, employee_id=employee_id,
     )
 
     if priority == "URGENT":
@@ -234,6 +235,66 @@ def complete_task(db: Session, task: Task) -> Task:
     task.completed_at = datetime.utcnow()
     db.add(task)
     open_next_occurrence(db, task)
+    db.commit()
+    db.refresh(task)
+    _close_ticket_when_all_steps_done(db, task)
+    return task
+
+
+def _close_ticket_when_all_steps_done(db: Session, task: Task) -> None:
+    """A help desk ticket split into one task per owner closes itself once every one of them is done."""
+    if not task.parent_task_id:
+        return
+    parent = db.query(Task).filter(Task.id == task.parent_task_id).first()
+    if parent is None or parent.task_type != "TICKET" or parent.status in ("COMPLETED", "CANCELLED"):
+        return
+    if db.query(Task.id).filter(Task.parent_task_id == parent.id,
+                                Task.status.notin_(("COMPLETED", "CANCELLED"))).first() is None:
+        complete_task(db, parent)
+
+
+def add_lifecycle_note(db: Session, task: Task, actor_user_id: Optional[str], body: str) -> None:
+    """The audit trail of a task: who withdrew, reopened or reassigned it, and why (task comments)."""
+    from app.models.task_comment import TaskComment
+
+    db.add(TaskComment(tenant_id=task.tenant_id, task_id=task.id, author_user_id=actor_user_id, body=body[:5000]))
+
+
+def withdraw_task(db: Session, task: Task, *, actor_user_id: str, reason: str) -> Task:
+    """Take a task or ticket back (raised in error, no longer needed). A ticket's open tasks are withdrawn
+    with it. Completed work cannot be withdrawn; it is already done."""
+    from app.models.user import Users
+
+    if task.status == "COMPLETED":
+        raise ValueError("A completed task cannot be withdrawn.")
+    if task.status == "CANCELLED":
+        raise ValueError("This task is already withdrawn.")
+    actor = db.query(Users).filter(Users.UserID == actor_user_id).first()
+    who = (actor.UserName or actor.UserEmail) if actor else actor_user_id
+    task.status = "CANCELLED"
+    add_lifecycle_note(db, task, actor_user_id, f"Withdrawn by {who}: {reason}")
+    if task.task_type == "TICKET":
+        for child in db.query(Task).filter(Task.parent_task_id == task.id,
+                                           Task.status.notin_(("COMPLETED", "CANCELLED"))).all():
+            child.status = "CANCELLED"
+            add_lifecycle_note(db, child, actor_user_id, f"Withdrawn with ticket #{task.id}: {reason}")
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+def reopen_task(db: Session, task: Task, *, actor_user_id: str, reason: str) -> Task:
+    """Bring a withdrawn task back to NEW (its completed tasks are not reopened)."""
+    from app.models.user import Users
+
+    if task.status != "CANCELLED":
+        raise ValueError("Only a withdrawn task can be reopened.")
+    actor = db.query(Users).filter(Users.UserID == actor_user_id).first()
+    who = (actor.UserName or actor.UserEmail) if actor else actor_user_id
+    task.status = "NEW"
+    add_lifecycle_note(db, task, actor_user_id, f"Reopened by {who}: {reason}")
+    db.add(task)
     db.commit()
     db.refresh(task)
     return task

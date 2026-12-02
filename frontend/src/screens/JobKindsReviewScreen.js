@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card } from "../components/ui";
 import { classifyJob, getJobsToClassify } from "../services/api/jobKinds";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function JobRow({ job, onDone }) {
   const [kind, setKind] = useState("");
@@ -67,6 +68,7 @@ export default function JobKindsReviewScreen() {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

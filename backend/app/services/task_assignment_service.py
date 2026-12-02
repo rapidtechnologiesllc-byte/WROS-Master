@@ -83,10 +83,10 @@ def raise_capacity_alert(db: Session, *, user: Users, open_count: int) -> TaskCa
     return alert
 
 def _eligible_department_users(db: Session, department_id: int) -> List[Users]:
-    return db.query(Users).filter(Users.department_id == department_id).all()
+    return db.query(Users).filter(Users.department_id == department_id, Users.terminated_at.is_(None)).all()
 
-def assign_task_round_robin(db: Session, task: Task) -> Optional[Task]:
-    """Least-loaded active department member, skipping anyone at/over
+def assign_task_round_robin(db: Session, task: Task, *, exclude_user_id: Optional[str] = None) -> Optional[Task]:
+    """Least-loaded active department member (ties: the one assigned work longest ago), skipping anyone at/over
     OPEN_TASK_WIP_CAP (capacity-aware v1). If every member is at
     capacity, assigns to the least-loaded anyway (a department can't be
     left with zero owner) but raises a capacity alert for each
@@ -95,6 +95,8 @@ def assign_task_round_robin(db: Session, task: Task) -> Optional[Task]:
         return None
 
     members = _eligible_department_users(db, task.department_id)
+    if exclude_user_id:  # a reassignment moves the work on, not back to the person who had it
+        members = [m for m in members if m.UserID != exclude_user_id] or members
     if not members:
         return None
 
@@ -109,7 +111,11 @@ def assign_task_round_robin(db: Session, task: Task) -> Optional[Task]:
             under_cap.append(m)
 
     pool = under_cap or members
-    chosen = min(pool, key=lambda m: loads.get(m.UserID, 0))
+    # Equal load: whoever was handed work longest ago goes next (true rotation, not always the first row)
+    last = dict(db.query(Task.assigned_to_user_id, func.max(Task.created_at)).filter(
+        Task.assigned_to_user_id.in_([m.UserID for m in pool]), Task.id != task.id,
+    ).group_by(Task.assigned_to_user_id).all())
+    chosen = min(pool, key=lambda m: (loads.get(m.UserID, 0), last.get(m.UserID) or datetime.min, m.UserID))
 
     task.assigned_to_user_id = chosen.UserID
     db.add(task)

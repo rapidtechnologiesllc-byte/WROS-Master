@@ -30,7 +30,7 @@ Routes:
   GET    /allocations/{id}/history  Who changed what, when, old -> new, why.
   PUT    /allocations/{id}/renewal  Renewal status / owner / note.
   GET    /allocations/renewals      ACTIVE allocations ending within N days, with renewal state
-                                     (Demand vs Bench > Renewals; resource-forecast view).
+                                     (Jobs vs Bench > Renewals; resource-forecast view).
   POST   /allocations/margin-preview  The margin guard's verdict on terms being typed (live in the form).
   GET    /allocations/margin-approvals  Placements / changes waiting for margin approval.
   POST   /allocations/changes/{id}/approve | /reject  The approver's decision, with a reason
@@ -50,7 +50,7 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission
 from app.models.business_unit import BusinessUnit
 from app.models.client import Client
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import AllocationChange, EmployeeAllocation
 from app.models.project import Project
@@ -149,7 +149,7 @@ def _by_id(db: Session, model, column, ids) -> dict:
 def _lookups(db: Session, allocations) -> dict:
     """Everything the list rows show, one query per table for any number of allocations (it was
     up to eight queries per row)."""
-    demands = _by_id(db, Demand, Demand.id, [a.demand_id for a in allocations])
+    demands = _by_id(db, Jobs, Jobs.id, [a.demand_id for a in allocations])
     pending = {}
     ids = [a.id for a in allocations]
     if ids:
@@ -244,10 +244,10 @@ def _visible_employee_or_404(db: Session, employee_id: str, user: Users) -> Empl
 def _visible_demands(db: Session, user: Users):
     """Live client jobs of the caller's tenant inside their business units (the job's own BU,
     and its client's BU)."""
-    return db.query(Demand).filter(
-        Demand.tenant_id == user.tenant_id, Demand.client_id.isnot(None),
-        Demand.is_deleted.is_(False), Demand.status != "CANCELLED",
-        job_filter(db, user, Demand.jobID), client_filter(db, user, Demand.client_id),
+    return db.query(Jobs).filter(
+        Jobs.tenant_id == user.tenant_id, Jobs.client_id.isnot(None),
+        Jobs.is_deleted.is_(False), Jobs.status != "CANCELLED",
+        job_filter(db, user, Jobs.jobID), client_filter(db, user, Jobs.client_id),
     )
 
 
@@ -319,12 +319,12 @@ def create_allocation(
     client = _visible_client_or_404(db, body.client_id, current_user) if body.client_id else None
     demand = None
     if body.demand_id:
-        demand = db.query(Demand).filter(
-            Demand.id == body.demand_id, Demand.tenant_id == current_user.tenant_id,
-            job_filter(db, current_user, Demand.jobID), client_filter(db, current_user, Demand.client_id),
+        demand = db.query(Jobs).filter(
+            Jobs.id == body.demand_id, Jobs.tenant_id == current_user.tenant_id,
+            job_filter(db, current_user, Jobs.jobID), client_filter(db, current_user, Jobs.client_id),
         ).first()
         if demand is None:
-            raise HTTPException(status_code=404, detail="Demand not found.")
+            raise HTTPException(status_code=404, detail="Job not found.")
     project = None
     if body.project_id:
         project = db.query(Project).filter(
@@ -360,6 +360,10 @@ def create_allocation(
         raise HTTPException(status_code=422, detail=str(exc))
     db.commit()
     db.refresh(allocation)
+    from app.services.ticket_automation import on_event
+    on_event(db, "ALLOCATION_STARTED", tenant_id=employee.tenant_id, raised_by_user_id=current_user.UserID,
+             employee=employee, values={"project": getattr(client, "name", None) or "-",
+                                        "start_date": str(getattr(allocation, "start_date", "") or "")})
     from app.services.action_emails.allocations import notify_allocated
 
     notify_allocated(db, allocation, actor=current_user)
@@ -383,7 +387,7 @@ def get_allocation_dropdowns(
     ).order_by(Employee.created_at.desc()).all()
     # Allocations bill a client, so only client jobs that are still live -- and only the
     # caller's business units' jobs (CEO 2026-10-12)
-    demands = _visible_demands(db, current_user).order_by(Demand.created_at.desc()).all()
+    demands = _visible_demands(db, current_user).order_by(Jobs.created_at.desc()).all()
     clients = {c.id: c.company_name for c in db.query(Client).filter(Client.id.in_({d.client_id for d in demands}))}
     projects = {p.id: p.name for p in db.query(Project).filter(Project.id.in_({d.project_id for d in demands if d.project_id}))}
 
@@ -479,6 +483,10 @@ def end_allocation_endpoint(
         raise HTTPException(status_code=409, detail=str(exc))
     db.commit()
     db.refresh(allocation)
+    from app.services.ticket_automation import on_event
+    on_event(db, "ALLOCATION_ENDED", tenant_id=employee.tenant_id, raised_by_user_id=current_user.UserID,
+             employee=employee, values={"project": getattr(allocation, "project_name", None) or "-",
+                                        "roll_off_date": str(getattr(allocation, "end_date", "") or "")})
     from app.services.action_emails.allocations import notify_allocation_ended
 
     notify_allocation_ended(db, allocation, actor=current_user)
@@ -579,9 +587,9 @@ def margin_preview(
         if not body.employee_id or not body.demand_id:
             raise HTTPException(status_code=422, detail="Pick the employee and the client or project first.")
         employee = _visible_employee_or_404(db, body.employee_id, current_user)
-        demand = _visible_demands(db, current_user).filter(Demand.id == body.demand_id).first()
+        demand = _visible_demands(db, current_user).filter(Jobs.id == body.demand_id).first()
         if demand is None:
-            raise HTTPException(status_code=404, detail="Demand not found.")
+            raise HTTPException(status_code=404, detail="Job not found.")
         project_ref = body.project_id or demand.project_id
         project = _visible_project_or_404(db, project_ref, current_user) if project_ref else None
         project_id, client_id, role = (project.id if project else None), demand.client_id, body.role

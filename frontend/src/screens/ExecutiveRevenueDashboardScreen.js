@@ -12,6 +12,7 @@ import { Card, Button } from "../components/ui";
 import { getExecutiveDashboard } from "../services/api/revenueTargets";
 import { listBusinessUnits } from "../services/api/rbac";
 import GoalTree from "../components/GoalTree";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const formatUsdCents = (cents) =>
   cents == null
@@ -62,6 +63,7 @@ export default function ExecutiveRevenueDashboardScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

@@ -9,6 +9,7 @@ import cx from "../utils/cx";
 import {
   flagKeyFromSlug, getWorkforceSelection, groupKeyFromSlug, groupPath, isBenchGroup, toSlug, BENCH_PATH,
 } from "../services/api/workforce";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // The overview's filters, passed on in the link so this page lists the people the tile counted
 const passedFilters = () => {
@@ -52,6 +53,7 @@ export default function WorkforceSegmentScreen() {
       setLoading(false);
     }
   }, [groupSlug, flagSlug]);
+  useSoftRefresh(load);
 
   // reloads exactly when the URL (the group or flag) changes
   useEffect(() => {

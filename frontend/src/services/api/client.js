@@ -2,6 +2,8 @@
 //
 // Use relative URLs so dev server proxy (setupProxy.js) can forward to backend.
 // In production, REACT_APP_API_URL can be set to the actual backend URL.
+import { afterWrite } from "../../utils/softRefresh";
+
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8080";
 
 // The server stores and sends every timestamp in UTC, mostly without a zone marker
@@ -205,13 +207,15 @@ export const sendForm = async (url, init = {}) => {
 // with the /api/v1 prefix and the auth/BU headers are attached. A bare
 // fetch("/api/v1/...") is relative to the page and misses the backend in
 // production (nginx serves the API under /api).
-export const apiFetch = (path, init = {}) => {
+export const apiFetch = async (path, init = {}) => {
   const normalizedPath = path.startsWith("/api") ? path : `/api/v1${path}`;
-  return sendForm(`${API_BASE_URL}${normalizedPath}`, {
+  const response = await sendForm(`${API_BASE_URL}${normalizedPath}`, {
     credentials: "omit",
     ...init,
     headers: withAuthHeaders(init.headers || {}),
   });
+  afterWrite(init.method, response);
+  return response;
 };
 
 export const apiRequest = async (path, options = {}) => {
@@ -249,6 +253,7 @@ export const apiRequest = async (path, options = {}) => {
     throw new Error(`Network error: ${error.message}. Is the backend running on ${API_BASE_URL}?`);
   }
 
+  afterWrite(method, response);
   let data = null;
   try {
     data = await readServerJson(response);

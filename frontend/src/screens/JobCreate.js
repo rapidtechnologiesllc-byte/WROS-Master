@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Briefcase, AlertCircle, CheckCircle, X } from "lucide-react";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import {
@@ -9,6 +9,7 @@ import {
   updateJob,
   getJobById,
 } from "../services/api/jobs";
+import { getTaskEmail, resolveTaskEmail } from "../services/api/tasks";
 import { Button, Card, Input, Select, TextArea, LocationCascadeSelect, formatLocation } from "../components/ui";
 import RateField from "../components/ui/RateField";
 import { searchUsers, getHrMe } from "../services/api/users";
@@ -62,6 +63,20 @@ export default function JobCreate({
   const canCreateJobDirectly = hasPermission("jobs", "create");
 
   const [draftJobId, setDraftJobId] = useState(null);
+  // Opened from a forwarded email ("Create a new job from it"): the email fills the form, and the
+  // saved job is where the email is filed
+  const [searchParams] = useSearchParams();
+  const fromTaskId = mode === "create" ? Number(searchParams.get("from_task")) || null : null;
+  useEffect(() => {
+    if (!fromTaskId) return;
+    getTaskEmail(fromTaskId)
+      .then((email) => {
+        if (!email) return;
+        setTitle((t) => t || email.job_reference || email.subject || "");
+        setHmOneLiner((v) => v || [email.subject, email.summary].filter(Boolean).join(": "));
+      })
+      .catch((err) => console.error(`[JobCreate] Could not load the email of task ${fromTaskId}:`, err));
+  }, [fromTaskId]);
   const [autoSaveStatus, setAutoSaveStatus] = useState(""); // "saving", "saved", or ""
   const [locationValue, setLocationValue] = useState({
     countryCode: "",
@@ -461,6 +476,13 @@ export default function JobCreate({
 
       // Approval routing (BU head of the client's company, or straight to recruiting) is
       // done by the backend on create -- app.services.job_approval_workflow_service.
+      if (fromTaskId && jobId) {
+        try {
+          await resolveTaskEmail(fromTaskId, { action: "ADD_TO_JOB", target_id: jobId });
+        } catch (err) {
+          throw new Error(`Job created, but the email could not be filed on it: ${err.message}`);
+        }
+      }
       setActionSuccess(`Created job ${title}`);
       navigate(ROUTES.JOBS);
     } catch (err) {

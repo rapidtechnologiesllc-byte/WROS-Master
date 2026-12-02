@@ -66,11 +66,16 @@ def _global_pause_row(db: Session):
     ).first()
 
 
-def is_thunder_paused(db: Session) -> bool:
-    """Global kill switch for queue processing (Message Queue screen's
-    Pause/Resume). Stored in system_config; absent = running."""
+def is_thunder_paused(db: Session, tenant_id=None) -> bool:
+    """Is Thunder stopped? Either the global queue pause (Message Queue screen's Pause/Resume) or the
+    organisation switch (Thunder on/off on the search screen) is off. Every automated Thunder path asks this,
+    so one switch stops all of them (CEO 2026-12-02)."""
+    from app.services.tenant_ai_config_service import is_thunder_enabled
+
     row = _global_pause_row(db)
-    return bool(row is not None and row.config_value is True)
+    if row is not None and row.config_value is True:
+        return True
+    return not is_thunder_enabled(db, None if tenant_id is None else str(tenant_id))
 
 
 def set_thunder_paused(db: Session, paused: bool, *, changed_by: Optional[str] = None, tenant_id: Optional[int] = None) -> bool:

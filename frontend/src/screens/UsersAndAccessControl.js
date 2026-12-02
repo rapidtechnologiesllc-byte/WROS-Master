@@ -21,6 +21,7 @@ import { apiRequest } from "../services/api/client";
 import { getHrMe } from "../services/api/users";
 import RoleTemplateEditor from "../components/RoleTemplateEditor";
 import { alertDialog, confirmDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function SimpleModal({ isOpen, onClose, title, children }) {
   if (!isOpen) return null;
@@ -749,6 +750,7 @@ export default function UsersAndAccessControl() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadData);
 
 // BUSINESS UNITS SECTION (from AdminSettings)
 

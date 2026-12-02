@@ -1,6 +1,7 @@
 import { apiFetch } from "../services/api/client";
 import React, { useState, useEffect } from 'react';
 import { AlertCircle, TrendingUp, Zap, Database, RefreshCw, CheckCircle } from 'lucide-react';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function SLMDashboard() {
   const [stats, setStats] = useState(null);
@@ -44,6 +45,7 @@ export default function SLMDashboard() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadDashboardData);
 
   if (loading) {
     return (

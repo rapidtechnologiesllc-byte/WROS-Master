@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import JobDetails from "./JobDetails";
 import JobHistory from "../components/JobHistory";
 import JobSearchPanel from "../components/JobSearchPanel";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const TABS = ["Job Details", "Candidates", "Search", "Job Analytics", "History"];
 
@@ -110,6 +111,7 @@ export default function JobWorkspaceScreen({
       );
     }
   }, [jobId]);
+  useSoftRefresh(fetchCandidateJob);
 
   useEffect(() => {
     fetchCandidateJob();

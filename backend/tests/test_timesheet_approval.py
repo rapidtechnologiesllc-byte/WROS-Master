@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.flash_conversation import FlashMessage
@@ -61,7 +61,7 @@ def loop(db, org):
     manager = _user(db, _self_service_role(db), "Mira Manager")  # an approver with no timesheet admin rights
     login = _user(db, _self_service_role(db), "Ravi Worker")
     employee = _employee(db, org, manager=manager.UserID, login=login.UserID)
-    job = Demand(tenant_id=1, client_id=org.staff_aug.id, job_title="Dev", work_location="REMOTE", status="OPEN")
+    job = Jobs(tenant_id=1, client_id=org.staff_aug.id, job_title="Dev", work_location="REMOTE", status="OPEN")
     db.add(job)
     db.flush()
     allocation = EmployeeAllocation(tenant_id=1, employee_id=employee.id, demand_id=job.id, client_id=org.staff_aug.id,

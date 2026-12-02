@@ -5,6 +5,7 @@ import { BarChart3, RefreshCw, AlertTriangle, DollarSign, Calculator } from "luc
 import { Card, Button } from "../components/ui";
 import cx from "../utils/cx";
 import { getUtilizationSummary, getBenchCostSummary, recomputeUtilization } from "../services/api/utilization";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const usd = (cents) => (cents == null ? "—" : `$${(cents / 100).toFixed(2)}`);
 
@@ -61,6 +62,7 @@ export default function UtilizationDashboardScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

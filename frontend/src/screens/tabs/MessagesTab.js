@@ -17,6 +17,7 @@ import { AlertCircle, CheckCircle, X } from "lucide-react";
 import ThunderMemorySection from "../../components/ThunderMemorySection";
 import ThunderActivitySection from "../../components/activity/ThunderActivitySection";
 import EngagementMetricsSection from "../../components/engagement/EngagementMetricsSection";
+import { useSoftRefresh } from "../../utils/softRefresh";
 
 // State for action feedback (replaces toast notifications)
 const useActionFeedback = () => {
@@ -65,6 +66,7 @@ export default function MessagesTab({ candidateId }) {
       setLoading(false);
     }
   }, [candidateId]);
+  useSoftRefresh(fetchThread);
 
   useEffect(() => {
     fetchThread();

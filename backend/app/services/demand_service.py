@@ -6,7 +6,9 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.demand import ALLOWED_DEMAND_TRANSITIONS, Demand, DemandHistory
+from app.models.user import Jobs
+
+from app.models.demand import ALLOWED_DEMAND_TRANSITIONS, DemandHistory
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +21,7 @@ class DemandValidationError(Exception):
 class BenchFirstNotChecked(Exception):
     """R-04: bench-first must be confirmed before external sourcing."""
 
-def create_demand(db: Session, **fields) -> Demand:
+def create_demand(db: Session, **fields) -> Jobs:
     """
     Enforces the spec's UNIQUE(tenant_id, client_id, job_title,
     status='OPEN') at the application layer.
@@ -27,29 +29,29 @@ def create_demand(db: Session, **fields) -> Demand:
     are fine, since they're not yet visible to sourcing/recruiting.
     """
     if fields.get("status") == "OPEN":
-        existing = db.query(Demand).filter(
-            Demand.tenant_id == fields.get("tenant_id"),
-            Demand.client_id == fields.get("client_id"),
-            Demand.job_title == fields.get("job_title"),
-            Demand.status == "OPEN",
+        existing = db.query(Jobs).filter(
+            Jobs.tenant_id == fields.get("tenant_id"),
+            Jobs.client_id == fields.get("client_id"),
+            Jobs.job_title == fields.get("job_title"),
+            Jobs.status == "OPEN",
         ).first()
         if existing:
             raise DemandValidationError(
                 f"An OPEN demand already exists for client={fields.get('client_id')} "
                 f"job_title={fields.get('job_title')!r}."
             )
-    demand = Demand(**fields)
+    demand = Jobs(**fields)
     db.add(demand)
     return demand
 
 def transition_demand_status(
     db: Session,
-    demand: Demand,
+    demand: Jobs,
     new_status: str,
     *,
     reason: Optional[str] = None,
     changed_by: Optional[str] = None,
-) -> Demand:
+) -> Jobs:
     from app.models.job_kind import REQUISITION
     from app.services.job_kind_service import job_kind
 
@@ -86,7 +88,7 @@ def transition_demand_status(
     db.add(history)
     return demand
 
-def enable_sourcing(db: Session, demand: Demand, *, bench_first_override: bool = False, changed_by: Optional[str] = None) -> Demand:
+def enable_sourcing(db: Session, demand: Jobs, *, bench_first_override: bool = False, changed_by: Optional[str] = None) -> Jobs:
     """
     BR-02 / R-04: sourcing_enabled cannot be set True unless
     bench_first_checked is already True. bench_first_override is for
@@ -108,7 +110,7 @@ def enable_sourcing(db: Session, demand: Demand, *, bench_first_override: bool =
     db.add(demand)
     return demand
 
-def record_placement(db: Session, demand: Demand) -> Demand:
+def record_placement(db: Session, demand: Jobs) -> Jobs:
     """
     BR-03: called when a submission against this demand reaches
     OFFER_ACCEPTED (the Submission entity itself is a later Phase 2

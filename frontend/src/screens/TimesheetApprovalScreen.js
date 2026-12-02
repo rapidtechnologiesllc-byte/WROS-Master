@@ -12,6 +12,7 @@ import {
   approveTimesheetReview, getMyTimesheetApprovals, getTimesheetApproval, openClientEvidence, rejectTimesheetReview,
   requestClientApproval, uploadClientEvidence,
 } from "../services/api/timesheetApprovals";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const MIN_REASON = 20; // the server's rule (RejectTimesheetRequest); shown so nobody types blind
 
@@ -133,6 +134,7 @@ function ApprovalDetail({ timesheetId }) {
       setError(err.message);
     }
   }, [timesheetId]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

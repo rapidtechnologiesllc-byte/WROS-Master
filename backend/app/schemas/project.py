@@ -45,6 +45,8 @@ class UpdateProjectRequest(BaseModel):
     end_date: Optional[date] = None
     billing_type: Optional[str] = None
     manager_user_id: Optional[str] = None
+    # FIXED_BID projects only: the agreed total in USD cents (null clears it)
+    fixed_bid_amount_usd_cents: Optional[int] = None
 
 class ProjectManagerOption(BaseModel):
     user_id: str
@@ -76,6 +78,7 @@ class ProjectItem(BaseModel):
     business_type: Optional[str] = None
     allow_weekend_billing: bool
     is_billable: bool = True
+    fixed_bid_amount_usd_cents: Optional[int] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     manager_user_id: Optional[str] = None

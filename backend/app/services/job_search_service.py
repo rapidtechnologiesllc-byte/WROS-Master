@@ -17,12 +17,13 @@ Rules only. A job with no skills and no title words cannot have criteria; that i
 """
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.constants.skill_synonyms import SKILL_SYNONYMS
+from app.constants.skill_synonyms import PRODUCT_FAMILIES, SKILL_SYNONYMS
 from app.core.config import settings
 from app.models.candidate import Candidate
 from app.models.client_update import RoleOutreach
@@ -46,59 +47,203 @@ def _quoted(name: str) -> str:
     return '"' + " ".join(name.replace('"', " ").split()) + '"'
 
 
-def _skill_group(name: str, synonyms: Optional[Dict[str, List[str]]] = None) -> str:
-    """One skill with every name it goes by: ("Guidewire" OR "GW" OR ...); with the tenant's synonyms (synonyms_for)
-    the names the team added are in it too."""
+def _or_group(names: List[str]) -> str:
+    return names[0] if len(names) == 1 else "(" + " OR ".join(names) + ")"
+
+
+def _names_of(name: str, synonyms: Optional[Dict[str, List[str]]] = None) -> List[str]:
+    """Every name a skill goes by, quoted, each once. With the tenant's synonyms (synonyms_for) the names the team
+    added are in it too."""
     if synonyms is not None:
-        names = [name, *synonyms.get(name.lower(), [])]
+        others = synonyms.get(name.lower(), [])
     else:
-        names = [name, *next((others for known, others in SKILL_SYNONYMS.items() if known.lower() == name.lower()), [])]
-    unique = list(dict.fromkeys(_quoted(n) for n in names if n.strip()))
-    return unique[0] if len(unique) == 1 else "(" + " OR ".join(unique) + ")"
+        others = next((names for known, names in SKILL_SYNONYMS.items() if known.lower() == name.lower()), [])
+    return list(dict.fromkeys(_quoted(n) for n in [name, *others] if n.strip()))
 
 
-def generate_query(job: Jobs, synonyms: Optional[Dict[str, List[str]]] = None) -> str:
-    """The boolean search for a job, from its skills; with none, from the words of its title."""
+def _skill_group(name: str, synonyms: Optional[Dict[str, List[str]]] = None, family_required: bool = False) -> str:
+    """One required skill. A plain skill is its names: ("Guidewire" OR "GW" OR ...). A product skill is its family's
+    names AND the product's names: (("Guidewire" OR "GW" ...) AND ("GW BillingCenter" OR "Billing Center" ...)).
+    family_required: the job already requires the family on its own, so the product only adds its own names."""
+    product = _or_group(_names_of(name, synonyms))
+    family = next((f for known, f in PRODUCT_FAMILIES.items() if known.lower() == name.lower()), None)
+    if family is None or family_required:
+        return product
+    return f"({_or_group(_names_of(family, synonyms))} AND {product})"
+
+
+# Who a role is NOT for: a developer role never surfaces QA, BA, PM or recruiting people (CEO 2026-12-02)
+ROLE_EXCLUSIONS = {
+    "developer": ["QA", "tester", "testing", "business analyst", "project manager", "recruiter", "scrum master"],
+    "engineer": ["QA", "tester", "testing", "business analyst", "project manager", "recruiter", "scrum master"],
+}
+
+
+def role_exclusions(job: Jobs) -> str:
+    """The NOT clause for the job's role family, from its title; empty when the title names no family."""
+    title = (job.jobTitle or "").lower()
+    excluded: list = []
+    for family, words in ROLE_EXCLUSIONS.items():
+        if family in title:
+            excluded += [w for w in words if w not in excluded]
+    if not excluded:
+        return ""
+    return " NOT (" + " OR ".join(_quoted(w) for w in excluded) + ")"
+
+
+def role_exclusion_names(job: Jobs) -> List[str]:
+    """The names the job's role family leaves out, from its title (empty when the title names no family)."""
+    title = (job.jobTitle or "").lower()
+    excluded: list = []
+    for family, words in ROLE_EXCLUSIONS.items():
+        if family in title:
+            excluded += [w for w in words if w not in excluded]
+    return excluded
+
+
+def _raw_names(name: str, synonyms: Optional[Dict[str, List[str]]] = None) -> List[str]:
+    """Every name a skill goes by, unquoted, each once (the skill's own name first)."""
+    if synonyms is not None:
+        others = synonyms.get(name.lower(), [])
+    else:
+        others = next((names for known, names in SKILL_SYNONYMS.items() if known.lower() == name.lower()), [])
+    return list(dict.fromkeys(" ".join(n.replace('"', " ").split()) for n in [name, *others] if n and n.strip()))
+
+
+def structure_from_job(job: Jobs, synonyms: Optional[Dict[str, List[str]]] = None) -> Dict:
+    """The job's search as rows: each required skill is a requirement with its parts (a product skill is its family
+    AND its product, the family left out when the job already requires it), each part its names (any one matches),
+    the joiner between requirements, and the names the role family leaves out."""
     from app.services.skill_matching_service import SkillMatchingService
 
     skills = SkillMatchingService.job_skills(job)
     mandatory = [s["name"] for s in skills if s.get("mandatory", True)] or [s["name"] for s in skills]
+    joiner = "OR" if (job.job_skills_boolean_mode or "AND").upper() == "OR" else "AND"
     if mandatory:
-        joiner = " OR " if (job.job_skills_boolean_mode or "AND").upper() == "OR" else " AND "
-        return joiner.join(_skill_group(name, synonyms) for name in mandatory)
-    words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9+#.]*", job.jobTitle or "") if w.lower() not in TITLE_NOISE]
-    if not words:
-        raise JobSearchError(f"Job {job.jobID} lists no skills and its title has no searchable words.")
-    return _quoted(" ".join(words))
+        required = {name.lower() for name in mandatory}
+        requirements = []
+        for name in mandatory:
+            family = next((f for known, f in PRODUCT_FAMILIES.items() if known.lower() == name.lower()), None)
+            parts = []
+            if family and family.lower() not in required:
+                parts.append(_raw_names(family, synonyms))
+            parts.append(_raw_names(name, synonyms))
+            requirements.append({"parts": parts})
+    else:
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9+#.]*", job.jobTitle or "") if w.lower() not in TITLE_NOISE]
+        if not words:
+            raise JobSearchError(f"Job {job.jobID} lists no skills and its title has no searchable words.")
+        requirements = [{"parts": [[" ".join(words)]]}]
+    return {"joiner": joiner, "requirements": requirements, "excluded": role_exclusion_names(job)}
+
+
+def _group(names: List[str]) -> str:
+    quoted = [_quoted(n) for n in names]
+    return quoted[0] if len(quoted) == 1 else "(" + " OR ".join(quoted) + ")"
+
+
+def render_query(structure: Dict) -> str:
+    """The boolean text for a structure: requirements joined by its joiner, a requirement's parts joined by AND, each
+    part's names by OR, and the excluded names as NOT (...)."""
+    requirements = []
+    for requirement in structure.get("requirements", []):
+        parts = [_group(names) for names in requirement["parts"]]
+        requirements.append(parts[0] if len(parts) == 1 else "(" + " AND ".join(parts) + ")")
+    text = f" {structure.get('joiner', 'AND')} ".join(requirements)
+    excluded = structure.get("excluded") or []
+    if excluded:
+        text += " NOT (" + " OR ".join(_quoted(n) for n in excluded) + ")"
+    return text
+
+
+def normalize_structure(structure: Dict) -> Dict:
+    """A recruiter's structure, cleaned: names trimmed and de-duplicated, empty rows dropped. Raises BooleanQueryError
+    when a requirement or a part has no names, or the joiner is unknown."""
+    def clean(names):
+        out = []
+        for n in names or []:
+            n = " ".join(str(n).replace('"', " ").split())[:120]
+            if n and n.lower() not in {o.lower() for o in out}:
+                out.append(n)
+        return out
+
+    joiner = str(structure.get("joiner") or "AND").upper()
+    if joiner not in ("AND", "OR"):
+        raise BooleanQueryError("The requirements must be joined by AND or OR.")
+    requirements = []
+    for requirement in structure.get("requirements") or []:
+        parts = [clean(p) for p in (requirement.get("parts") or [])]
+        parts = [p for p in parts if p]
+        if not parts:
+            raise BooleanQueryError("Every requirement needs at least one name.")
+        requirements.append({"parts": parts})
+    if not requirements:
+        raise BooleanQueryError("The search needs at least one requirement.")
+    return {"joiner": joiner, "requirements": requirements, "excluded": clean(structure.get("excluded"))}
+
+
+def generate_query(job: Jobs, synonyms: Optional[Dict[str, List[str]]] = None) -> str:
+    """The boolean search for a job, from its skills (with none, from the words of its title), minus the people
+    its role family excludes."""
+    return render_query(structure_from_job(job, synonyms))
 
 
 def ensure_criteria(db: Session, job: Jobs) -> JobSearchCriteria:
-    """The job's criteria, written from the job the first time. Flushes; the caller commits."""
+    """The job's criteria, written from the job the first time. While a recruiter has not edited them, the system's
+    version follows the job: rewritten when the job's skills or the search rules change. Flushes; the caller commits."""
     criteria = db.get(JobSearchCriteria, job.jobID)
     if criteria is None:
-        query = CompiledQuery(generate_query(job, synonyms_for(db, job.tenant_id))).text
-        criteria = JobSearchCriteria(job_id=job.jobID, tenant_id=job.tenant_id, boolean_query=query, generated_query=query)
+        structure = structure_from_job(job, synonyms_for(db, job.tenant_id))
+        query = CompiledQuery(render_query(structure)).text
+        criteria = JobSearchCriteria(job_id=job.jobID, tenant_id=job.tenant_id, boolean_query=query,
+                                     generated_query=query, structure=structure)
         db.add(criteria)
         db.flush()
         logger.info(f"[JobSearch] {job.jobID}: criteria written: {query}")
+    elif criteria.edited_by is None:
+        try:
+            structure = structure_from_job(job, synonyms_for(db, job.tenant_id))
+        except JobSearchError:
+            return criteria  # nothing searchable on the job now: keep the version already written
+        query = CompiledQuery(render_query(structure)).text
+        if query != criteria.generated_query or criteria.structure is None:
+            criteria.boolean_query = criteria.generated_query = query
+            criteria.structure = structure
+            db.flush()
+            logger.info(f"[JobSearch] {job.jobID}: system search rewritten: {query}")
     return criteria
 
 
 def save_criteria(db: Session, job: Jobs, user: Users, query: str) -> JobSearchCriteria:
-    """A recruiter's own search for the job. Raises BooleanQueryError when it cannot be read."""
+    """A recruiter's own search for the job, as text. Raises BooleanQueryError when it cannot be read."""
     criteria = ensure_criteria(db, job)
     criteria.boolean_query = CompiledQuery(query).text
+    criteria.structure = None  # the text is the search now
     criteria.edited_by, criteria.edited_at = user.UserID, datetime.utcnow()
     db.flush()
     logger.info(f"[JobSearch] {job.jobID}: criteria edited by {user.UserID}: {criteria.boolean_query}")
     return criteria
 
 
+def save_structure(db: Session, job: Jobs, user: Users, structure: Dict) -> JobSearchCriteria:
+    """A recruiter's search as rows. The boolean text is rendered from the rows and must read as a search."""
+    criteria = ensure_criteria(db, job)
+    clean = normalize_structure(structure)
+    criteria.boolean_query = CompiledQuery(render_query(clean)).text
+    criteria.structure = clean
+    criteria.edited_by, criteria.edited_at = user.UserID, datetime.utcnow()
+    db.flush()
+    logger.info(f"[JobSearch] {job.jobID}: criteria edited as rows by {user.UserID}: {criteria.boolean_query}")
+    return criteria
+
+
 def reset_criteria(db: Session, job: Jobs) -> JobSearchCriteria:
     """Back to the system's version, rewritten from the job as it is now."""
     criteria = ensure_criteria(db, job)
-    query = CompiledQuery(generate_query(job, synonyms_for(db, job.tenant_id))).text
+    structure = structure_from_job(job, synonyms_for(db, job.tenant_id))
+    query = CompiledQuery(render_query(structure)).text
     criteria.boolean_query = criteria.generated_query = query
+    criteria.structure = structure
     criteria.edited_by = criteria.edited_at = None
     db.flush()
     return criteria
@@ -129,6 +274,97 @@ def rewrite_system_criteria(db: Session, tenant_id) -> int:
     return changed
 
 
+# ---- recency --------------------------------------------------------------------------------------
+
+RECENT_YEARS = 3  # the candidate's latest role must have ended within this many years, or still be running
+
+
+def recent_enough(db: Session, candidate, today: Optional[date] = None) -> bool:
+    """Recency for a search: the latest role on file ended within RECENT_YEARS, or is still running. A candidate
+    with no role history on file is not excluded (nothing shows they are stale); the recruiter sees that it is
+    unverified. Years of experience are checked separately (check_job_experience)."""
+    from app.models.candidate import CandidateExperienceForm
+
+    today = today or date.today()
+    forms = db.query(CandidateExperienceForm).filter(
+        CandidateExperienceForm.candidateID == candidate.candidateID).all()
+    if not forms:
+        return True
+    ends = [f.end_date for f in forms]
+    if any(end is None for end in ends):
+        return True  # a current role
+    cutoff = date(today.year - RECENT_YEARS, today.month, min(today.day, 28))
+    return max(ends) >= cutoff
+
+
+# ---- credibility ----------------------------------------------------------------------------------
+
+# How far the profile can be trusted, out of 100. Starts at 100 and takes points off for what doesn't hold up:
+#   the same phone or email on another candidate's profile   -40 each (a shared contact is the common fake)
+#   no work email or phone on the profile                    -20 (we can't reach or verify them)
+#   two roles that overlap in time                           -15 (a role history that can't all be true)
+#   no role history on file                                  -10 (nothing to check the stated years against)
+def credibility_score(db: Session, candidate) -> int:
+    from app.models.candidate import CandidateExperienceForm
+
+    score = 100
+    phone = (candidate.candidateMobile or "").strip()
+    if phone:
+        shared_phone = db.query(Candidate).filter(Candidate.candidateMobile == phone,
+                                                  Candidate.candidateID != candidate.candidateID).count()
+        score -= 40 * min(shared_phone, 2)
+    else:
+        score -= 20
+    email = (candidate.candidateEmail or "").strip().lower()
+    if email:
+        shared_email = db.query(Candidate).filter(func.lower(Candidate.candidateEmail) == email,
+                                                  Candidate.candidateID != candidate.candidateID).count()
+        score -= 40 * min(shared_email, 2)
+    forms = db.query(CandidateExperienceForm).filter(
+        CandidateExperienceForm.candidateID == candidate.candidateID).all()
+    if not forms:
+        score -= 10
+    else:
+        spans = sorted(((f.start_date, f.end_date or date.today()) for f in forms if f.start_date),
+                       key=lambda span: span[0])
+        if any(later[0] < earlier[1] for earlier, later in zip(spans, spans[1:])):
+            score -= 15
+    return max(0, min(100, score))
+
+
+# ---- score ----------------------------------------------------------------------------------------
+
+# A match score out of 100, weighted so each part can be read on its own:
+#   skills 60   every skill the search asked for is on the candidate (the search only captures those who have them)
+#   experience 25   the candidate's years against the job's minimum, full points at or above it
+#   recency 15   the latest role ended within a year, or is still running (8 when no role history is on file)
+WEIGHT_SKILLS, WEIGHT_EXPERIENCE, WEIGHT_RECENCY = 60, 25, 15
+
+
+def percent_score(db: Session, candidate, job, today: Optional[date] = None) -> int:
+    today = today or date.today()
+    years_needed = job.min_experience_years or 0
+    months = candidate.total_experience_months
+    if not years_needed or years_needed <= 0:
+        experience = WEIGHT_EXPERIENCE
+    elif months is None:
+        experience = 0
+    else:
+        experience = round(WEIGHT_EXPERIENCE * min(1.0, months / (float(years_needed) * 12)))
+
+    from app.models.candidate import CandidateExperienceForm
+    forms = db.query(CandidateExperienceForm).filter(CandidateExperienceForm.candidateID == candidate.candidateID).all()
+    if not forms:
+        recency = WEIGHT_RECENCY // 2
+    else:
+        ends = [f.end_date for f in forms]
+        if any(end is None for end in ends) or max(ends) >= date(today.year - 1, today.month, min(today.day, 28)):
+            recency = WEIGHT_RECENCY
+        else:
+            recency = WEIGHT_RECENCY // 2
+    return min(100, WEIGHT_SKILLS + experience + recency)
+
+
 # ---- capture --------------------------------------------------------------------------------------
 
 def capture_for_job(db: Session, job: Jobs, now: Optional[datetime] = None) -> List[JobSearchMatch]:
@@ -143,6 +379,7 @@ def capture_for_job(db: Session, job: Jobs, now: Optional[datetime] = None) -> L
     known = [row[0] for row in db.query(JobSearchMatch.candidate_id).filter(JobSearchMatch.job_id == job.jobID).all()]
     pool = [c for c in candidate_pool(db, job, exclude_ids=known).filter(Candidate.merged_into_id.is_(None)).all()
             if check_experience_eligibility(c)["is_eligible"] and check_job_experience(c, job)["allowed"]
+            and recent_enough(db, c)
             and interview_check(c)["allowed"]]
     documents = documents_for(db, pool)
     captured = []
@@ -151,7 +388,9 @@ def capture_for_job(db: Session, job: Jobs, now: Optional[datetime] = None) -> L
         if match is None:
             continue
         row = JobSearchMatch(tenant_id=job.tenant_id, job_id=job.jobID, candidate_id=candidate.candidateID,
-                             score=match.score, found=match.found, snippet=match.snippet or None, status="CAPTURED")
+                             score=percent_score(db, candidate, job), credibility=credibility_score(db, candidate),
+                             found=match.found,
+                             snippet=match.snippet or None, status="CAPTURED")
         db.add(row)
         captured.append(row)
     criteria.last_run_at = now
@@ -170,7 +409,7 @@ def reach_out(db: Session, job: Jobs, now: Optional[datetime] = None, *, brain=N
     now = now or datetime.utcnow()
     if not settings.JOB_AUTO_OUTREACH:
         return 0
-    if is_thunder_paused(db):
+    if is_thunder_paused(db, job.tenant_id):
         logger.info(f"[JobSearch] {job.jobID}: Thunder is paused; captured matches wait")
         return 0
     waiting = (db.query(JobSearchMatch).filter(JobSearchMatch.job_id == job.jobID, JobSearchMatch.status == "CAPTURED")
@@ -247,6 +486,7 @@ def criteria_view(db: Session, job: Jobs) -> Dict:
         counts[status] = counts.get(status, 0) + 1
     editor = db.get(Users, criteria.edited_by) if criteria.edited_by else None
     return {"job_id": job.jobID, "query": criteria.boolean_query, "generated_query": criteria.generated_query,
+            "structure": criteria.structure,
             "edited": criteria.edited_by is not None, "edited_by_name": editor.UserName if editor else None,
             "edited_at": criteria.edited_at, "last_run_at": criteria.last_run_at,
             "matches": {"captured": counts["CAPTURED"], "contacted": counts["CONTACTED"], "skipped": counts["SKIPPED"],
@@ -257,9 +497,16 @@ def matches_view(db: Session, job: Jobs, limit: int = 200) -> List[Dict]:
     rows = (db.query(JobSearchMatch, Candidate).join(Candidate, Candidate.candidateID == JobSearchMatch.candidate_id)
             .filter(JobSearchMatch.job_id == job.jobID)
             .order_by(JobSearchMatch.score.desc(), JobSearchMatch.id).limit(min(max(limit, 1), 500)).all())
+    # matches captured before credibility was scored get it now, once, from the profile as it stands
+    for m, c in rows:
+        if m.credibility is None:
+            m.credibility = credibility_score(db, c)
+    if any(m.credibility is not None for m, _ in rows):
+        db.flush()
     return [{"candidate_id": c.candidateID,
              "name": " ".join(p for p in (c.candidateFirstName, c.candidateLastName) if p) or c.candidateID,
              "title": c.candidateJobTitle, "location": c.candidateCurrentLocation,
              "experience_years": round(c.total_experience_months / 12, 1) if c.total_experience_months else None,
-             "score": m.score, "found": m.found or {}, "snippet": m.snippet, "status": m.status, "note": m.note,
+             "score": m.score, "credibility": m.credibility, "found": m.found or {}, "snippet": m.snippet,
+             "status": m.status, "note": m.note,
              "captured_at": m.created_at, "contacted_at": m.contacted_at} for m, c in rows]

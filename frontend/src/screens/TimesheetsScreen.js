@@ -28,6 +28,7 @@ import {
   closeWorkItem,
 } from "../services/api/timesheets";
 import { dayDate, dayName, todayIso, weekDays, weekRange, WORK_TYPE_STYLES } from "../utils/timesheetWeek";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const ANOMALY_LABELS = {
   WEEKEND: "Weekend hours",
@@ -627,6 +628,7 @@ function WorkItemsPanel() {
       setError(`Could not load the bench work items: ${err.message}`);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

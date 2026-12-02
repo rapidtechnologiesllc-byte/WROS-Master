@@ -15,6 +15,7 @@ import ReceiptCheck from "../components/ReceiptCheck";
 import ExpenseEventPicker from "../components/ExpenseEventPicker";
 import { expenseDates, expenseSubject } from "../utils/expenseAttribution";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const PURPOSES = [
   { label: "Current client", value: "CLIENT_CURRENT" },
@@ -526,6 +527,7 @@ export default function MyExpensesScreen() {
     const data = await listClients();
     setClients(data?.clients || []);
   }, []);
+  useSoftRefresh(loadClients);
 
   const load = useCallback(async () => {
     setLoading(true);

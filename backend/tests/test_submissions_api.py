@@ -17,7 +17,7 @@ from app.models.business_unit import BusinessUnit
 from app.models.candidate import Candidate
 from app.models.candidate_ownership import POOL_BU, CandidateOwnership
 from app.models.client import Client
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.role_template import Resource, RoleTemplate, RoleTemplatePermission
@@ -92,7 +92,7 @@ def world(db):
     acme = Client(tenant_id=1, company_name=f"Acme {_uid()}")
     db.add(acme)
     db.flush()
-    job = Demand(tenant_id=1, client_id=acme.id, job_title="Sr. Guidewire Developer", min_experience_years=5.0,
+    job = Jobs(tenant_id=1, client_id=acme.id, job_title="Sr. Guidewire Developer", min_experience_years=5.0,
                  work_location="REMOTE", status="OPEN")
     db.add(job)
     db.flush()
@@ -233,9 +233,9 @@ def test_view_only_role_cannot_submit_or_record_responses(client, world, db):
 
 def test_options_list_open_client_jobs_and_bench_employees_only(client, world, db):
     admin, acme, job, bench = world
-    closed = Demand(tenant_id=1, client_id=acme.id, job_title="Closed role", min_experience_years=5.0,
+    closed = Jobs(tenant_id=1, client_id=acme.id, job_title="Closed role", min_experience_years=5.0,
                     work_location="REMOTE", status="CANCELLED")
-    no_client = Demand(tenant_id=1, job_title="Internal role", min_experience_years=5.0,
+    no_client = Jobs(tenant_id=1, job_title="Internal role", min_experience_years=5.0,
                        work_location="REMOTE", status="OPEN")
     db.add_all([closed, no_client])
     fresh = _candidate(db, bgv=None)
@@ -256,7 +256,7 @@ def test_options_list_open_client_jobs_and_bench_employees_only(client, world, d
 
 def test_job_without_a_client_is_409_not_500(client, world, db):
     admin, _, _, bench = world
-    internal = Demand(tenant_id=1, job_title="Internal role", min_experience_years=5.0, work_location="REMOTE",
+    internal = Jobs(tenant_id=1, job_title="Internal role", min_experience_years=5.0, work_location="REMOTE",
                       status="OPEN")
     db.add(internal)
     db.commit()
@@ -284,9 +284,9 @@ def test_options_respect_tenant_and_business_unit_scope(client, world, db):
     unit = BusinessUnit(tenant_id=1, name=f"bu-{_uid()}", display_name="BU")
     db.add(unit)
     db.flush()
-    other_tenant_job = Demand(tenant_id=2, client_id=acme.id, job_title="Other tenant", min_experience_years=5.0,
+    other_tenant_job = Jobs(tenant_id=2, client_id=acme.id, job_title="Other tenant", min_experience_years=5.0,
                               work_location="REMOTE", status="OPEN")
-    bu_job = Demand(tenant_id=1, client_id=acme.id, job_title="BU job", min_experience_years=5.0,
+    bu_job = Jobs(tenant_id=1, client_id=acme.id, job_title="BU job", min_experience_years=5.0,
                     work_location="REMOTE", status="OPEN", business_unit_id=unit.id)
     db.add_all([other_tenant_job, bu_job])
     bu_candidate = _candidate(db, employee_status="BENCH")
@@ -309,7 +309,7 @@ def test_options_respect_tenant_and_business_unit_scope(client, world, db):
 # then are Core-certified and moved to Core. Both need Buddy graduated and no open escalation.
 
 def _job(db, client_, **kw):
-    job = Demand(tenant_id=1, client_id=client_.id, job_title=kw.pop("title", "Role"), min_experience_years=5.0,
+    job = Jobs(tenant_id=1, client_id=client_.id, job_title=kw.pop("title", "Role"), min_experience_years=5.0,
                  work_location="REMOTE", status="OPEN", **kw)
     db.add(job)
     db.flush()
@@ -410,7 +410,7 @@ def test_staff_aug_employee_can_be_moved_to_core_but_not_to_more_staff_aug(clien
 
 def test_job_minimum_experience_on_top_of_the_five_year_floor(client, world, db):
     admin, acme, _, bench = world  # 72 months
-    senior_job = Demand(tenant_id=1, client_id=acme.id, job_title="Architect", min_experience_years=8.0,
+    senior_job = Jobs(tenant_id=1, client_id=acme.id, job_title="Architect", min_experience_years=8.0,
                         work_location="REMOTE", status="OPEN")
     db.add(senior_job)
     db.commit()

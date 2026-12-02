@@ -128,6 +128,10 @@ _JOBS = (
     # PO_EXPIRY_ALERT_DAYS, so it is renewed before hours stop being invoiceable
     ScheduledJob("po_expiry_alerts", "app.services.work_order_service:run_po_expiry_alerts",
                  timedelta(days=1), timeout_s=120, daily_after_utc="06:00"),
+    # internal only: a SOW with under 20% of its hours left, or ending within 30 days, raises one ticket for the
+    # client's account owner and the partner (CEO 2026-12-01)
+    ScheduledJob("sow_alerts", "app.services.work_order_service:run_sow_alerts",
+                 timedelta(days=1), timeout_s=120, daily_after_utc="06:10"),
     # internal only: the asset ledger's daily checks (asset_service.run_asset_sweep) -- kit asked back
     # before a placement ends, a clearance for every leaver, overdue returns climbing from the holder to
     # their manager to their BU head, couriers chased, missing project kit raised with IT Admin

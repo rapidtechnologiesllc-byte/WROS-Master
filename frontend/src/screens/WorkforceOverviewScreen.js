@@ -8,6 +8,7 @@ import { Card, Button } from "../components/ui";
 import cx from "../utils/cx";
 import { getWorkforceFilters, getWorkforceOverview, groupPath, toSlug } from "../services/api/workforce";
 import { getCoreCertificationRequests } from "../services/api/coreCertification";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function CountTile({ to, count, label, description }) {
   return (
@@ -58,6 +59,7 @@ export default function WorkforceOverviewScreen() {
       setLoading(false);
     }
   }, [filterQuery]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

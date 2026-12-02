@@ -1,5 +1,5 @@
 // Candidate search/listing and selection screen.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Users, AlertCircle, CheckCircle, X, Linkedin } from "lucide-react";
 import {
   Button,
@@ -20,6 +20,7 @@ import { useNavigate } from "react-router-dom";
 import CandidateActionMenu from "../components/ui/CandidateActionMenu";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import { updateCandidateThunderEnabled } from "../services/api/candidates";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Account status of an archived candidate (backend: candidate_contact_policy.ARCHIVED_STATUS)
 const ARCHIVED_STATUS = "Inactive";
@@ -61,6 +62,7 @@ export default function CandidateSearch({
   const [linkedInOpen, setLinkedInOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const navigate = useNavigate();
+  const fetchedRef = useRef(false);
   const isAntTableRole =
     hasPermission("candidates", "view") ||
     hasPermission("candidates", "edit");
@@ -85,28 +87,41 @@ export default function CandidateSearch({
     }
   };
 
+  // Fresh from the server on every visit (and when the window regains focus), so a change made on a candidate's
+  // page (Thunder on/off, status) shows here without a reload
   useEffect(() => {
-    // Refresh the candidate list on mount
-    if (hasPermission("candidates", "edit")) {
-      fetchApprovalCandidates();
+    if (hasPermission("candidates", "view") || hasPermission("candidates", "edit")) {
+      fetchApprovalCandidates().catch(() => {});
     }
+    const onFocus = () => {
+      if (document.visibilityState === "visible") fetchApprovalCandidates({ silent: true }).catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, []);
 
-  const fetchApprovalCandidates = async () => {
+  // silent: a background refresh keeps the list on screen and shows no spinner
+  const fetchApprovalCandidates = async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       // Refresh all candidates to show newly created ones
       if (hasPermission("candidates", "view")) {
         const allData = await getAllCandidates().catch(e => { throw e; });
+        fetchedRef.current = true;
         setCandidateList(allData?.candidates || []);
       }
     } catch (err) {
       setScreenError(err?.message || "Failed to fetch candidates");
       throw err;
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
+  useSoftRefresh(() => fetchApprovalCandidates({ silent: true }));
 
   const refreshAllCandidates = async () => {
     try {
@@ -124,6 +139,8 @@ export default function CandidateSearch({
 
   useEffect(() => {
     // Normalize candidates from prop - ensure consistent field names
+    // The shell's cached copy: only until the server's list arrives, so it never overwrites a fresh list
+    if (fetchedRef.current) return;
     const normalizedCandidates = candidates?.map(c => ({
       ...c,
       candidate_name: c.candidate_name || c.name,

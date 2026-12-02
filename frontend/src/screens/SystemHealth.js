@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button, Card } from "../components/ui";
 import { apiRequest } from "../services/api/client";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const REFRESH_MS = 30000;
 
@@ -50,6 +51,7 @@ export default function SystemHealth() {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

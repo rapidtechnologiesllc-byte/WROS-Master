@@ -1,6 +1,7 @@
 import { apiFetch } from "../services/api/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
+import CandidateThunderSwitch from "../components/CandidateThunderSwitch";
 import { hasPermission, isBuLeader } from "../utils/permissionsRoleTemplate";
 import RoundWaiverModal from "../components/RoundWaiverModal";
 import ProfileTabEditable from "./tabs/ProfileTabEditable";
@@ -54,6 +55,7 @@ import { getAllOffers } from "../services/api/offerLetters";
 import { getCandidatePipeline } from "../services/api/hiringPipeline";
 import PreviousOfferModal from "./PreviousOfferModal";
 import { alertDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const initialScheduleForm = {
   roundName: "",
@@ -409,6 +411,12 @@ export default function CandidateDetailsScreen({
     };
     fetchStatus();
   }, [candidate?.id, updatedStatus, limitedMode]);
+
+  // every click and saved change: the pipeline status is re-read in the background (nothing is cleared)
+  useSoftRefresh(async () => {
+    if (limitedMode || !candidate?.id) return;
+    setStatusData(await getCandidateStatus(candidate.id));
+  });
 
   useEffect(() => {
     if (limitedMode || !candidate?.id) return;
@@ -947,6 +955,8 @@ ${jobDescription}
       if (!interviewId) {
         throw new Error("Interview created but interview ID was not returned");
       }
+      // The round is booked now: show it in the Interview tab before anything else can fail
+      setInterviewsVersion((n) => n + 1);
       // a screening call is not an interview: it moves a new candidate to Screening, never someone
       // already further along back
       const currentStage = statusData?.pipeline_status || "";
@@ -1057,7 +1067,7 @@ ${jobDescription}
         ? "Online interview scheduled"
         : "Face-to-face interview scheduled";
       if (inviteProblem) {
-        showNotice(`${booked}, but the invitation was not sent: ${inviteProblem}. Don't book it again: tell the candidate and the panel directly.`,
+        showNotice(`${booked}. The invitation email could not be sent (${inviteProblem}), so tell the candidate and the panel directly. Don't book it again.`,
           "error", 8000);
       } else {
         showNotice(`${booked} successfully`);
@@ -1212,6 +1222,8 @@ ${jobDescription}
   };
 
   const [historyVersion, setHistoryVersion] = useState(0);
+  // bumped when an interview is booked, so the Interview tab reloads even when it is already open
+  const [interviewsVersion, setInterviewsVersion] = useState(0);
   // Permanent deletes: CEO and super users only (the server enforces the same flag)
   const canDeleteRecords = useMemo(() => {
     try {
@@ -1387,6 +1399,7 @@ ${jobDescription}
                   {statusData?.pipeline_status && (
                     <StatusDropdown statusData={statusData} />
                   )}
+                  <CandidateThunderSwitch candidateId={candidate?.candidate_id ?? candidate?.id ?? candidate?._id} />
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-gray-500">
                   {candidate?.email ? (
@@ -1762,6 +1775,7 @@ ${jobDescription}
             )}
             {activeTab === "interview" && !limitedMode && (
               <InterviewsTab
+                key={interviewsVersion}
                 candidateId={candidate?.id}
                 onScheduleInterview={() => openScheduleModal("online")}
               />

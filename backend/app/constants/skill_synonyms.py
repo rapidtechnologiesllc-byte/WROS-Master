@@ -21,11 +21,13 @@ size -- see skill_extraction_service.normalize_skills().
 
 # Canonical name -> list of known synonyms (case-insensitive match).
 SKILL_SYNONYMS = {
-    "Guidewire": [
-        "GW", "GW PolicyCenter", "GWPC", "GW ClaimCenter", "GWCC",
-        "GW BillingCenter", "GWBC", "Guidewire PolicyCenter",
-        "Guidewire ClaimCenter", "Guidewire BillingCenter",
-    ],
+    "Guidewire": ["GW", "GW PolicyCenter", "GWPC"],
+    # Each Guidewire product is a skill of its own, searched as the family AND the product, so a BillingCenter job
+    # never matches a ClaimCenter developer (CEO 2026-12-02):
+    #   ("Guidewire" OR "GW" OR "GW PolicyCenter" OR "GWPC") AND ("GW BillingCenter" OR "GW BC" OR "BillingCenter" OR ...)
+    "Guidewire BillingCenter": ["GW BillingCenter", "GW BC", "BillingCenter", "Billing Center"],
+    "Guidewire PolicyCenter": ["GW PolicyCenter", "GWPC", "PolicyCenter", "Policy Center"],
+    "Guidewire ClaimCenter": ["GW ClaimCenter", "GWCC", "ClaimCenter", "Claim Center"],
     # Spring Boot/Spring Framework kept here per the spec's own literal
     # worked example, which also flags this exact ambiguity ("Spring
     # Boot is a framework built on Java -- discuss with BA whether to
@@ -42,6 +44,14 @@ SKILL_SYNONYMS = {
     ".NET": ["DotNet", ".NET Core", "ASP.NET"],
     "JavaScript": ["JS", "ECMAScript", "Node.js", "NodeJS"],
 }
+
+# A product skill and the family it belongs to: its search is the family's names AND the product's names.
+PRODUCT_FAMILIES = {
+    "Guidewire BillingCenter": "Guidewire",
+    "Guidewire PolicyCenter": "Guidewire",
+    "Guidewire ClaimCenter": "Guidewire",
+}
+
 
 def _build_reverse_index():
     index = {}

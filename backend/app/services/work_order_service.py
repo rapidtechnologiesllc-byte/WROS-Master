@@ -11,7 +11,7 @@ Unlike Opportunity (revenue estimate), WorkOrder is revenue authority:
 - Named resource (the specific candidate/employee placed)
 - Invoicing contact (bill-to address)
 
-Linkage: Demand → Candidate → Employee → WorkOrder → Project → Revenue
+Linkage: Jobs → Candidate → Employee → WorkOrder → Project → Revenue
 """
 import logging
 from datetime import date, datetime
@@ -20,7 +20,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.work_order import WorkOrder
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.client import Client
 from app.models.employee import Employee
 from app.models.project import Project
@@ -47,6 +47,9 @@ def create_work_order(
     invoicing_contact_email: Optional[str] = None,
     invoicing_contact_name: Optional[str] = None,
     status: str = "ACTIVE",
+    sow_end_date: Optional[date] = None,
+    sow_hours_total: Optional[int] = None,
+    sow_hours_opening: Optional[int] = None,
 ) -> WorkOrder:
     """
     Create a new Work Order.
@@ -54,7 +57,7 @@ def create_work_order(
     Args:
         tenant_id: Tenant ID (scoped access)
         po_number: Client-assigned PO number (one PO may cover several placements, so it is not unique)
-        demand_id: Link to Demand (DIRECT or Opportunity-sourced)
+        demand_id: Link to Jobs (DIRECT or Opportunity-sourced)
         client_id: Bill-to Client
         billing_rate_usd_cents: Billing rate to client (USD cents)
         start_date: Work start date
@@ -78,9 +81,12 @@ def create_work_order(
         raise WorkOrderValidationError("The client's PO number is required.")
 
     # Validate demand exists
-    demand = db.query(Demand).filter(Demand.id == demand_id, Demand.tenant_id == tenant_id).first()
+    # Jobs was merged into Jobs (migration 10): the work order's demand_id is a jobs.jobID
+    from app.models.user import Jobs
+    demand = db.query(Jobs).filter(Jobs.jobID == demand_id, Jobs.tenant_id == tenant_id,
+                                   Jobs.is_deleted.is_(False)).first()
     if not demand:
-        raise WorkOrderValidationError(f"Demand {demand_id} not found in tenant {tenant_id}")
+        raise WorkOrderValidationError(f"Job {demand_id} not found in tenant {tenant_id}")
 
     # Validate client exists
     client = db.query(Client).filter(Client.id == client_id, Client.tenant_id == tenant_id).first()
@@ -124,6 +130,9 @@ def create_work_order(
         billing_rate_usd_cents=billing_rate_usd_cents,
         start_date=start_date,
         sow_reference=sow_reference,
+        sow_end_date=sow_end_date,
+        sow_hours_total=sow_hours_total,
+        sow_hours_used=sow_hours_opening or 0,
         employee_id=employee_id,
         project_id=project_id,
         pay_rate_usd_cents=pay_rate_usd_cents,
@@ -146,6 +155,9 @@ def update_work_order(
     invoicing_contact_email: Optional[str] = None,
     invoicing_contact_name: Optional[str] = None,
     status: Optional[str] = None,
+    sow_end_date: Optional[date] = None,
+    sow_hours_total: Optional[int] = None,
+    sow_hours_opening: Optional[int] = None,
 ) -> WorkOrder:
     """
     Update an existing Work Order.
@@ -164,6 +176,13 @@ def update_work_order(
         if pay_rate_usd_cents < 0:
             raise WorkOrderValidationError(f"Pay rate cannot be negative: {pay_rate_usd_cents}")
         work_order.pay_rate_usd_cents = pay_rate_usd_cents
+
+    if sow_end_date is not None:
+        work_order.sow_end_date = sow_end_date
+    if sow_hours_total is not None:
+        work_order.sow_hours_total = sow_hours_total
+    if sow_hours_opening is not None:
+        work_order.sow_hours_used = sow_hours_opening  # the opening balance (column kept as sow_hours_used)
 
     if end_date is not None:
         if end_date < work_order.start_date:
@@ -361,3 +380,78 @@ def set_placement_billing(db: Session, allocation, *, approver_email=_UNSET, wor
             allocation.work_order_id = work_order.id
     db.add(allocation)
     return allocation
+
+
+def sow_hours_booked(db: Session, wo: WorkOrder) -> float:
+    """Billable hours on approved timesheets booked against this PO (through the placement's allocation):
+    the same hours the invoices count (invoice_service.billable_hours_in)."""
+    from sqlalchemy import func
+
+    from app.models.employee_allocation import EmployeeAllocation
+    from app.models.timesheet import Timesheet
+
+    total = (db.query(func.coalesce(func.sum(Timesheet.billable_hours), 0))
+             .join(EmployeeAllocation, EmployeeAllocation.id == Timesheet.allocation_id)
+             .filter(EmployeeAllocation.work_order_id == wo.id, Timesheet.status == "APPROVED")
+             .scalar())
+    return float(total or 0)
+
+
+def sow_hours_used_total(db: Session, wo: WorkOrder) -> float:
+    """Hours used against the SOW: the opening balance (hours before tracking) + booked timesheet hours."""
+    return float(wo.sow_hours_used or 0) + sow_hours_booked(db, wo)
+
+
+def sow_remaining_pct(db: Session, wo: WorkOrder) -> Optional[int]:
+    if not wo.sow_hours_total:
+        return None
+    return max(int(wo.sow_hours_total) - int(sow_hours_used_total(db, wo)), 0) * 100 // int(wo.sow_hours_total)
+
+
+SOW_LOW_HOURS_PCT = 20  # a SOW with under this share of its hours left raises an alert
+SOW_ENDING_DAYS = 30  # a SOW ending within this many days raises an alert
+
+
+def run_sow_alerts(db: Session, today: Optional[date] = None) -> dict:
+    """Daily (scheduled job sow_alerts, internal only): an ACTIVE work order whose SOW has under 20% of its
+    hours left, or ends within 30 days, raises one SOW ticket for the client's account owner and the
+    partner of the business unit (the SOW_ALERT template). Skipped while that ticket is still open, so one
+    alert is in progress at a time per PO."""
+    from datetime import timedelta
+
+    from app.models.business_unit import BusinessUnit  # noqa: F401 -- partner lookup happens in ticket_automation
+    from app.models.task import Task
+    from app.models.user import Jobs
+    from app.services.ticket_automation import on_event
+
+    today = today or date.today()
+    raised = skipped = 0
+    for wo in db.query(WorkOrder).filter(WorkOrder.status == "ACTIVE").all():
+        remaining_pct = None
+        if wo.sow_hours_total:
+            used = sow_hours_used_total(db, wo)
+            remaining_pct = max(wo.sow_hours_total - used, 0) * 100 // wo.sow_hours_total
+        low_hours = remaining_pct is not None and remaining_pct < SOW_LOW_HOURS_PCT
+        ending = wo.sow_end_date is not None and wo.sow_end_date <= today + timedelta(days=SOW_ENDING_DAYS)
+        if not (low_hours or ending):
+            continue
+        open_alert = db.query(Task.id).filter(
+            Task.tenant_id == wo.tenant_id, Task.task_type == "TICKET",
+            Task.status.notin_(("COMPLETED", "CANCELLED")), Task.title.like(f"SOW alert: %PO {wo.po_number}%"),
+        ).first()
+        if open_alert is not None:
+            skipped += 1
+            continue
+        client = db.query(Client).filter(Client.id == wo.client_id).first()
+        job = db.query(Jobs).filter(Jobs.jobID == wo.demand_id).first()
+        reason = ("SOW hours below 20%" if low_hours and not ending else
+                  "SOW ending within 30 days" if ending and not low_hours else
+                  "SOW hours below 20% and SOW ending soon")
+        on_event(db, "SOW_LOW", tenant_id=wo.tenant_id, raised_by_user_id=None, job=job, client=client,
+                 values={"employee_name": client.company_name if client else wo.po_number, "client": client.company_name if client else "",
+                         "po_number": wo.po_number, "sow_reference": wo.sow_reference or "",
+                         "sow_end_date": str(wo.sow_end_date or ""), "hours_total": wo.sow_hours_total,
+                         "hours_used": sow_hours_used_total(db, wo), "hours_remaining_pct": remaining_pct, "alert": reason})
+        raised += 1
+    logger.info(f"[SOW] alerts raised {raised}, already open {skipped}")
+    return {"raised": raised, "skipped": skipped}

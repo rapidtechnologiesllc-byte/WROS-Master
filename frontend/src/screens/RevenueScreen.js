@@ -17,6 +17,7 @@ import {
   resolveReconciliationAlert,
   getClientRevenueDashboard,
 } from "../services/api/revenue";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function ScanLeakageForm({ onScanned }) {
   const [projectId, setProjectId] = useState("");
@@ -297,6 +298,7 @@ export default function RevenueScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

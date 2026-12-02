@@ -13,6 +13,7 @@ import AllocationEditModal from "../components/AllocationEditModal";
 import { marginLabel } from "../components/AllocationMargin";
 import { getAllocations, getRenewals, updateRenewal } from "../services/api/allocations";
 import { searchUsers } from "../services/api/users";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_OPTIONS = [
   { value: "NOT_STARTED", label: "Not started" },
@@ -73,6 +74,7 @@ export default function RenewalsScreen() {
       setLoading(false);
     }
   }, [days]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

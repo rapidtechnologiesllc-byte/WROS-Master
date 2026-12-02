@@ -12,6 +12,7 @@ import {
   resetTestChat,
 } from "../services/api/thunder";
 import { confirmDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 export default function ThunderChatScreen() {
   const [messages, setMessages] = useState([]);
@@ -33,6 +34,7 @@ export default function ThunderChatScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

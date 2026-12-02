@@ -2,7 +2,7 @@
 S-256/HRMS-0506 (canonical -- content-matched against `Requirements/
 S-171_HRMS-0506.docx`; that filename's own "S-171" label is the same
 class of ID drift already documented elsewhere in this codebase, e.g.
-BenchPeriod's docstring) -- Resource Demand Planning / Future Demand vs
+BenchPeriod's docstring) -- Resource Jobs Planning / Future Jobs vs
 Bench Forecast.
 
 Turns resource management from reactive to proactive: (1) which
@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 
@@ -98,7 +98,7 @@ def get_skill_gap_analysis(
     doc's own definition, not reinterpreted.
 
     business_unit_id, when given, filters the DEMAND side only
-    (Demand.assigned_bu_id is real) -- bench supply stays org-wide.
+    (Jobs.assigned_bu_id is real) -- bench supply stays org-wide.
     Neither Employee nor BenchPoolEntry carries a business_unit_id
     anywhere in this codebase (the exact gap the BlitzenX Operating
     Model entry in this file flags: "confirm employees are BU-scoped...
@@ -121,11 +121,11 @@ def get_skill_gap_analysis(
         for skill in entry["skills"]:
             expiring_skill_counts[skill] = expiring_skill_counts.get(skill, 0) + 1
 
-    demand_query = db.query(Demand).filter(Demand.status.in_(("OPEN", "IN_PROGRESS")))
+    demand_query = db.query(Jobs).filter(Jobs.status.in_(("OPEN", "IN_PROGRESS")))
     if tenant_id is not None:
-        demand_query = demand_query.filter(Demand.tenant_id == tenant_id)
+        demand_query = demand_query.filter(Jobs.tenant_id == tenant_id)
     if business_unit_id is not None:
-        demand_query = demand_query.filter(Demand.assigned_bu_id == business_unit_id)
+        demand_query = demand_query.filter(Jobs.assigned_bu_id == business_unit_id)
     demand_skill_counts: Dict[str, int] = {}
     for demand in demand_query.all():
         for skill in _parse_skills(demand.required_skills):

@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from app.models.candidate import Candidate
 from app.models.consent import ConsentRecord
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.sourcing import SourcingAlert, SourcingSearchRun, StagedCandidate
 from app.models.user import Users
 from app.services.candidate_service import create_candidate, find_duplicate_candidate
@@ -68,7 +68,7 @@ def claim_alert(db: Session, alert_id: str) -> Optional[SourcingAlert]:
     db.flush()
     return db.query(SourcingAlert).filter(SourcingAlert.id == alert_id).first()
 
-def _generate_query(demand: Demand, *, llm_query_generator):
+def _generate_query(demand: Jobs, *, llm_query_generator):
     """Returns (boolean_query, alt_queries_json, rationale, estimated_volume, generation_failed)."""
     if llm_query_generator is None:
         return None, None, None, None, True
@@ -93,7 +93,7 @@ def _generate_query(demand: Demand, *, llm_query_generator):
 def process_sourcing_alert(
     db: Session,
     alert: SourcingAlert,
-    demand: Demand,
+    demand: Jobs,
     *,
     llm_query_generator: Optional[Callable[[dict], dict]] = None,
     search_executor: Optional[Callable[[str], List[dict]]] = None,

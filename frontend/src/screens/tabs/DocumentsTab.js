@@ -9,6 +9,7 @@ import { sendPlainEmail } from "../../services/api/email";
 import { getHrCandidateFullDetails } from "../../services/api/candidateSelfService";
 import ActivityTimeline from "../../components/timeline/ActivityTimeline";
 import FileUploadPanel from "../../components/timeline/FileUploadPanel";
+import { useSoftRefresh } from "../../utils/softRefresh";
 
 const DOCUMENT_LABELS = {
   pan: "PAN Card",
@@ -41,6 +42,9 @@ export default function DocumentsTab({
   const [candidateFullDetails, setCandidateFullDetails] = useState(null);
   const [candidateDetailsLoading, setCandidateDetailsLoading] = useState(false);
   const noticeTimerRef = useRef(null);
+  // the parent's callback is read through a ref, so a new callback each render does not reload the documents
+  const onDocumentsUpdateRef = useRef(onDocumentsUpdate);
+  onDocumentsUpdateRef.current = onDocumentsUpdate;
 
   const activeDocument = useMemo(() => {
     if (!selectedDoc) return null;
@@ -70,12 +74,13 @@ export default function DocumentsTab({
     }, 4000);
   }, []);
 
+  // stable: the current preview URL is read from the state update, so the preview effect does not re-run on it
   const clearPreviewUrl = useCallback(() => {
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-      setPreviewUrl("");
-    }
-  }, [previewUrl]);
+    setPreviewUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return "";
+    });
+  }, []);
 
   const closeRejectModal = () => {
     setRejectDoc(null);
@@ -88,8 +93,8 @@ export default function DocumentsTab({
       setLoading(true);
       const data = await getCandidateDocuments(candidateId);
       const rows = Array.isArray(data?.documents) ? data.documents : [];
-      if (onDocumentsUpdate) {
-        onDocumentsUpdate(data);
+      if (onDocumentsUpdateRef.current) {
+        onDocumentsUpdateRef.current(data);
       }
       setDocuments(rows);
       if (rows.length && !selectedDoc) {
@@ -103,6 +108,7 @@ export default function DocumentsTab({
       setLoading(false);
     }
   }, [candidateId, selectedDoc, showNotice]);
+  useSoftRefresh(fetchDocuments);
 
   const fetchCandidateFullDetails = useCallback(async () => {
     if (!candidateId) return;
@@ -152,7 +158,7 @@ export default function DocumentsTab({
       }
     };
     loadGroupedPreview();
-  }, [activeDocument?.id, hasGroupedFiles]);
+  }, [activeDocument?.id, hasGroupedFiles, clearPreviewUrl, showNotice]);
 
   const handleSelectDocument = async (doc) => {
     if (!doc) return;
@@ -525,7 +531,7 @@ function DocumentDetailsPanel({
   onNext,
 }) {
   const [zoomLevel, setZoomLevel] = useState(100);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [, setIsFullscreen] = useState(false);
   const viewerRef = useRef(null);
   const isVerified = Boolean(doc?.is_verified);
   const isImageFile = /\.(jpg|jpeg|png|webp)$/i.test(

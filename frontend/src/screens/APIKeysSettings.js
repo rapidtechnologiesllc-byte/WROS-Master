@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, Lock, Cloud } from 'lucide-react';
 import { apiRequest } from '../services/api/client';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const PROVIDERS = [
   { value: 'azure', label: 'Azure', icon: '☁️', color: '#0078D4', provider: 'Azure Graph' },
@@ -61,7 +62,7 @@ const CredentialInput = ({ label, value, onChange, isSecret = false, fieldKey = 
 
 export default function APIKeysSettings() {
   const [activeTab, setActiveTab] = useState('azure');
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showSecrets, setShowSecrets] = useState({});
   const [pageError, setPageError] = useState(null);
@@ -109,6 +110,7 @@ export default function APIKeysSettings() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadConfigurations);
 
   const testProvider = async (provider) => {
     try {

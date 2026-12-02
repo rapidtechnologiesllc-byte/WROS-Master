@@ -52,6 +52,7 @@ from app.core.logging import logger
 from app.services.message_queue_service import MessageQueueService
 from app.models.client import Client
 from app.models.project import (
+    ProjectBudgetAlert,
     BILLING_TYPES,
     CORE_CURRENCIES,
     PROJECT_BUSINESS_TYPES,
@@ -109,6 +110,7 @@ def _to_item(project: Project, manager_names: Optional[dict] = None) -> ProjectI
         end_client=project.end_client, client_partner=project.client_partner,
         business_type=project.business_type,
         allow_weekend_billing=project.allow_weekend_billing, is_billable=project.is_billable,
+        fixed_bid_amount_usd_cents=project.fixed_bid_amount_usd_cents,
         start_date=project.start_date, end_date=project.end_date,
         manager_user_id=project.manager_user_id,
         manager_name=(manager_names or {}).get(project.manager_user_id),
@@ -501,3 +503,62 @@ def expected_revenue(
     project = _get_project_or_404(db, project_id, current_user)
     result = calculate_project_expected_revenue(db, project)
     return ExpectedRevenueResponse(**result)
+
+
+@router.get(
+    "/{project_id}/budget",
+    summary="Fixed-bid budget: the bid, the cost so far (labour + approved expenses) and the alert level",
+    dependencies=[Depends(require_resource_permission("projects", "view"))]
+)
+def project_budget(
+    project_id: str,
+    db: Session = Depends(get_db),
+    current_user: Users = Depends(get_current_internal_user),
+):
+    from app.services import project_budget_service as budget
+    from app.services.action_emails.projects import notify_budget_alert
+
+    project = _get_project_or_404(db, project_id, current_user)
+    summary = budget.budget_summary(db, project)
+    raised = budget.raise_budget_alerts(db, project)
+    db.commit()
+    for alert in raised:
+        notify_budget_alert(db, project, alert, actor=current_user)
+    summary["alerts"] = [_alert_item(a) for a in db.query(ProjectBudgetAlert).filter(
+        ProjectBudgetAlert.project_id == project.id).order_by(ProjectBudgetAlert.level).all()]
+    return summary
+
+
+def _alert_item(alert: ProjectBudgetAlert) -> dict:
+    return {"id": alert.id, "level": alert.level, "status": alert.status, "cost_usd_cents": alert.cost_usd_cents,
+            "bid_usd_cents": alert.bid_usd_cents, "escalated_to_ceo": alert.escalated_to_ceo,
+            "bu_head_decision": alert.bu_head_decision, "partner_decision": alert.partner_decision,
+            "bu_head_user_id": alert.bu_head_user_id, "partner_user_id": alert.partner_user_id,
+            "created_at": alert.created_at.isoformat() if alert.created_at else None}
+
+
+@router.post(
+    "/{project_id}/budget-alerts/{alert_id}/decide",
+    summary="The BU Head or the partner approves or rejects continuing past a budget alert",
+    dependencies=[Depends(require_resource_permission("projects", "edit"))]
+)
+def decide_budget_alert(
+    project_id: str,
+    alert_id: str,
+    body: dict,
+    db: Session = Depends(get_db),
+    current_user: Users = Depends(get_current_internal_user),
+):
+    from app.services import project_budget_service as budget
+
+    project = _get_project_or_404(db, project_id, current_user)
+    alert = db.get(ProjectBudgetAlert, alert_id)
+    if alert is None or alert.project_id != project.id:
+        raise HTTPException(status_code=404, detail="Budget alert not found.")
+    try:
+        budget.decide_alert(db, alert, user=current_user, decision=str(body.get("decision", "")).upper())
+    except budget.ProjectBudgetError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.commit()
+    return _alert_item(alert)

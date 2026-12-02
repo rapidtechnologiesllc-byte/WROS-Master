@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 import logging
 
 from app.models.candidate import Candidate
-from app.models.demand import Demand
+from app.models.user import Jobs
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class CandidateScoringService:
         Args:
             db: Database session
             candidate_id: Candidate ID
-            demand_id: Demand (job) ID
+            demand_id: Jobs (job) ID
             tenant_id: Tenant ID for multi-tenancy
 
         Returns:
@@ -58,13 +58,13 @@ class CandidateScoringService:
             if not candidate:
                 raise ValueError(f"Candidate {candidate_id} not found in tenant {tenant_id}")
 
-            demand = db.query(Demand).filter(
-                Demand.id == demand_id,
-                Demand.tenant_id == tenant_id
+            demand = db.query(Jobs).filter(
+                Jobs.id == demand_id,
+                Jobs.tenant_id == tenant_id
             ).first()
 
             if not demand:
-                raise ValueError(f"Demand {demand_id} not found in tenant {tenant_id}")
+                raise ValueError(f"Jobs {demand_id} not found in tenant {tenant_id}")
 
             # Calculate component scores
             skills_score = self._calculate_skills_match(candidate, demand)
@@ -136,7 +136,7 @@ class CandidateScoringService:
 
         Args:
             db: Database session
-            demand_id: Demand (job) ID
+            demand_id: Jobs (job) ID
             tenant_id: Tenant ID for multi-tenancy
             limit: Maximum number of candidates to return (default 50)
 
@@ -148,13 +148,13 @@ class CandidateScoringService:
         """
         try:
             # Verify demand exists
-            demand = db.query(Demand).filter(
-                Demand.id == demand_id,
-                Demand.tenant_id == tenant_id
+            demand = db.query(Jobs).filter(
+                Jobs.id == demand_id,
+                Jobs.tenant_id == tenant_id
             ).first()
 
             if not demand:
-                raise ValueError(f"Demand {demand_id} not found in tenant {tenant_id}")
+                raise ValueError(f"Jobs {demand_id} not found in tenant {tenant_id}")
 
             # Get all candidates in tenant (in real system, could filter by status, etc.)
             candidates = db.query(Candidate).filter(
@@ -213,7 +213,7 @@ class CandidateScoringService:
 
         Args:
             db: Database session
-            demand_id: Demand (job) ID
+            demand_id: Jobs (job) ID
             tenant_id: Tenant ID for multi-tenancy
 
         Returns:
@@ -224,13 +224,13 @@ class CandidateScoringService:
         """
         try:
             # Verify demand exists
-            demand = db.query(Demand).filter(
-                Demand.id == demand_id,
-                Demand.tenant_id == tenant_id
+            demand = db.query(Jobs).filter(
+                Jobs.id == demand_id,
+                Jobs.tenant_id == tenant_id
             ).first()
 
             if not demand:
-                raise ValueError(f"Demand {demand_id} not found in tenant {tenant_id}")
+                raise ValueError(f"Jobs {demand_id} not found in tenant {tenant_id}")
 
             # Get all candidates
             candidates = db.query(Candidate).filter(
@@ -296,7 +296,7 @@ class CandidateScoringService:
 
     # ============ Component Scoring Methods ============
 
-    def _calculate_skills_match(self, candidate: Candidate, demand: Demand) -> int:
+    def _calculate_skills_match(self, candidate: Candidate, demand: Jobs) -> int:
         """
         Calculate skills match score (0-100).
 
@@ -334,7 +334,7 @@ class CandidateScoringService:
             logger.warning(f"Error calculating skills match: {e}")
             return 0
 
-    def _calculate_experience_match(self, candidate: Candidate, demand: Demand) -> int:
+    def _calculate_experience_match(self, candidate: Candidate, demand: Jobs) -> int:
         """
         Calculate experience level match score (0-100).
 
@@ -372,7 +372,7 @@ class CandidateScoringService:
             logger.warning(f"Error calculating experience match: {e}")
             return 0
 
-    def _calculate_location_match(self, candidate: Candidate, demand: Demand) -> int:
+    def _calculate_location_match(self, candidate: Candidate, demand: Jobs) -> int:
         """
         Calculate location match score (0-100).
 

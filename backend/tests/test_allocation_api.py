@@ -67,7 +67,7 @@ def test_create_allocation_bills_the_jobs_client(api, world):
 
 @pytest.mark.parametrize("field, detail", [
     ("employee_id", "Employee not found."),
-    ("demand_id", "Demand not found."),
+    ("demand_id", "Job not found."),
     ("project_id", "Project not found."),
 ])
 def test_unknown_employee_job_or_project_is_404(api, world, field, detail):

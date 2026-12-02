@@ -89,7 +89,7 @@ def _skills_list(raw, employee_id: str = None):
 def _allocation_summaries(db: Session, employee_ids) -> dict:
     """{employee_id: [ACTIVE allocation summaries]} in three queries for any number of people."""
     from app.models.client import Client
-    from app.models.demand import Demand
+    from app.models.user import Jobs
     from app.models.employee_allocation import EmployeeAllocation
 
     ids = list(employee_ids)
@@ -98,7 +98,7 @@ def _allocation_summaries(db: Session, employee_ids) -> dict:
     rows = db.query(EmployeeAllocation).filter(EmployeeAllocation.employee_id.in_(ids),
                                                EmployeeAllocation.status == "ACTIVE").all()
     clients = {c.id: c.company_name for c in db.query(Client).filter(Client.id.in_({r.client_id for r in rows}))} if rows else {}
-    jobs = {j.jobID: j.jobTitle for j in db.query(Demand).filter(Demand.jobID.in_({r.demand_id for r in rows}))} if rows else {}
+    jobs = {j.jobID: j.jobTitle for j in db.query(Jobs).filter(Jobs.jobID.in_({r.demand_id for r in rows}))} if rows else {}
     out = {}
     for r in rows:
         out.setdefault(r.employee_id, []).append({
@@ -965,6 +965,10 @@ def change_employee_employment(
         raise HTTPException(status_code=409, detail=str(exc))
     db.commit()
     db.refresh(employee)
+    if body.action == "START_NOTICE":  # exit: the offboarding ticket opens when notice is given
+        from app.services.ticket_automation import on_event
+        on_event(db, "EXIT_STARTED", tenant_id=employee.tenant_id, raised_by_user_id=current_user.UserID,
+                 employee=employee, values={"last_working_day": str(employee.exit_date or "")})
     logger.info(f"[Employees] {employee.id} employment change {body.action} by {current_user.UserID}")
     from app.services.action_emails.employees import notify_employment_changed
 
@@ -1255,6 +1259,11 @@ def mark_bench(
     mark_employee_on_bench(db, employee, reason=body.reason)
     sync_billing_classification(db, employee)
     db.commit()
+    from datetime import date as _date
+
+    from app.services.ticket_automation import on_event
+    on_event(db, "BENCHED", tenant_id=employee.tenant_id, raised_by_user_id=current_user.UserID, employee=employee,
+             values={"bench_since": str(_date.today())})
     db.refresh(employee)
     from app.services.action_emails.employees import notify_marked_bench
 

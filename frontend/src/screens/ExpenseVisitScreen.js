@@ -16,6 +16,7 @@ import { expenseDates } from "../utils/expenseAttribution";
 import {
   CATEGORIES, LogExpenseForm, PURPOSE_LABELS, TRAVEL_TYPES, expenseStatus, formatUsdCents, visitStatus,
 } from "./MyExpensesScreen";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const centsText = (cents) => (cents == null ? "" : (cents / 100).toFixed(2));
 
@@ -117,6 +118,7 @@ export default function ExpenseVisitScreen() {
     const data = await listClients();
     setClients(data?.clients || []);
   }, []);
+  useSoftRefresh(loadClients);
 
   const load = useCallback(async () => {
     try {

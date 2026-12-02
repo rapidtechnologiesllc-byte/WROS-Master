@@ -4,6 +4,7 @@ import { Card, Button } from "../components/ui";
 import { useNavigate } from "react-router-dom";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import { getMyReferrals } from "../services/api/referrals";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const STATUS_COLORS = {
   PENDING: "bg-yellow-100 text-yellow-800",
@@ -67,6 +68,7 @@ export default function MyReferralsScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadMyReferrals);
 
   const handleReferCandidate = () => {
     if (!hasPermission("candidates", "create")) {

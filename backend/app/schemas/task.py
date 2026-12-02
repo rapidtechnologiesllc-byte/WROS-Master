@@ -49,6 +49,7 @@ class TaskResponse(BaseModel):
     created_at: Optional[datetime]
     # Lets My Tasks open the record a task is about (candidate profile, its interview tab)
     candidate_id: Optional[str] = None
+    employee_id: Optional[str] = None
     interview_id: Optional[int] = None
     # Doing this is what closes the task (My Tasks shows it instead of Log update and Mark complete)
     system_action: Optional[str] = None
@@ -60,6 +61,8 @@ class TaskResponse(BaseModel):
     related_kind: Optional[str] = None
     related_name: Optional[str] = None
     related_link: Optional[str] = None
+    # Who the task is with (My Tasks "Assigned to")
+    assigned_to_name: Optional[str] = None
 
     class Config:
         from_attributes = True

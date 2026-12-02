@@ -305,6 +305,16 @@ class OfferManagementService:
 
         db.commit()
 
+        # Onboarding ticket for the prospect, after the acceptance is committed (CEO 2026-12-01)
+        from app.models.user import Jobs
+        from app.services.ticket_automation import on_event
+
+        job = db.query(Jobs).filter(Jobs.jobID == offer.job_id).first()
+        name = " ".join(p for p in (candidate.candidateFirstName, candidate.candidateLastName) if p) if candidate else None
+        on_event(db, "OFFER_ACCEPTED", tenant_id=tenant_id, raised_by_user_id=offer.created_by_user_id, job=job,
+                 candidate_id=candidate_id, candidate_name=name,
+                 values={"start_date": str(offer.expected_start_date or ""), "position": offer.position_title})
+
         return {
             "status": "success",
             "offer_id": offer_id,

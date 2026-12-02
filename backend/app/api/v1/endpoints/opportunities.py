@@ -1,6 +1,6 @@
 """
 S-236/HRMS-0207 (Create Opportunity), S-237/HRMS-0208 (Pipeline Kanban),
-S-239/HRMS-0210 (Role Demand from Opportunity), S-240/HRMS-0211
+S-239/HRMS-0210 (Role Jobs from Opportunity), S-240/HRMS-0211
 (Revenue Potential rollup).
 
 Each route checks the opportunities permission it needs (view / create / edit; the

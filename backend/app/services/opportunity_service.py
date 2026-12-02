@@ -24,7 +24,7 @@ from typing import Iterable, List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.client import Client
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.opportunity import OPPORTUNITY_STAGES, STAGE_TRANSITIONS, Opportunity
 from app.models.project import Project
 from app.services.demand_service import create_demand
@@ -136,7 +136,7 @@ NO_JOB_MESSAGE = ("Add the role this opportunity needs first: every opportunity 
 
 def job_count(db: Session, opportunity_id: str) -> int:
     """How many jobs this opportunity has (CEO 2026-11-09: every opportunity has at least one)."""
-    return db.query(Demand).filter(Demand.opportunity_id == opportunity_id, Demand.is_deleted.isnot(True)).count()
+    return db.query(Jobs).filter(Jobs.opportunity_id == opportunity_id, Jobs.is_deleted.isnot(True)).count()
 
 
 def transition_stage(
@@ -176,7 +176,7 @@ def transition_stage(
                 "its people and its revenue belong to that business unit.")
 
         # jobs opened while the client was still a prospect take its business unit now
-        for job in db.query(Demand).filter(Demand.opportunity_id == opportunity.id, Demand.business_unit_id.is_(None)).all():
+        for job in db.query(Jobs).filter(Jobs.opportunity_id == opportunity.id, Jobs.business_unit_id.is_(None)).all():
             job.business_unit_id = client.business_unit_id
 
     opportunity.stage = new_stage
@@ -219,15 +219,15 @@ def calculate_pipeline_coverage_ratio(total_pipeline_value_usd_cents: int, reven
         return None
     return total_pipeline_value_usd_cents / revenue_target_usd_cents
 
-def calculate_revenue_potential(demand: Demand) -> Optional[int]:
+def calculate_revenue_potential(demand: Jobs) -> Optional[int]:
     """HRMS-0211: bill_rate * duration * quantity, quantity mapping to
-    Demand.headcount. Returns None when the inputs aren't all present
+    Jobs.headcount. Returns None when the inputs aren't all present
     yet rather than silently treating a missing value as zero."""
     if demand.billing_rate_usd_cents is None or demand.duration_hours is None:
         return None
     return demand.billing_rate_usd_cents * demand.duration_hours * demand.headcount
 
-def recalculate_revenue_potential(demand: Demand) -> Demand:
+def recalculate_revenue_potential(demand: Jobs) -> Jobs:
     """HRMS-0211 BR-0211-01: never a stale one-time snapshot -- call
     this after any write to billing_rate_usd_cents, duration_hours, or
     headcount."""
@@ -247,7 +247,7 @@ def create_role_demand_from_opportunity(
     duration_hours: int,
     billing_rate_usd_cents: int,
     changed_by: Optional[str] = None,
-) -> Demand:
+) -> Jobs:
     """
     HRMS-0210 BR-0210-01: opportunity-originated demands use the exact
     same `demands` table and creation path (app.services.demand_service.
@@ -255,7 +255,7 @@ def create_role_demand_from_opportunity(
     tag, not a parallel schema or a bypassed creation path. `quantity`
     maps to the existing `headcount` field rather than a new column,
     and creating one demand row (not `quantity` duplicate rows) matches
-    Demand's own existing headcount/positions_filled model.
+    Jobs's own existing headcount/positions_filled model.
     """
     from app.models.opportunity import WON_STAGES
     from app.models.project import Project
@@ -297,5 +297,5 @@ def get_opportunity_revenue_rollup(db: Session, opportunity: Opportunity) -> int
     """Sum of revenue_potential_usd_cents across every demand linked to
     this opportunity -- shown alongside the opportunity's own directly-
     entered revenue_value_usd_cents for comparison (HRMS-0211)."""
-    demands: List[Demand] = db.query(Demand).filter(Demand.opportunity_id == opportunity.id).all()
+    demands: List[Jobs] = db.query(Jobs).filter(Jobs.opportunity_id == opportunity.id).all()
     return sum(d.revenue_potential_usd_cents or 0 for d in demands)

@@ -3,6 +3,7 @@ import { apiFetch } from "../services/api/client";
 import { useEffect, useState } from "react";
 import { Plus, Trash2, CheckCircle2, Clock, X } from "lucide-react";
 import { Card, Button } from "../components/ui";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 // Catalog levels and Guidewire levels come from GET /admin/certifications/options.
 
@@ -71,6 +72,7 @@ export default function CertificationManagementScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(loadCertifications);
 
   const loadEmployees = async () => {
     try {

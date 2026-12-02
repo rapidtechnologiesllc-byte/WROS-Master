@@ -206,6 +206,9 @@ def _initialize_default_handlers():
         # 2. flash_recruiter → Finds candidates & queues outreach
         MessageHandlerRegistry.register("job_created_flash", JobCreationFlashHandler.process)
         MessageHandlerRegistry.register("flash_recruiter", FlashRecruiterHandler.process)
+        # Flash: the job's boolean search and matches, the moment it opens (then Thunder reaches out)
+        from app.services.message_handlers.job_search_handler import JobSearchOnOpenHandler
+        MessageHandlerRegistry.register("job_search_on_open", JobSearchOnOpenHandler.process)
 
         MessageHandlerRegistry.register("job_status_changed", handle_job_status_changed)
         MessageHandlerRegistry.register("source_candidates_for_job", handle_source_candidates_for_job)  # Skill matching + cascade detection

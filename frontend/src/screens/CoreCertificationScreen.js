@@ -10,6 +10,7 @@ import { Card, Button } from "../components/ui";
 import cx from "../utils/cx";
 import { closeCoreCertification, getCoreCertificationRequests } from "../services/api/coreCertification";
 import { FLASH_WORKFLOW_DONE_EVENT } from "../services/api/flash";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function PendingRow({ request, onChanged }) {
   const navigate = useNavigate();
@@ -98,6 +99,7 @@ export default function CoreCertificationScreen() {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

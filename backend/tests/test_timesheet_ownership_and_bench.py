@@ -9,7 +9,7 @@ from datetime import date, timedelta
 import pytest
 
 from app.models.bench_work_item import BenchWorkItem
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.invoice import Invoice, InvoiceLineItem
 from app.models.task import Task
@@ -29,7 +29,7 @@ def worker(db, org):
     """An allocated employee with a login, placed at a Staff Aug client since six weeks ago."""
     login = _user(db, org.role, "Worker")
     employee = _employee(db, org, login=login.UserID)
-    job = Demand(tenant_id=1, client_id=org.staff_aug.id, job_title="Guidewire Dev", work_location="REMOTE",
+    job = Jobs(tenant_id=1, client_id=org.staff_aug.id, job_title="Guidewire Dev", work_location="REMOTE",
                  status="OPEN")
     db.add(job)
     db.flush()

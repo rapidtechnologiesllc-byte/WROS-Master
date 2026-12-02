@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Table, Button, Modal, Form, Card, Space, Tag, Empty, Spin, message } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { apiRequest } from '../services/api/client';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 
 const AdminAgentConfig = () => {
@@ -34,6 +35,7 @@ const AdminAgentConfig = () => {
       setLoading(false);
     }
   };
+  useSoftRefresh(fetchAgents);
 
   const handleShowModal = (agent = null) => {
     if (agent) {

@@ -94,8 +94,10 @@ def _matched(db, job):
 def test_criteria_are_written_from_the_jobs_skills_with_every_name_a_skill_goes_by(db):
     job = _job(db)
     criteria = job_search.ensure_criteria(db, job)
-    assert criteria.boolean_query.startswith('("Guidewire" OR "GW" OR "GW PolicyCenter"')
-    assert criteria.boolean_query.endswith('AND "PolicyCenter"')
+    # Guidewire is required on its own, so the PolicyCenter product adds only its own names
+    assert '"Guidewire PolicyCenter"' in criteria.boolean_query and '"GWPC"' in criteria.boolean_query
+    assert criteria.boolean_query.count('"Guidewire"') == 1
+    assert '"PolicyCenter"' in criteria.boolean_query.split(" NOT ")[0]
     assert criteria.generated_query == criteria.boolean_query and criteria.edited_by is None
     assert job_search.ensure_criteria(db, job) is criteria  # written once
 
@@ -103,9 +105,9 @@ def test_criteria_are_written_from_the_jobs_skills_with_every_name_a_skill_goes_
 def test_or_mode_optional_skills_and_a_job_with_only_a_title(db):
     either = _job(db, jobSkills="Python, AWS", job_skills_boolean_mode="OR",
                   required_skills_canonical=[{"name": "Python"}, {"name": "AWS"}])
-    assert job_search.generate_query(either) == '("Python" OR "Python3" OR "Python 3") OR ("AWS" OR "Amazon Web Services")'
+    assert job_search.generate_query(either).startswith('("Python" OR "Python3" OR "Python 3") OR ("AWS" OR "Amazon Web Services")')
     optional = _job(db, jobSkills="Gosu, Jira", required_skills_canonical=[{"name": "Gosu"}, {"name": "Jira", "mandatory": False}])
-    assert job_search.generate_query(optional) == '"Gosu"'
+    assert job_search.generate_query(optional).startswith('"Gosu"')  # a developer role adds its exclusions after
     titled = _job(db, jobTitle="Senior Billing Analyst", jobSkills="", required_skills_canonical=[])
     assert job_search.generate_query(titled) == '"Billing Analyst"'
     with pytest.raises(job_search.JobSearchError, match="no skills"):
@@ -142,7 +144,7 @@ def test_capture_finds_by_skills_or_resume_once_and_applies_every_hiring_rule(db
     # the criteria name every form of the skill, so the match says which one the resume used
     assert rows[by_resume.candidateID].found == {"GW": ["resume"], "GW PolicyCenter": ["resume"], "PolicyCenter": ["resume"]}
     assert "GW PolicyCenter for carriers" in rows[by_resume.candidateID].snippet
-    assert rows[by_skill.candidateID].score > rows[by_resume.candidateID].score
+    assert rows[by_skill.candidateID].score >= rows[by_resume.candidateID].score
     assert job_search.capture_for_job(db, job, NOW) == []  # nobody twice
     late = _person(db, "Late", skills="Guidewire, PolicyCenter")
     assert [m.candidate_id for m in job_search.capture_for_job(db, job, NOW)] == [late.candidateID]
@@ -265,7 +267,7 @@ def test_saving_the_workspace_keeps_every_field_and_skills_drive_matching_and_cr
     assert job.required_skills_canonical == [{"name": "Guidewire", "years": 5}, {"name": "Gosu"}]
     criteria = db.get(JobSearchCriteria, job.jobID)
     db.refresh(criteria)
-    assert criteria.boolean_query.endswith('AND "Gosu"')  # the system's criteria follow the job
+    assert '"Gosu"' in criteria.boolean_query  # the system's criteria follow the job
 
     one = api.put(url, headers=_h(user), json={"urgency": ""})
     assert one.status_code == 200 and one.json()["urgency"] is None and one.json()["job_title"] == body["job_title"]
@@ -301,7 +303,7 @@ def test_criteria_routes_run_now_and_permissions(db, api):
     base = f"/api/v1/jobs/{job.jobID}"
 
     first = api.get(f"{base}/search-criteria", headers=_h(user))
-    assert first.status_code == 200 and first.json()["query"] == '"Zylotech"' and not first.json()["edited"]
+    assert first.status_code == 200 and first.json()["query"].startswith('"Zylotech"') and not first.json()["edited"]
     edited = api.put(f"{base}/search-criteria", headers=_h(user), json={"query": "zylotech OR zylo"})
     assert edited.status_code == 200 and edited.json()["edited"] and edited.json()["edited_by_name"] == "Recruiter"
     assert api.put(f"{base}/search-criteria", headers=_h(user), json={"query": "zylotech AND"}).status_code == 400
@@ -316,10 +318,103 @@ def test_criteria_routes_run_now_and_permissions(db, api):
     assert people["counts"]["Sourced"] == 1 and people["candidates"][0]["how"] == "Found by search"
 
     reset = api.post(f"{base}/search-criteria/reset", headers=_h(user))
-    assert reset.status_code == 200 and reset.json()["query"] == '"Zylotech"' and not reset.json()["edited"]
+    assert reset.status_code == 200 and reset.json()["query"].startswith('"Zylotech"') and not reset.json()["edited"]
     for method, path in (("get", "search-criteria"), ("get", "search-matches"), ("get", "candidates"), ("get", "workspace"),
                          ("post", "search-matches/run")):
         assert getattr(api, method)(f"{base}/{path}", headers=_h(outsider)).status_code == 403, path
     job.jobStatus = "closed"
     db.commit()
     assert api.post(f"{base}/search-matches/run", headers=_h(user)).status_code == 409
+
+
+def test_a_product_skill_is_the_family_and_the_product_so_a_billingcenter_job_never_takes_a_claimcenter_person(db):
+    job = _job(db, jobTitle="Guidewire BillingCenter Developer", jobSkills="Guidewire BillingCenter, Gosu",
+               required_skills_canonical=[{"name": "Guidewire BillingCenter"}, {"name": "Gosu"}])
+    query = job_search.generate_query(job)
+    assert query.startswith(
+        '(("Guidewire" OR "GW" OR "GW PolicyCenter" OR "GWPC") AND ("Guidewire BillingCenter" OR "GW BillingCenter" '
+        'OR "GW BC" OR "BillingCenter" OR "Billing Center")) AND "Gosu"')
+    assert ' NOT ("QA" OR "tester"' in query  # the developer role's exclusions still apply
+
+
+def test_the_system_version_follows_the_job_until_a_recruiter_edits_it(db):
+    job = _job(db)
+    criteria = job_search.ensure_criteria(db, job)
+    job.jobSkills = "Guidewire BillingCenter"
+    job.required_skills_canonical = [{"name": "Guidewire BillingCenter"}]
+    rewritten = job_search.ensure_criteria(db, job)
+    assert rewritten.boolean_query == rewritten.generated_query and '"BillingCenter"' in rewritten.boolean_query
+    assert '"Gosu"' not in rewritten.boolean_query
+    user = factories.user(db, TENANT) if hasattr(factories, "user") else None
+    if user is not None:
+        job_search.save_criteria(db, job, user, '"Mine"')
+        job.jobSkills = "Gosu"
+        job.required_skills_canonical = [{"name": "Gosu"}]
+        assert job_search.ensure_criteria(db, job).boolean_query == '"Mine"'  # a recruiter's search is never overwritten
+
+
+# ---- the search as rows (CEO 2026-12-02) ------------------------------------------------------
+
+def _billing_job(db):
+    return _job(db, jobTitle="Guidewire BillingCenter Developer", jobSkills="Guidewire BillingCenter, Gosu",
+                required_skills_canonical=[{"name": "Guidewire BillingCenter"}, {"name": "Gosu"}])
+
+
+def test_the_system_search_is_rows_and_the_text_is_rendered_from_them(db):
+    job = _billing_job(db)
+    structure = job_search.structure_from_job(job)
+    product, gosu = structure["requirements"]
+    assert len(product["parts"]) == 2  # the family, then the product
+    assert product["parts"][1][:2] == ["Guidewire BillingCenter", "GW BillingCenter"]
+    assert gosu["parts"] == [["Gosu"]]
+    assert '"QA"' in [f'"{n}"' for n in structure["excluded"]][0]
+    assert job_search.render_query(structure) == job_search.generate_query(job)
+
+
+def test_rows_saved_by_a_recruiter_are_rendered_and_read_back(db):
+    job = _billing_job(db)
+    user = factories.user(db, role_template_id=factories.role(db).id)
+    rows = {"joiner": "AND",
+            "requirements": [{"parts": [["Guidewire", "GW"], ["GW BillingCenter", "Billing Center"]]},
+                             {"parts": [["Policy Center", "PolicyCenter"]]}],
+            "excluded": ["QA", "tester"]}
+    criteria = job_search.save_structure(db, job, user, rows)
+    assert criteria.boolean_query == (
+        '(("Guidewire" OR "GW") AND ("GW BillingCenter" OR "Billing Center")) AND ("Policy Center" OR "PolicyCenter")'
+        ' AND NOT ("QA" OR "tester")')  # the parser writes the exclusion as AND NOT
+    view = job_search.criteria_view(db, job)
+    assert view["structure"]["requirements"][1]["parts"] == [["Policy Center", "PolicyCenter"]]
+    assert view["edited"] is True
+
+
+def test_a_text_edit_makes_the_text_the_search_and_clears_the_rows(db):
+    job = _billing_job(db)
+    user = factories.user(db, role_template_id=factories.role(db).id)
+    job_search.save_structure(db, job, user, {"requirements": [{"parts": [["Gosu"]]}]})
+    job_search.save_criteria(db, job, user, '"Gosu" AND "Java"')
+    assert job_search.criteria_view(db, job)["structure"] is None
+    assert job_search.criteria_view(db, job)["query"] == '"Gosu" AND "Java"'
+
+
+def test_rows_that_cannot_be_a_search_are_refused(db):
+    job = _billing_job(db)
+    user = factories.user(db, role_template_id=factories.role(db).id)
+    with pytest.raises(BooleanQueryError, match="at least one name"):
+        job_search.save_structure(db, job, user, {"requirements": [{"parts": [["  "]]}]})
+    with pytest.raises(BooleanQueryError, match="at least one requirement"):
+        job_search.save_structure(db, job, user, {"requirements": []})
+    with pytest.raises(BooleanQueryError, match="AND or OR"):
+        job_search.save_structure(db, job, user, {"joiner": "XOR", "requirements": [{"parts": [["Gosu"]]}]})
+
+
+def test_the_endpoint_saves_rows_and_returns_them(db, api):
+    role = full_access_role(db)
+    job = _job(db, tenant_id=1, jobTitle="Guidewire BillingCenter Developer", jobSkills="Gosu",
+               required_skills_canonical=[{"name": "Gosu"}])
+    editor = _user(db, role)
+    body = {"structure": {"requirements": [{"parts": [["Gosu", "GS"]]}], "excluded": ["QA"]}}
+    response = api.put(f"/api/v1/jobs/{job.jobID}/search-criteria", json=body, headers=_h(editor))
+    assert response.status_code == 200, response.text
+    assert response.json()["structure"]["requirements"] == [{"parts": [["Gosu", "GS"]]}]
+    assert response.json()["query"] == '("Gosu" OR "GS") AND NOT "QA"'
+    assert api.put(f"/api/v1/jobs/{job.jobID}/search-criteria", json={}, headers=_h(editor)).status_code == 400

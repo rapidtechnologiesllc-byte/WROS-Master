@@ -10,6 +10,7 @@ import {
   searchCandidates,
 } from "../services/api/jobSearch";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const when = (value) => (value ? new Date(value).toLocaleString() : "never");
 
@@ -28,6 +29,7 @@ function SynonymLibrary() {
       setError(`Couldn't load the synonyms: ${err.message}`);
     }
   }, []);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

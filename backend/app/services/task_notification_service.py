@@ -51,12 +51,17 @@ def _queue(db: Session, task: Task, kind: str, subject: str, opening: str) -> bo
     if len(description) > DESCRIPTION_PREVIEW_CHARS:
         description = description[:DESCRIPTION_PREVIEW_CHARS].rstrip() + "..."
     due_key = f"{task.due_date:%Y%m%dT%H%M}" if task.due_date else "none"
-    return queue_staff_email(
+    queued = queue_staff_email(
         assignee, key=f"task-{kind}-{task.id}-{assignee.UserID}-{due_key}",
         subject=subject, link_path=task_path(task), link_label="Open the task",
         paragraphs=[opening, f"Priority: {task.priority.capitalize()}. {_due_text(task)}.", description or None],
         sender_user_id=task.created_by_user_id,  # from the task's creator, in their Outlook when connected
     )
+    if queued:  # the task's trail: what we sent, to whom, and that it is on its way
+        from app.services.task_communication_service import record
+        record(db, task, direction="OUT", channel="EMAIL", counterpart=assignee.UserEmail, subject=subject,
+               summary=opening, status="QUEUED", actor_user_id=task.created_by_user_id)
+    return queued
 
 
 def notify_task_assigned(db: Session, task: Task, *, kind: str = "assigned") -> bool:

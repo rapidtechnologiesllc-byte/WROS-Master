@@ -14,7 +14,7 @@ from app.core.security import create_access_token
 from app.models.business_unit import BusinessUnit, BusinessUnitLocationHead
 from app.models.client import Client
 from app.models.core_certification import CoreCertificationRequest
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.employee_escalation import EmployeeEscalation
@@ -97,7 +97,7 @@ def _employee(db, org, *, buddy="GRADUATED", manager=None, login=None):
 
 def _billable(db, employee, client, days, *, start=TODAY - timedelta(days=200), status="APPROVED"):
     """`days` weekday billable entries from `start`, on one allocation at `client`."""
-    job = Demand(tenant_id=1, client_id=client.id, job_title="Role", work_location="REMOTE", status="OPEN")
+    job = Jobs(tenant_id=1, client_id=client.id, job_title="Role", work_location="REMOTE", status="OPEN")
     db.add(job)
     db.flush()
     allocation = EmployeeAllocation(tenant_id=1, employee_id=employee.id, demand_id=job.id, client_id=client.id,
@@ -319,8 +319,8 @@ def test_a_direct_pull_conflict_is_a_task_for_the_bu_head_and_closes_when_decide
     e = _employee(db, org)
     e.core_certified = True
     allocation = _billable(db, e, org.staff_aug, 1)
-    db.get(Demand, allocation.demand_id).delivery_engine = "SPECIALITY"
-    wanted = Demand(tenant_id=1, client_id=org.core.id, job_title="Direct architect", work_location="REMOTE",
+    db.get(Jobs, allocation.demand_id).delivery_engine = "SPECIALITY"
+    wanted = Jobs(tenant_id=1, client_id=org.core.id, job_title="Direct architect", work_location="REMOTE",
                     status="OPEN", delivery_engine="CORE")
     db.add(wanted)
     db.flush()

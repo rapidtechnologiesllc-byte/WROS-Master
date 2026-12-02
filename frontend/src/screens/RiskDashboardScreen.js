@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { X, AlertTriangle, CheckCircle } from "lucide-react";
 import { addCandidateToInterventionQueue, getRiskDashboard } from "../services/api/riskDashboard";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const RISK_LEVELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 const STAGES = ["ENGAGED", "QUALIFYING", "SCREENED", "INTERVIEW", "OFFER", "PREBOARDING"];
@@ -91,6 +92,7 @@ export default function RiskDashboardScreen() {
       }
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

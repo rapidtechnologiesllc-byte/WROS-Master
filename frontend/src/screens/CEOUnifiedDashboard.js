@@ -10,6 +10,7 @@ import { getAllCandidates } from "../services/api/candidates";
 import { getAllJobs } from "../services/api/jobs";
 import { getCEOFYProgress, getCEOFYSummary, setFYStartMonth, setFYTarget } from "../services/api/agents";
 import FYProgressPanel from "../components/FYProgressPanel";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const formatUsdCents = (cents) =>
   cents == null
@@ -326,6 +327,7 @@ export default function CEOUnifiedDashboard() {
     setFyData(progress);
     setFySummary(summary);
   };
+  useSoftRefresh(refreshFY);
 
   const handleSaveTarget = async (metricKey, target) => {
     await setFYTarget(metricKey, target, fyData?.fy_year);

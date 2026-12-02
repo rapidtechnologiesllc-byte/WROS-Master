@@ -41,6 +41,7 @@ import {
 import { apiRequest } from "../services/api/client";
 import { expenseSubject } from "../utils/expenseAttribution";
 import ConferenceCostCard from "../components/ConferenceCostCard";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const INCENTIVE_TYPES = [
   { label: "Revenue Share", value: "REVENUE_SHARE" },
@@ -81,6 +82,7 @@ export default function FinanceOperationsScreen() {
       setError(`Could not load cost rates: ${err.message}`);
     }
   }, []);
+  useSoftRefresh(loadRates);
   useEffect(() => {
     loadRates();
   }, [loadRates]);

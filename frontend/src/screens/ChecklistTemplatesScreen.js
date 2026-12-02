@@ -1,6 +1,6 @@
 // HR: manage checklist templates and template items (backend /checklist/hr/templates).
 import { useCallback, useEffect, useState } from "react";
-import { ListChecks, Plus, Trash2, AlertCircle, CheckCircle, X } from "lucide-react";
+import { ListChecks, Plus, Trash2, X } from "lucide-react";
 import { Button, Card, Input, Select } from "../components/ui";
 import {
   addChecklistTemplateItem,
@@ -18,6 +18,7 @@ import { AssignButton, ContentDiv } from "../styles/ChecklistTemplate";
 import { sendPlainEmail } from "../services/api/email";
 import { getEmailBodyHTML } from "../utils/preboardingEmailTemplate";
 import { confirmDialog } from "../utils/dialogs";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const emptyItemForm = () => ({
   title: "",
@@ -92,6 +93,7 @@ export default function ChecklistTemplatesScreen() {
       setLoading(false);
     }
   }, []);
+  useSoftRefresh(loadList);
 
   useEffect(() => {
     loadList();
@@ -243,7 +245,7 @@ export default function ChecklistTemplatesScreen() {
         candidateId: selectedCandidate,
         templateId: parseInt(selectedTemplate),
       };
-      const [emailRes, checklistRes] = await Promise.all([
+      const [, checklistRes] = await Promise.all([
         sendPlainEmail({
           toEmail: selectedCandidateData?.candidate_email,
           subject: "Pre-Onboarding Task",

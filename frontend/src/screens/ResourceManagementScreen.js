@@ -17,6 +17,7 @@ import {
   rejectRecommendation,
   getMatchingBenchResources,
 } from "../services/api/resourceManagement";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function MatchBenchResourcesCard() {
   const [demandId, setDemandId] = useState("");
@@ -135,6 +136,7 @@ export default function ResourceManagementScreen() {
       setLoading(false);
     }
   };
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

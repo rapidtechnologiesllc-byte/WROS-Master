@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../services/api/client';
 import '../styles/MessageQueueMonitorEnhanced.css';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 
 const MessageQueueMonitorEnhanced = () => {
@@ -44,6 +45,7 @@ const MessageQueueMonitorEnhanced = () => {
       setLoading(false);
     }
   };
+  useSoftRefresh(fetchQueueData);
 
   const fetchHealthMetrics = async () => {
     try {

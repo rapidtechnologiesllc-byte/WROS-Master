@@ -1,6 +1,6 @@
 """
 Proves HRMS-0711 (Client Submission Pipeline) and HRMS-0706 (Interview
-Panel Assignment) -- the piece connecting Demand -> Candidate ->
+Panel Assignment) -- the piece connecting Jobs -> Candidate ->
 Employee.
 
 Covers the hard-block compliance gates this session decided to build
@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 from app.models.background_verification import BackgroundVerification
 from app.models.tenant import Tenant
 from app.models.client import Client
-from app.models.demand import Demand, DemandHistory
+from app.models.user import Jobs
+from app.models.demand import DemandHistory
 from app.models.candidate import Candidate
 from app.models.employee import Employee
 from app.models.user import Users
@@ -75,7 +76,7 @@ def base_fixtures(db_session):
     db_session.add(client)
     db_session.commit()
 
-    demand = Demand(
+    demand = Jobs(
         tenant_id=tenant.id, client_id=client.id, job_title="Sr. Guidewire Developer",
         required_skills="[\"Guidewire\"]", min_experience_years=5.0,
         work_location="REMOTE", status="OPEN",

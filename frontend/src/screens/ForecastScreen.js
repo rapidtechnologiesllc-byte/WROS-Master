@@ -1,12 +1,13 @@
 // S-256/HRMS-0506 (canonical) Resource Demand Planning / Future Demand
 // vs Bench Forecast. Read-only reporting -- allocation end dates are
 // planning estimates, not contractual commitments (labeled as such).
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { TrendingUp, RefreshCw, Clock3 } from "lucide-react";
 import { Card, Button, Select } from "../components/ui";
 import cx from "../utils/cx";
 import { getExpiringAllocations, getSkillGapAnalysis } from "../services/api/resourceForecast";
 import { listBusinessUnits } from "../services/api/rbac";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 function ExpiryColumn({ title, tone, items }) {
   return (
@@ -50,7 +51,7 @@ export default function ForecastScreen() {
     ...businessUnits.map((bu) => ({ label: bu.name, value: bu.id })),
   ];
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -65,11 +66,12 @@ export default function ForecastScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [businessUnitId]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();
-  }, [businessUnitId]);
+  }, [load]);
 
   return (
     <div className="grid gap-4">

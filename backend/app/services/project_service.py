@@ -14,7 +14,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.opportunity import Opportunity
@@ -133,7 +133,7 @@ def create_project(
     db.add(project)
     return project
 
-EDITABLE_PROJECT_FIELDS = ("name", "start_date", "end_date", "billing_type", "manager_user_id")
+EDITABLE_PROJECT_FIELDS = ("name", "start_date", "end_date", "billing_type", "manager_user_id", "fixed_bid_amount_usd_cents")
 
 def update_project(db: Session, project: Project, changes: dict) -> Project:
     """Edit a project's name, dates, billing type and project manager. `changes` holds only the
@@ -152,6 +152,15 @@ def update_project(db: Session, project: Project, changes: dict) -> Project:
             raise ProjectValidationError("billing_type cannot be cleared.")
         _validate_billing_type(changes["billing_type"])
     _validate_dates(changes.get("start_date", project.start_date), changes.get("end_date", project.end_date))
+    # The fixed bid belongs to a fixed-bid project only: a T&M project has none, so switching one clears it
+    billing = changes.get("billing_type", project.billing_type)
+    if billing == "TIME_AND_MATERIALS" and "billing_type" in changes:
+        changes = {**changes, "fixed_bid_amount_usd_cents": None}
+    if changes.get("fixed_bid_amount_usd_cents") is not None:
+        if billing != "FIXED_BID":
+            raise ProjectValidationError("A fixed bid amount applies only to a FIXED_BID project.")
+        if changes["fixed_bid_amount_usd_cents"] <= 0:
+            raise ProjectValidationError("The fixed bid must be more than zero.")
     if "manager_user_id" in changes:
         _validate_manager(db, changes["manager_user_id"], project.tenant_id)
     for field, value in changes.items():
@@ -200,13 +209,13 @@ def complete_milestone(db: Session, milestone: ProjectMilestone, *, completion_d
 def get_unfilled_project_roles(db: Session, project: Project, *, now: Optional[date] = None) -> List[dict]:
     """
     HRMS-0805: cross-references each role demand linked to this project
-    (Demand.project_id) against actual active allocations for that
+    (Jobs.project_id) against actual active allocations for that
     demand+project. A demand is a gap whenever its headcount exceeds
     the number of currently-ACTIVE allocations against it. gap_status
     is always derived fresh, never stored (per the doc's own note).
     """
     now = now or date.today()
-    demands = db.query(Demand).filter(Demand.project_id == project.id).all()
+    demands = db.query(Jobs).filter(Jobs.project_id == project.id).all()
 
     gaps = []
     for demand in demands:

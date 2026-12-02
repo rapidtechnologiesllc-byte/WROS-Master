@@ -8,6 +8,7 @@ import { ArrowLeft, RefreshCw } from "lucide-react";
 import { Button, Card } from "../components/ui";
 import cx from "../utils/cx";
 import { getBench } from "../services/api/workforce";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const usd = (cents) => (cents == null ? "—" : `$${Math.round(cents / 100).toLocaleString()}`);
 const Th = ({ children, right }) => <th className={cx("px-3 py-2 text-xs font-semibold text-gray-700", right && "text-right")}>{children}</th>;
@@ -37,6 +38,7 @@ export default function BenchScreen() {
       setLoading(false);
     }
   }, [group, businessUnitId, functionId, companyId, location]);
+  useSoftRefresh(load);
 
   useEffect(() => {
     load();

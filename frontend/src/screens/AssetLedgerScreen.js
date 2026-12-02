@@ -11,6 +11,7 @@ import {
 import {
   getAsset, getAssetAlerts, getAssetOptions, listAssets, registerAsset, titleCase,
 } from "../services/api/assets";
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const SEVERITY_TONE = {
   HIGH: "border-rose-200 bg-rose-50 text-rose-800",
@@ -168,6 +169,7 @@ function AssetDetail({ assetId, options, onClose, onChanged }) {
       setError(err.message || "Could not load this item.");
     }
   }, [assetId]);
+  useSoftRefresh(load);
   useEffect(() => { load(); }, [load]);
 
   const done = (updated) => {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card, Tag, Button, Table, Spin, Alert, Row, Col, Statistic, Progress, Drawer, Empty, Badge } from 'antd';
 import { TrophyOutlined, StarOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { getAllAgentsMaturities, getAgentMaturityDashboard } from '../services/api/adminDashboard';
+import { useSoftRefresh } from "../utils/softRefresh";
 
 const AgentStateDashboard = () => {
   const [loadError, setLoadError] = useState(null);
@@ -53,6 +54,7 @@ const AgentStateDashboard = () => {
       setLoading(false);
     }
   };
+  useSoftRefresh(fetchAgentsDashboard);
 
   const fetchAgentDetail = async (agentName) => {
     try {

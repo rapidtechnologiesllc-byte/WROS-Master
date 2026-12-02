@@ -51,7 +51,7 @@ from sqlalchemy.orm import Session
 
 from app.core.llm_prompt_safety import build_safe_prompt
 from app.models.core_pull import CorePullEvent
-from app.models.demand import Demand
+from app.models.user import Jobs
 from app.models.employee import Employee
 from app.models.employee_allocation import EmployeeAllocation
 from app.models.resource_agent import BenchAllocationRecommendation
@@ -114,16 +114,16 @@ def skill_match_score(employee_skills_raw: Optional[str], demand_required_skills
 
 def find_open_demand_matches(
     db: Session, employee: Employee, *, min_score: float = SKILL_MATCH_THRESHOLD,
-) -> List[Tuple[Demand, float]]:
+) -> List[Tuple[Jobs, float]]:
     """Every OPEN/IN_PROGRESS demand this employee is skill-eligible for
     (per SKILL_MATCH_THRESHOLD) and staffing-eligible for (per
     is_staffing_eligible() -- buddy-program/core-certification gates),
     scored, tenant-scoped, highest match first."""
     candidate_demands = (
-        db.query(Demand)
+        db.query(Jobs)
         .filter(
-            Demand.tenant_id == employee.tenant_id,
-            Demand.status.in_(("OPEN", "IN_PROGRESS")),
+            Jobs.tenant_id == employee.tenant_id,
+            Jobs.status.in_(("OPEN", "IN_PROGRESS")),
         )
         .all()
     )
@@ -153,7 +153,7 @@ def find_open_demand_matches(
 # ---------------------------------------------------------------------------
 
 def match_bench_resources_to_demand(
-    db: Session, demand: Demand, *, top_n: int = 5, min_score: float = SKILL_MATCH_THRESHOLD,
+    db: Session, demand: Jobs, *, top_n: int = 5, min_score: float = SKILL_MATCH_THRESHOLD,
 ) -> List[Dict]:
     """Top `top_n` current bench employees for this demand, by skill
     match score, staffing-eligibility-filtered. Returns
@@ -181,12 +181,12 @@ def _speciality_deployed_core_certified_employees(db: Session, tenant_id: Option
     return (
         db.query(Employee)
         .join(EmployeeAllocation, EmployeeAllocation.employee_id == Employee.id)
-        .join(Demand, EmployeeAllocation.demand_id == Demand.id)
+        .join(Jobs, EmployeeAllocation.demand_id == Jobs.id)
         .filter(
             Employee.tenant_id == tenant_id,
             Employee.core_certified.is_(True),
             EmployeeAllocation.status == "ACTIVE",
-            Demand.delivery_engine == "SPECIALITY",
+            Jobs.delivery_engine == "SPECIALITY",
         )
         .distinct()
         .all()
@@ -204,11 +204,11 @@ def detect_core_pull_triggers(
     """
     triggered: List[CorePullEvent] = []
     core_demands = (
-        db.query(Demand)
+        db.query(Jobs)
         .filter(
-            Demand.tenant_id == tenant_id,
-            Demand.delivery_engine == "CORE",
-            Demand.status.in_(("OPEN", "IN_PROGRESS")),
+            Jobs.tenant_id == tenant_id,
+            Jobs.delivery_engine == "CORE",
+            Jobs.status.in_(("OPEN", "IN_PROGRESS")),
         )
         .all()
     )
@@ -243,7 +243,7 @@ def detect_core_pull_triggers(
 # Step 4 -- LLM ranking for non-conflicting (bench) matches, advisory only
 # ---------------------------------------------------------------------------
 
-def rank_bench_candidate(employee: Employee, matches: List[Tuple[Demand, float]]) -> List[Dict]:
+def rank_bench_candidate(employee: Employee, matches: List[Tuple[Jobs, float]]) -> List[Dict]:
     """
     LLM call, advisory only (BR-1105-02) -- never called for Direct-Pull
     detection, only for ranking a bench employee's non-conflicting
@@ -468,7 +468,7 @@ def approve_bench_recommendation(
         )
 
     employee = db.query(Employee).filter(Employee.id == recommendation.employee_id).first()
-    demand = db.query(Demand).filter(Demand.id == recommendation.demand_id).first()
+    demand = db.query(Jobs).filter(Jobs.id == recommendation.demand_id).first()
 
     allocation = allocate_employee_to_project(
         db, tenant_id=recommendation.tenant_id, employee=employee, demand=demand, changed_by=actor_user_id,

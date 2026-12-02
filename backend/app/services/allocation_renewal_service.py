@@ -14,7 +14,7 @@ never a name. effective_owner() reports which of these applied.
 The daily job (run_renewal_alerts) gives the owner one task when the end date is
 settings.RENEWAL_ALERT_DAYS (60/30/15) days away; never twice for the same allocation, term and
 threshold (AllocationRenewalAlert's unique key), and not at all once the renewal is EXTENDED or
-ROLLING_OFF. The task opens the allocation's row on Demand vs Bench > Renewals.
+ROLLING_OFF. The task opens the allocation's row on Jobs vs Bench > Renewals.
 """
 import logging
 from datetime import date, datetime, timedelta
@@ -72,7 +72,7 @@ def _account_manager(db: Session, client: Optional[Client]) -> Optional[str]:
 def effective_owner(db: Session, allocation: EmployeeAllocation, *, client: Optional[Client] = None,
                     employee: Optional[Employee] = None) -> Tuple[Optional[str], Optional[str]]:
     """(user id, source) -- source is SET, ACCOUNT_MANAGER, BU_HEAD or None when nobody resolves."""
-    from app.models.demand import Demand
+    from app.models.user import Jobs
     from app.services.bu_leadership import head_for_client, head_user_id
     from app.services.margin_guard_service import revenue_business_unit
 
@@ -83,7 +83,7 @@ def effective_owner(db: Session, allocation: EmployeeAllocation, *, client: Opti
     if manager:
         return manager, "ACCOUNT_MANAGER"
     employee = employee or db.query(Employee).filter(Employee.id == allocation.employee_id).first()
-    demand = db.query(Demand).filter(Demand.id == allocation.demand_id).first()
+    demand = db.query(Jobs).filter(Jobs.id == allocation.demand_id).first()
     bu_id = revenue_business_unit(db, client_id=allocation.client_id, demand=demand, employee=employee)
     head = head_for_client(db, bu_id, allocation.client_id) or head_user_id(
         db, bu_id, employee.company_id if employee is not None else None)
@@ -94,12 +94,12 @@ def effective_owner(db: Session, allocation: EmployeeAllocation, *, client: Opti
 
 def renewal_rows(db: Session, allocations: List[EmployeeAllocation], today: Optional[date] = None) -> List[Dict]:
     """The Renewals tab rows for these allocations."""
-    from app.models.demand import Demand
+    from app.models.user import Jobs
 
     today = today or date.today()
     employees = {e.id: e for e in db.query(Employee).filter(Employee.id.in_({a.employee_id for a in allocations}))}
     clients = {c.id: c for c in db.query(Client).filter(Client.id.in_({a.client_id for a in allocations}))}
-    jobs = {d.id: d for d in db.query(Demand).filter(Demand.id.in_({a.demand_id for a in allocations}))}
+    jobs = {d.id: d for d in db.query(Jobs).filter(Jobs.id.in_({a.demand_id for a in allocations}))}
     pending = {a for (a,) in db.query(AllocationChange.allocation_id).filter(
         AllocationChange.allocation_id.in_([a.id for a in allocations]),
         AllocationChange.status == "PENDING_APPROVAL")} if allocations else set()

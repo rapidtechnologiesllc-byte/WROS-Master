@@ -82,6 +82,7 @@ const PartnerHomeScreen = lazy(() => import("../screens/PartnerHomeScreen"));
 const CEOUnifiedDashboard = lazy(() => import("../screens/CEOUnifiedDashboard"));
 const CFOAgentScreen = lazy(() => import("../screens/CFOAgentScreen"));
 const EmployeeConversionScreen = lazy(() => import("../screens/EmployeeConversionScreen"));
+const TicketTemplatesAdminScreen = lazy(() => import("../screens/TicketTemplatesAdminScreen"));
 const ForcePasswordReset = lazy(() => import("../pages/ForcePasswordReset"));
 const BIExplorerScreen = lazy(() => import("../screens/BIExplorerScreen"));
 const BuHeadDashboardScreen = lazy(() => import("../screens/BuHeadDashboardScreen"));
@@ -676,6 +677,7 @@ function AuthenticatedApp() {
           <Route path="executive-signal" element={<ExecutiveSignalScreen />} />
           <Route path="admin/error-log" element={<Navigate to="/admin/system?view=errors" replace />} />
           <Route path="admin/agent-config" element={<Navigate to="/admin/system?view=ai&tab=agents" replace />} />
+          <Route path="admin/ticket-routing" element={<TicketTemplatesAdminScreen />} />
           <Route path="admin/users-access-control" element={<UsersAndAccessControl />} />
           <Route path="admin/users-access-control/:section" element={<UsersAndAccessControl />} />
           <Route path="admin/users-access-control/users/create" element={<UserFormPage />} />

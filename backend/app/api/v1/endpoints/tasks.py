@@ -22,7 +22,15 @@ GET  /tasks/{id}/updates       -- updates on this task (and the tasks it follows
 POST /tasks/{id}/updates       -- log what was done + next action (creates the follow-up task)
 GET  /tasks/{id}/comments      -- the task's comment thread (approval notes land here too)
 POST /tasks/{id}/comments      -- add a comment (assignee, creator, or anyone who may see the task)
+GET  /tasks/{id}               -- one task (the link in a task email opens it)
+POST /tasks/{id}/assign        -- hand the task or ticket to someone else
+GET  /tasks/{id}/email         -- the forwarded email behind the task and the choices for it
+GET  /tasks/{id}/email/targets -- candidates / jobs / employees to file it on
+POST /tasks/{id}/email/resolve -- do the chosen action and close the task
 """
+from datetime import datetime
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import or_
@@ -207,11 +215,27 @@ def _assignee_or_422(db: Session, user: Users, assigned_to_user_id: str) -> str:
     "/options",
     dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
 )
-def task_options():
-    """Choices for the New task form (single source: the model)."""
+def task_options(current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    """Choices for the New task / ticket forms (single source: the model, and the tenant's active
+    functions, which round-robin the work to one of their people)."""
+    from app.models.org_structure import Department
+
     label = lambda value: value.replace("_", " ").capitalize()  # noqa: E731
+    functions = db.query(Department).filter(Department.tenant_id == current_user.tenant_id,
+                                            Department.active.is_(True)).order_by(Department.name).all()
     return {"priorities": [{"value": v, "label": label(v)} for v in TASK_PRIORITIES],
-            "recurrences": [{"value": v, "label": label(v)} for v in TASK_RECURRENCES]}
+            "recurrences": [{"value": v, "label": label(v)} for v in TASK_RECURRENCES],
+            "functions": [{"value": d.id, "label": d.name} for d in functions]}
+
+
+def function_or_422(db: Session, user: Users, department_id: str) -> str:
+    """A function of the caller's own organisation that is still active."""
+    from app.models.org_structure import Department
+
+    if db.query(Department.id).filter(Department.id == department_id, Department.tenant_id == user.tenant_id,
+                                      Department.active.is_(True)).first() is None:
+        raise HTTPException(status_code=422, detail="Pick an active function of your organization")
+    return department_id
 
 
 @router.get(
@@ -239,6 +263,8 @@ def create_task_endpoint(
 ):
     if body.candidate_id:
         _visible_candidate_or_404(db, current_user, body.candidate_id)
+    if body.department_id:
+        function_or_422(db, current_user, body.department_id)
     assignee = _assignee_or_422(db, current_user, body.assigned_to_user_id) if body.assigned_to_user_id else (
         None if body.department_id else current_user.UserID)  # a department routes it; otherwise the creator
     try:
@@ -281,7 +307,15 @@ def complete(task_id: int, current_user: Users = Depends(get_current_internal_us
     task = _get_task_or_404(db, task_id, current_user)
     if task.system_action:
         raise HTTPException(status_code=409, detail="This task closes itself when the work it asks for is done.")
-    return complete_task(db, task)
+    if task.task_type == "TICKET" and db.query(Task.id).filter(
+            Task.parent_task_id == task.id, Task.status.notin_(("COMPLETED", "CANCELLED"))).first():
+        raise HTTPException(status_code=409, detail="This ticket closes itself when every task under it is done.")
+    from app.services.task_service import add_lifecycle_note
+    done = complete_task(db, task)
+    add_lifecycle_note(db, done, current_user.UserID,
+                       f"Completed by {current_user.UserName or current_user.UserEmail}")
+    db.commit()
+    return done
 
 
 
@@ -328,3 +362,230 @@ def add_task_comment(task_id: int, body: TaskCommentRequest, current_user: Users
     db.commit()
     db.refresh(comment)
     return _comment_dict(db, comment)
+
+
+@router.get(
+    "/assignees",
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
+)
+def assignable_people(q: str = "", current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    """Who a task can be given to: active people of the organisation, by name and email only. Its own
+    permission (My Tasks), so a role without user administration can still assign work."""
+    from sqlalchemy import or_ as _or
+
+    query = db.query(Users).filter(Users.tenant_id == current_user.tenant_id, Users.terminated_at.is_(None))
+    text = (q or "").strip()
+    if text:
+        like = f"%{text}%"
+        query = query.filter(_or(Users.UserName.ilike(like), Users.UserEmail.ilike(like)))
+    rows = query.order_by(Users.UserName, Users.UserEmail).limit(300).all()
+    return [{"user_id": u.UserID, "user_name": u.UserName, "user_email": u.UserEmail} for u in rows]
+
+
+@router.get(
+    "/{task_id:int}",
+    response_model=TaskResponse,
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
+)
+def get_task(task_id: int, current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    """One task, for the link in a task email: it opens even when the task is not on today's list
+    (a ticket due later, a completed one)."""
+    return annotate_related(db, [_get_task_or_404(db, task_id, current_user)])[0]
+
+
+class CommunicationRequest(BaseModel):
+    direction: str = Field(..., pattern="^(OUT|IN|NOTE)$")
+    channel: str = Field(..., pattern="^(EMAIL|CHAT|TEAMS|SMS|WHATSAPP|CALL|IN_PERSON)$")
+    counterpart: Optional[str] = Field(None, max_length=512)
+    subject: Optional[str] = Field(None, max_length=998)
+    summary: str = Field(..., min_length=1, max_length=4000)
+    occurred_at: Optional[datetime] = None
+
+
+@router.get(
+    "/{task_id}/communications",
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
+)
+def task_communications(task_id: int, current_user: Users = Depends(get_current_internal_user),
+                        db: Session = Depends(get_db)):
+    """Every email, chat, text, call and note about this task, oldest first (who sent or logged each)."""
+    from app.services.task_communication_service import timeline
+
+    return {"task_id": task_id, "items": timeline(db, _get_task_or_404(db, task_id, current_user))}
+
+
+@router.post(
+    "/{task_id}/communications",
+    status_code=201,
+    dependencies=[Depends(require_resource_permission("my-tasks", "create"))]
+)
+def log_communication(task_id: int, body: CommunicationRequest, current_user: Users = Depends(get_current_internal_user),
+                      db: Session = Depends(get_db)):
+    """Log a call, text, chat, Teams message or meeting that happened outside the system."""
+    from app.services.task_communication_service import record
+
+    task = _get_task_or_404(db, task_id, current_user)
+    try:
+        row = record(db, task, direction=body.direction, channel=body.channel, counterpart=body.counterpart,
+                     subject=body.subject, summary=body.summary, status="DONE", actor_user_id=current_user.UserID,
+                     occurred_at=body.occurred_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    db.commit()
+    return {"id": row.id, "status": "logged"}
+
+
+class TaskAssignRequest(BaseModel):
+    # A person, or a function (department_id): the function's round-robin picks one of its people
+    assigned_to_user_id: Optional[str] = Field(None, min_length=1)
+    department_id: Optional[str] = Field(None, min_length=1)
+    reason: Optional[str] = Field(None, max_length=2000)
+
+
+class TaskReasonRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+@router.post(
+    "/{task_id}/assign",
+    response_model=TaskResponse,
+    dependencies=[Depends(require_resource_permission("my-tasks", "create"))]
+)
+def assign_task(task_id: int, body: TaskAssignRequest, current_user: Users = Depends(get_current_internal_user),
+                db: Session = Depends(get_db)):
+    """Hand a task or ticket to someone else (its assignee, its creator or an org-level role may)."""
+    from app.services.task_notification_service import notify_task_assigned
+
+    from app.services.task_assignment_service import assign_task_round_robin
+    from app.services.task_service import add_lifecycle_note
+
+    task = _get_task_or_404(db, task_id, current_user)
+    if task.status in ("COMPLETED", "CANCELLED"):
+        raise HTTPException(status_code=409, detail="A finished or withdrawn task cannot be reassigned.")
+    if bool(body.assigned_to_user_id) == bool(body.department_id):
+        raise HTTPException(status_code=422, detail="Assign to one person or one function, not both or neither.")
+    previous = task.assigned_to_user_id or (f"the {task.department_id} function" if task.department_id else "nobody")
+    who = current_user.UserName or current_user.UserEmail
+    reason = f": {body.reason.strip()}" if body.reason and body.reason.strip() else ""
+
+    if body.department_id:
+        function_or_422(db, current_user, body.department_id)
+        task.department_id = body.department_id
+        task.assigned_to_user_id = None
+        db.add(task)
+        db.flush()
+        # Round-robin among the function's people, not back to the one who had it
+        assign_task_round_robin(db, task, exclude_user_id=previous if previous in ids_of_function(db, body.department_id) else None)
+        if task.assigned_to_user_id is None:
+            db.rollback()
+            raise HTTPException(status_code=422, detail="That function has no active people to take it.")
+        target = task.assigned_to_user_id
+        add_lifecycle_note(db, task, current_user.UserID,
+                           f"Reassigned from {previous} to the function, round-robin gave it to {target} by {who}{reason}")
+    else:
+        assignee = _assignee_or_422(db, current_user, body.assigned_to_user_id)
+        if assignee == task.assigned_to_user_id:
+            return annotate_related(db, [task])[0]
+        task.assigned_to_user_id = assignee
+        target = assignee
+        add_lifecycle_note(db, task, current_user.UserID, f"Reassigned from {previous} to {assignee} by {who}{reason}")
+    db.commit()
+    db.refresh(task)
+    if target != current_user.UserID:
+        notify_task_assigned(db, task, kind="reassigned")
+    return annotate_related(db, [task])[0]
+
+
+def ids_of_function(db: Session, department_id: str) -> set:
+    return {u.UserID for u in db.query(Users.UserID).filter(Users.department_id == department_id,
+                                                            Users.terminated_at.is_(None)).all()}
+
+
+@router.post(
+    "/{task_id}/withdraw",
+    response_model=TaskResponse,
+    dependencies=[Depends(require_resource_permission("my-tasks", "create"))]
+)
+def withdraw(task_id: int, body: TaskReasonRequest, current_user: Users = Depends(get_current_internal_user),
+             db: Session = Depends(get_db)):
+    """Take back a task or ticket raised in error or no longer needed; the reason is kept on it."""
+    from app.services.task_service import withdraw_task
+
+    task = _get_task_or_404(db, task_id, current_user)
+    try:
+        return annotate_related(db, [withdraw_task(db, task, actor_user_id=current_user.UserID,
+                                                   reason=body.reason.strip())])[0]
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post(
+    "/{task_id}/reopen",
+    response_model=TaskResponse,
+    dependencies=[Depends(require_resource_permission("my-tasks", "create"))]
+)
+def reopen(task_id: int, body: TaskReasonRequest, current_user: Users = Depends(get_current_internal_user),
+           db: Session = Depends(get_db)):
+    from app.services.task_service import reopen_task
+
+    task = _get_task_or_404(db, task_id, current_user)
+    try:
+        return annotate_related(db, [reopen_task(db, task, actor_user_id=current_user.UserID,
+                                                 reason=body.reason.strip())])[0]
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+class EmailResolveRequest(BaseModel):
+    action: str
+    target_id: Optional[str] = None
+    candidate: Optional[dict] = None  # corrected first_name / last_name / email / phone
+    ticket: Optional[dict] = None  # category, impact, urgency, title, description, assigned_to_user_id
+
+
+@router.get(
+    "/{task_id}/email",
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
+)
+def task_email(task_id: int, current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    """The forwarded email behind a task and what can be done with it (null when there is none)."""
+    from app.services.thunder_mail.forward_intake_actions import email_choices
+
+    return email_choices(db, _get_task_or_404(db, task_id, current_user), current_user)
+
+
+@router.get(
+    "/{task_id}/email/targets",
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
+)
+def task_email_targets(task_id: int, kind: str, q: str = "", current_user: Users = Depends(get_current_internal_user),
+                       db: Session = Depends(get_db)):
+    """Candidates, jobs or employees the caller can see, to file the email on."""
+    from app.services.thunder_mail.forward_intake_actions import search_targets
+
+    _get_task_or_404(db, task_id, current_user)
+    try:
+        return {"results": search_targets(db, current_user, kind, q)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post(
+    "/{task_id}/email/resolve",
+    dependencies=[Depends(require_resource_permission("my-tasks", "create"))]
+)
+def task_email_resolve(task_id: int, body: EmailResolveRequest, current_user: Users = Depends(get_current_internal_user),
+                       db: Session = Depends(get_db)):
+    """Do what the person chose for the email: create or file the record, open a ticket, or set it aside."""
+    from app.services.thunder_mail.forward_intake_actions import resolve
+
+    task = _get_task_or_404(db, task_id, current_user)
+    try:
+        return resolve(db, task, current_user, body.action, target_id=body.target_id, candidate=body.candidate,
+                       ticket=body.ticket)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
