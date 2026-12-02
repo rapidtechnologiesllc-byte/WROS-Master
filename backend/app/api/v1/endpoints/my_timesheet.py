@@ -163,6 +163,109 @@ def submit_my_own_timesheet(
     db.refresh(timesheet)
     return timesheet_to_item(db, timesheet, current_user)
 
+@router.post(
+    "/timesheet/{timesheet_id}/request-unlock",
+    summary="Ask the approver to unlock my approved week so I can change it",
+    dependencies=[Depends(require_resource_permission("my-timesheet", "create"))]
+)
+def request_unlock(
+    timesheet_id: str, body: dict,
+    current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db),
+):
+    from app.services.timesheet_unlock_service import UnlockError, request_unlock as ask
+
+    employee = _current_employee_or_404(db, current_user)
+    try:
+        timesheet = own_timesheet(db, employee, timesheet_id)
+    except NotYourTimesheet as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    try:
+        ask(db, timesheet, current_user, str((body or {}).get("reason", "")))
+    except UnlockError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc))
+    db.commit()
+    db.refresh(timesheet)
+    return timesheet_to_item(db, timesheet, current_user)
+
+@router.get(
+    "/absences",
+    summary="My absences",
+    dependencies=[Depends(require_resource_permission("my-timesheet", "view"))]
+)
+def my_absences(current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    from app.models.absence import UserAbsence
+
+    rows = db.query(UserAbsence).filter(UserAbsence.user_id == current_user.UserID)         .order_by(UserAbsence.start_date.desc()).all()
+    return {"absences": [_absence_item(r) for r in rows]}
+
+@router.post(
+    "/absences",
+    summary="Record that I am absent for a range of days (no hours are logged on those days)",
+    dependencies=[Depends(require_resource_permission("my-timesheet", "create"))]
+)
+def record_my_absence(body: dict, current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    from app.services import absence_service
+
+    try:
+        row = absence_service.record(
+            db, user_id=current_user.UserID, start=_date(body.get("start_date")), end=_date(body.get("end_date")),
+            reason=str(body.get("reason", "")), note=body.get("note"), recorded_by=current_user.UserID,
+            tenant_id=current_user.tenant_id)
+    except absence_service.AbsenceError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.commit()
+    _notify_absence(db, current_user, row)
+    return _absence_item(row)
+
+def _notify_absence(db, user, row):
+    """Email the employee's approver chain that they are away: the approver is who plans the week (CEO 2026-12-02)."""
+    from app.models.employee import Employee
+    from app.services.staff_mail_service import queue_staff_email
+    from app.services.timesheet_unlock_service import approver_chain
+
+    employee = db.query(Employee).filter(Employee.wros_user_id == user.UserID).first()
+    if employee is None:
+        return
+    name = f"{employee.first_name} {employee.last_name}".strip()
+    dates = row.start_date.isoformat() if row.start_date == row.end_date else f"{row.start_date} to {row.end_date}"
+    for approver in approver_chain(db, employee)[:1]:
+        if approver.UserEmail:
+            queue_staff_email(
+                approver, key=f"absence-{row.id}-{approver.UserID}", subject=f"Absence: {name} ({dates})",
+                paragraphs=[f"{name} is away {dates} ({row.reason}). No hours can be logged on those days."],
+                link_path="/timesheet-approvals", link_label="Open timesheet approvals", sender_user_id=user.UserID)
+
+@router.delete(
+    "/absences/{absence_id}",
+    summary="Cancel one of my absences",
+    dependencies=[Depends(require_resource_permission("my-timesheet", "create"))]
+)
+def cancel_my_absence(absence_id: int, current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    from app.models.absence import UserAbsence
+    from app.services import absence_service
+
+    row = db.get(UserAbsence, absence_id)
+    if row is None or row.user_id != current_user.UserID:
+        raise HTTPException(status_code=404, detail="Absence not found.")
+    absence_service.cancel(db, row)
+    db.commit()
+    return {"ok": True}
+
+def _date(value):
+    from datetime import date as _d
+
+    try:
+        return _d.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD.")
+
+def _absence_item(row):
+    return {"id": row.id, "user_id": row.user_id, "start_date": row.start_date.isoformat(),
+            "end_date": row.end_date.isoformat(), "reason": row.reason, "note": row.note,
+            "recorded_by_user_id": row.recorded_by_user_id}
+
 @router.get(
     "/timesheet/history",
     response_model=TimesheetListResponse,

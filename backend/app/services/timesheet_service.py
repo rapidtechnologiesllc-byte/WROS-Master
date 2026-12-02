@@ -147,7 +147,10 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
     if timesheet.status == "REJECTED":
         reopen_for_editing(db, timesheet)
     if timesheet.status == "SUBMITTED":
-        raise TimesheetNotEditable("Submitted timesheets are locked until the approver approves or rejects them.")
+        # editable until the approver decides (CEO 2026-12-02): the edit takes it back to DRAFT, and the employee
+        # submits again, which replaces the approval task
+        timesheet.status = "DRAFT"
+        db.add(timesheet)
     if timesheet.status == "APPROVED":
         raise TimesheetNotEditable("Approved timesheets are immutable -- use the dispute process instead.")
     if timesheet.status != "DRAFT":
@@ -156,6 +159,11 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
     today = date.today()
     week_end = timesheet.week_starting_date + timedelta(days=6)
     allocation = db.get(EmployeeAllocation, timesheet.allocation_id) if timesheet.allocation_id else None
+    from app.services.absence_service import absent_days
+
+    owner = db.get(Employee, timesheet.employee_id)
+    absent = absent_days(db, owner.wros_user_id if owner else None, timesheet.week_starting_date,
+                         timesheet.week_starting_date + timedelta(days=6))
     db.flush()  # earlier rows of this session must be visible to the week totals below
     by_date = {e.entry_date: e for e in db.query(TimesheetEntry).filter(
         TimesheetEntry.timesheet_id == timesheet.id
@@ -173,6 +181,8 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
         if entry_date > today:
             raise InvalidTimesheetEntry(f"Cannot log hours for a future date: {entry_date}.")
         overtime = float(entry.get("overtime_hours") or 0)
+        if entry_date in absent and (hours or overtime):
+            raise InvalidTimesheetEntry(f"{entry_date} is an absent day: no hours can be logged. Set it to 0.")
         if hours < 0 or hours > DAILY_REGULAR_HOURS:
             raise InvalidTimesheetEntry(
                 f"Regular hours for {entry_date} are capped at {DAILY_REGULAR_HOURS} a day, got {hours}. "
@@ -223,6 +233,7 @@ def upsert_entries(db: Session, timesheet: Timesheet, entries: List[dict]) -> Ti
     return timesheet
 
 def submit_timesheet(db: Session, timesheet: Timesheet) -> Timesheet:
+    # only a DRAFT is submitted. A SUBMITTED week is edited first (upsert_entries returns it to DRAFT), then submitted again
     if timesheet.status != "DRAFT":
         raise InvalidTimesheetTransition(f"Cannot submit a timesheet in status '{timesheet.status}'.")
 

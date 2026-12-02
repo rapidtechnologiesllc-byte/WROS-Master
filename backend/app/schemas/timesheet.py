@@ -31,6 +31,7 @@ class TimesheetEntryItem(BaseModel):
     entry_date: date
     hours: float
     overtime_hours: float = 0
+    absent: bool = False  # the person is absent that day: greyed out and no hours (CEO 2026-12-02)
     entry_type: str
     notes: Optional[str] = None
 

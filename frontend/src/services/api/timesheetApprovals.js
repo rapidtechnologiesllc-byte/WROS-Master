@@ -52,3 +52,11 @@ export const openClientEvidence = async (timesheetId) => {
   window.open(url, "_blank", "noopener");
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
+
+// Unlock an approved week after the employee asked (the approver). The week goes back to draft for correction.
+export const unlockTimesheet = async (timesheetId, comment) => {
+  const { data } = await apiRequest(`/timesheets/${encodeURIComponent(timesheetId)}/unlock`, {
+    method: "POST", body: JSON.stringify({ comment: comment || "" }),
+  });
+  return data;
+};

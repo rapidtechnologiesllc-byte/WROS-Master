@@ -116,21 +116,13 @@ def _name(employee: Employee) -> str:
 
 
 def resolve_approver(db: Session, employee: Employee) -> Users:
-    """Their manager in the org chart -> BU head (their company) -> BU partner."""
-    from app.models.business_unit import BusinessUnit
-    from app.services.bu_leadership import head_user_id
-    from app.services.org_structure_service import manager_user_for
+    """Their manager in the org chart, then the manager's manager and so on up, then the BU head, then the BU partner;
+    the first active one (CEO 2026-12-02). Absent logins are skipped."""
+    from app.services.timesheet_unlock_service import approver_chain
 
-    manager = manager_user_for(db, employee)
-    candidates = [manager.UserID if manager else None]
-    candidates.append(head_user_id(db, employee.bu_id, employee.company_id))
-    unit = db.get(BusinessUnit, employee.bu_id) if employee.bu_id else None
-    candidates.append(unit.partner_user_id if unit else None)
-    for user_id in candidates:
-        if user_id and user_id != employee.wros_user_id:
-            user = db.query(Users).filter(Users.UserID == user_id, Users.terminated_at.is_(None)).first()
-            if user is not None:
-                return user
+    chain = approver_chain(db, employee)
+    if chain:
+        return chain[0]
     raise NoTimesheetApprover(
         f"Nobody can approve {_name(employee)}'s timesheet: seat them under their reporting manager in the org chart "
         "(Organizational Hierarchy, or the manager on the Employees screen), or seat a BU head for their business unit.")
@@ -210,6 +202,10 @@ def submit_for_approval(db: Session, timesheet: Timesheet, submitted_by: Users, 
 
         reopen_for_editing(db, timesheet)
     submit_timesheet(db, timesheet)
+    if previous is not None and previous.decision == "PENDING":
+        # edited and submitted again before the approver decided: the earlier task is replaced by the new one
+        _close_task(db, previous.approval_task_id)
+        _comment(db, previous.approval_task_id, submitted_by, "Changed and submitted again before a decision.")
     revision = (previous.revision + 1) if previous else 1
     hours = float(timesheet.total_hours or 0)
     lines = [f"{_name(employee)} submitted {hours:g} hours for the week of {timesheet.week_starting_date}."]
@@ -223,7 +219,7 @@ def submit_for_approval(db: Session, timesheet: Timesheet, submitted_by: Users, 
         db, title=f"Approve timesheet: {_name(employee)} week of {timesheet.week_starting_date} ({hours:g}h)",
         description="\n".join(lines), priority="MEDIUM", tenant_id=timesheet.tenant_id,
         assigned_to_user_id=approver.UserID, created_by_user_id=submitted_by.UserID, category="TIMESHEET_APPROVAL",
-        due_date=datetime.utcnow() + timedelta(days=2), link=APPROVAL_PATH.format(timesheet_id=timesheet.id))
+        due_date=datetime.utcnow(), link=APPROVAL_PATH.format(timesheet_id=timesheet.id))  # due now: it is on My Day
     review = TimesheetReview(tenant_id=timesheet.tenant_id, timesheet_id=timesheet.id, revision=revision,
                              approver_user_id=approver.UserID, approval_task_id=task.id,
                              submitted_by_user_id=submitted_by.UserID, entries_snapshot=current,

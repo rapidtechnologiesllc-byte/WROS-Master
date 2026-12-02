@@ -161,6 +161,10 @@ def _to_item(db: Session, timesheet: Timesheet, viewer: Optional[Users] = None) 
         .order_by(TimesheetEntry.entry_date.asc())
         .all()
     )
+    from app.services.absence_service import absent_days
+
+    absent = absent_days(db, employee.wros_user_id if employee else None, timesheet.week_starting_date,
+                         timesheet.week_starting_date + timedelta(days=6))
     return TimesheetItem(
         id=timesheet.id,
         employee_id=timesheet.employee_id,
@@ -184,7 +188,7 @@ def _to_item(db: Session, timesheet: Timesheet, viewer: Optional[Users] = None) 
         entries=[
             TimesheetEntryItem(
                 id=e.id, entry_date=e.entry_date, hours=float(e.hours),
-                overtime_hours=float(e.overtime_hours or 0),
+                overtime_hours=float(e.overtime_hours or 0), absent=e.entry_date in absent,
                 entry_type=e.entry_type, notes=e.notes,
             )
             for e in entries
@@ -505,6 +509,62 @@ def submit(
     _own_or_403(db, timesheet, current_user)
     run_approval_step(db, lambda: submit_for_approval(db, timesheet, current_user,
                                                       response=body.response if body else None))
+    db.refresh(timesheet)
+    return _to_item(db, timesheet, current_user)
+
+
+@router.post(
+    "/absences",
+    summary="Record an absence for someone on my team (timesheet rights)",
+    dependencies=[Depends(require_role_template_permission(*Permissions.TIMESHEETS_EDIT))]
+)
+def record_absence_for_user(body: dict, db: Session = Depends(get_db),
+                            current_user: Users = Depends(get_current_internal_user)):
+    from datetime import date as _d
+
+    from app.services import absence_service
+    from app.models.user import Users as _Users
+
+    target_id = str(body.get("user_id", ""))
+    if not db.query(_Users.UserID).filter(_Users.UserID == target_id, _Users.tenant_id == current_user.tenant_id).first():
+        raise HTTPException(status_code=404, detail="Person not found.")
+    try:
+        start, end = _d.fromisoformat(str(body.get("start_date"))), _d.fromisoformat(str(body.get("end_date")))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD.")
+    try:
+        row = absence_service.record(db, user_id=target_id, start=start, end=end, reason=str(body.get("reason", "")),
+                                     note=body.get("note"), recorded_by=current_user.UserID,
+                                     tenant_id=current_user.tenant_id)
+    except absence_service.AbsenceError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.commit()
+    return {"id": row.id, "user_id": row.user_id, "start_date": row.start_date.isoformat(),
+            "end_date": row.end_date.isoformat(), "reason": row.reason}
+
+
+@router.post(
+    "/{timesheet_id}/unlock",
+    response_model=TimesheetItem,
+    summary="Unlock an approved timesheet after the employee asked (its approver)",
+    dependencies=[Depends(require_role_template_permission(*Permissions.TIMESHEETS_EDIT))]
+)
+def unlock(
+    timesheet_id: str,
+    body: Optional[dict] = None,
+    db: Session = Depends(get_db),
+    current_user: Users = Depends(get_current_internal_user),
+):
+    from app.services.timesheet_unlock_service import UnlockError, unlock as do_unlock
+
+    timesheet = _get_timesheet_or_404(db, timesheet_id, current_user)
+    try:
+        do_unlock(db, timesheet, current_user, str((body or {}).get("comment", "")))
+    except UnlockError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc))
+    db.commit()
     db.refresh(timesheet)
     return _to_item(db, timesheet, current_user)
 

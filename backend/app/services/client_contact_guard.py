@@ -238,13 +238,23 @@ def approver_chain(db: Session, client_id: str, tenant_id: Optional[int]) -> Lis
     from app.models.business_unit import BusinessUnit
     from app.services.client_contact_access import _legacy_account_manager
 
+    from app.core import authority
+
     chain: List[Optional[str]] = []
     client = db.get(Client, client_id) if client_id != UNMATCHED else None
-    if client is not None:
-        chain += [client.account_manager_user_id or _legacy_account_manager(db, client), client.client_owner_user_id]
-        if client.business_unit_id:
-            bu = db.get(BusinessUnit, client.business_unit_id)
-            chain.append(bu.partner_user_id if bu is not None else None)
+    partner = None
+    if client is not None and client.business_unit_id:
+        bu = db.get(BusinessUnit, client.business_unit_id)
+        partner = bu.partner_user_id if bu is not None else None
+    account_manager = client.account_manager_user_id or _legacy_account_manager(db, client) if client is not None else None
+    owner_is_ceo = bool(client is not None and client.client_owner_user_id
+                        and authority.is_ceo(db, db.get(Users, client.client_owner_user_id)))
+    if client is not None and not account_manager and owner_is_ceo:
+        # CEO rule (2026-12-02): the CEO owns a client with no account manager, so the request goes to the BU's
+        # partner first; the CEO is the next step if the partner does not act in time.
+        chain += [partner, client.client_owner_user_id]
+    elif client is not None:
+        chain += [account_manager, client.client_owner_user_id, partner]
     chain += ceo_user_ids(db, tenant_id if client is None else client.tenant_id)
     active = {u for (u,) in db.query(Users.UserID).filter(Users.UserID.in_([c for c in chain if c]),
                                                            Users.terminated_at.is_(None))}
