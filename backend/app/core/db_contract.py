@@ -466,6 +466,19 @@ def _job_kinds_classify(db: Session) -> int:
     return classify(db, dry_run=False)["classified"]
 
 
+def _client_tenant_backfill(db: Session) -> int:
+    """Clients saved before create_client() set the tenant have tenant_id NULL, so every tenant-scoped lookup
+    (the client's contacts, its edit screen) answered "not found" while its projects still listed it. Each
+    takes the tenant of its projects, else the default tenant 1 when that tenant exists (a row is left as it is
+    otherwise, rather than pointed at a missing tenant)."""
+    result = db.execute(text(
+        "UPDATE app_schema.clients SET tenant_id = COALESCE("
+        "(SELECT p.tenant_id FROM app_schema.projects p WHERE p.client_id = clients.id AND p.tenant_id IS NOT NULL "
+        "ORDER BY p.created_at LIMIT 1), (SELECT 1 WHERE EXISTS (SELECT 1 FROM app_schema.tenants WHERE id = 1))) "
+        "WHERE tenant_id IS NULL"))
+    return result.rowcount or 0
+
+
 DATA_MIGRATIONS = (
     ("interview_times_to_utc", _interview_times_to_utc),
     ("employee_org_history_backfill", _employee_org_history_backfill),
@@ -482,6 +495,7 @@ DATA_MIGRATIONS = (
     ("reported_issues_from_legacy_log", _reported_issues_from_legacy_log),
     ("job_kinds_classify", _job_kinds_classify),
     ("all_functions_roles_drop_function_addon", _all_functions_roles_drop_function_addon),
+    ("client_tenant_backfill", _client_tenant_backfill),
 )
 
 

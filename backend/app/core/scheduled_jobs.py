@@ -132,6 +132,10 @@ _JOBS = (
     # client's account owner and the partner (CEO 2026-12-01)
     ScheduledJob("sow_alerts", "app.services.work_order_service:run_sow_alerts",
                  timedelta(days=1), timeout_s=120, daily_after_utc="06:10"),
+    # internal only: on the last working day of the month, timesheets still waiting for their approver move up the
+    # approver chain so the month's invoice is not held up (CEO 2026-12-02); other days it does nothing
+    ScheduledJob("timesheet_escalation", "app.services.timesheet_unlock_service:escalate_pending_approvals",
+                 timedelta(days=1), timeout_s=120, daily_after_utc="06:20"),
     # internal only: the asset ledger's daily checks (asset_service.run_asset_sweep) -- kit asked back
     # before a placement ends, a clearance for every leaver, overdue returns climbing from the holder to
     # their manager to their BU head, couriers chased, missing project kit raised with IT Admin

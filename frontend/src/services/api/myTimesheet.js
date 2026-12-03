@@ -50,8 +50,34 @@ export const submitMyTimesheet = async (timesheetId, response) => {
 };
 
 // My recent timesheets; with weekStarting, every one of that week (the rows of the week's time card)
+// Absences (CEO 2026-12-02): days the employee is away. No hours can be logged on them; the week shows them greyed.
+export const listMyAbsences = async () => {
+  const { data } = await apiRequest("/my/absences", { method: "GET" });
+  return listFrom(data, "absences");
+};
+
+export const recordMyAbsence = async ({ startDate, endDate, reason, note }) => {
+  const { data } = await apiRequest("/my/absences", {
+    method: "POST", body: JSON.stringify({ start_date: startDate, end_date: endDate, reason, note: note || null }),
+  });
+  return data;
+};
+
+export const cancelMyAbsence = async (absenceId) => {
+  const { data } = await apiRequest(`/my/absences/${absenceId}`, { method: "DELETE" });
+  return data;
+};
+
 export const getMyTimesheetHistory = async (weekStarting) => {
   const query = weekStarting ? `?week_starting=${weekStarting}` : "";
   const { data } = await apiRequest(`/my/timesheet/history${query}`, { method: "GET" });
   return listFrom(data, "timesheets");
+};
+
+// Ask the approver to unlock an approved week so it can be changed (the approver gets a task).
+export const requestMyTimesheetUnlock = async (timesheetId, reason) => {
+  const { data } = await apiRequest(`/my/timesheet/${timesheetId}/request-unlock`, {
+    method: "POST", body: JSON.stringify({ reason: reason || "" }),
+  });
+  return data;
 };

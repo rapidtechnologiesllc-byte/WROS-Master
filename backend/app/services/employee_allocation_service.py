@@ -459,7 +459,65 @@ def allocate_employee_to_project(
         from app.services import asset_service
 
         asset_service.sync_kit_task(db, employee)
+        notify_allocation_terms(
+            db, allocation, employee, kind="created", change_key="created",
+            summary=f"You are allocated from {start:%d %b %Y}"
+                    + (f" to {end_date:%d %b %Y}" if end_date else " (ongoing)")
+                    + f" at {_rate_text(allocation.billing_rate_usd_cents)} "
+                    + f"({'billable' if is_billable else 'non-billable'}).",
+            changed_by=changed_by)
     return allocation
+
+
+
+def _placement_label(db: Session, allocation: EmployeeAllocation) -> str:
+    from app.models.client import Client
+    from app.models.project import Project
+
+    if allocation.project_id:
+        project = db.get(Project, allocation.project_id)
+        if project is not None:
+            return f"project {project.name}"
+    client = db.get(Client, allocation.client_id) if allocation.client_id else None
+    return f"client {client.company_name}" if client is not None else "a client"
+
+
+def notify_allocation_terms(db: Session, allocation: EmployeeAllocation, employee: Employee, *, kind: str,
+                            summary: str, change_key: str, changed_by: Optional[str] = None) -> None:
+    """Email the people an allocation concerns: the employee, and the approver chain (their manager, then the
+    BU head and partner). A bill rate or term change is important to all of them, so it is never silent.
+    Email only: a task is for a decision, and a margin hold already raises one. The key makes each email go out
+    once per change. The caller commits, then the queue sends."""
+    from app.models.user import Users
+    from app.services.staff_mail_service import queue_staff_email
+    from app.services.timesheet_unlock_service import approver_chain
+
+    people = []
+    own_login = db.get(Users, employee.wros_user_id) if employee.wros_user_id else None
+    if own_login is None or not own_login.UserEmail:
+        # Staff mail goes only to a login with an address (staff_mail_service). The approvers still hear of it, but
+        # the employee does not: say so in the log rather than skip silently (architect review 2026-12-02).
+        logger.warning(f"[Allocation] employee {employee.id} has no login with an email address; "
+                       f"'{kind}' email for allocation {allocation.id} goes to the approvers only")
+    people.append(own_login)
+    people.extend(approver_chain(db, employee)[:3])
+    label = _placement_label(db, allocation)
+    name = f"{employee.first_name} {employee.last_name}".strip()
+    seen = set()
+    for user in people:
+        if user is None or user.UserID in seen or not user.UserEmail or user.UserID == changed_by:
+            continue
+        seen.add(user.UserID)
+        queue_staff_email(
+            user, key=f"alloc-{allocation.id}-{change_key}-{user.UserID}",
+            subject=f"Allocation {kind}: {name} on {label}",
+            paragraphs=[summary, f"Employee: {name}. Placement: {label}. Role: {allocation.role or '-'}."],
+            link_path="/employees?tab=allocations", link_label="Open the allocations",
+            sender_user_id=changed_by)
+
+
+def _rate_text(cents: Optional[int]) -> str:
+    return "not set" if cents is None else f"USD {cents / 100:,.2f}/h"
 
 
 # --------------------------------------------------------------------------- bill-rate history
@@ -685,6 +743,18 @@ def edit_allocation(
             from app.services.bench_service import sync_billing_classification
 
             sync_billing_classification(db, employee)
+        parts = []
+        if "billing_rate_usd_cents" in new:
+            parts.append(f"bill rate {_rate_text(old['billing_rate_usd_cents'])} changed to "
+                         f"{_rate_text(new['billing_rate_usd_cents'])}")
+        for key in ("end_date", "utilization_pct", "billable", "role"):
+            if key in new:
+                parts.append(f"{key.replace('_', ' ')} changed to {new[key]}")
+        if parts:
+            notify_allocation_terms(
+                db, allocation, employee, kind="changed", change_key=f"change-{change.id}",
+                summary=f"Effective {(effective_from or date.today()):%d %b %Y}: " + "; ".join(parts) + f". Reason: {change.reason}",
+                changed_by=changed_by)
     db.flush()
     logger.info(f"[Allocation] {allocation.id} edit {change.status} by {changed_by}: {change.new_values}")
     return change

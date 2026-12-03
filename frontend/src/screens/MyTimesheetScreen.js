@@ -12,10 +12,17 @@ import { X, AlertTriangle, CheckCircle } from "lucide-react";
 import { Card, Button, Select } from "../components/ui";
 import {
   getMyAllocations, getMyTimesheetForWeek, getMyTimesheetHistory, getMyTimesheetWeeks, getMyWorkItems, logMyHours,
-  submitMyTimesheet,
+  requestMyTimesheetUnlock, submitMyTimesheet, listMyAbsences, recordMyAbsence, cancelMyAbsence,
 } from "../services/api/myTimesheet";
 import { dayDate, dayName, todayIso, weekDays, weekRange, WORK_TYPE_STYLES } from "../utils/timesheetWeek";
 import { useSoftRefresh } from "../utils/softRefresh";
+
+// the calendar day after an ISO date (YYYY-MM-DD), in UTC so no local time zone shifts it
+const nextIsoDay = (iso) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
 
 const STATUS_STYLES = {
   DRAFT: "bg-gray-100 text-gray-600 border-gray-200",
@@ -33,7 +40,8 @@ function weekLabel(monday, index) {
   return `Week of ${weekRange(monday)}`;
 }
 
-const isEditable = (sheet) => sheet.status === "DRAFT" || sheet.status === "REJECTED";
+// Editable until the approver decides (CEO 2026-12-02): a submitted week can be changed and submitted again
+const isEditable = (sheet) => sheet.status === "DRAFT" || sheet.status === "REJECTED" || sheet.status === "SUBMITTED";
 const hoursOf = (sheet) => Object.fromEntries((sheet.entries || []).map((e) => [e.entry_date, String(e.hours)]));
 const sortRows = (rows) => [...rows].sort((a, b) => (ROW_ORDER[a.work_type] ?? 9) - (ROW_ORDER[b.work_type] ?? 9)
   || String(a.work_label).localeCompare(String(b.work_label)));
@@ -50,7 +58,15 @@ export default function MyTimesheetScreen() {
   // is entered as overtime, from the row's Overtime panel
   const [overtimeInput, setOvertimeInput] = useState({});
   const [overtimeOpen, setOvertimeOpen] = useState({});
+  // an approved week is locked; the employee asks the approver to unlock it, with a reason
+  const [unlockOpen, setUnlockOpen] = useState({});
+  const [unlockReason, setUnlockReason] = useState({});
   const [responses, setResponses] = useState({});
+  // absences: days away, from the employee's own record; no hours are logged on them (CEO 2026-12-02)
+  const [absences, setAbsences] = useState([]);
+  const [absenceForm, setAbsenceForm] = useState({ startDate: "", endDate: "", reason: "LEAVE", note: "" });
+  const [absenceError, setAbsenceError] = useState("");
+  const [absenceBusy, setAbsenceBusy] = useState(false);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -124,7 +140,59 @@ export default function MyTimesheetScreen() {
     if (!loading && !notLinked) loadWeek();
   }, [loading, notLinked, loadWeek]);
 
+  const loadAbsences = useCallback(async () => {
+    try {
+      setAbsences(await listMyAbsences());
+      setAbsenceError("");
+    } catch (err) {
+      setAbsenceError(`Could not load your absences: ${err.message}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAbsences();
+  }, [loadAbsences]);
+
+  const handleRecordAbsence = async () => {
+    setAbsenceBusy(true);
+    setAbsenceError("");
+    try {
+      await recordMyAbsence({ startDate: absenceForm.startDate, endDate: absenceForm.endDate,
+        reason: absenceForm.reason, note: absenceForm.note });
+      setAbsenceForm({ startDate: "", endDate: "", reason: "LEAVE", note: "" });
+      await loadAbsences();
+      await loadWeek();
+    } catch (err) {
+      setAbsenceError(err.message);
+    } finally {
+      setAbsenceBusy(false);
+    }
+  };
+
+  const handleCancelAbsence = async (absenceId) => {
+    setAbsenceBusy(true);
+    setAbsenceError("");
+    try {
+      await cancelMyAbsence(absenceId);
+      await loadAbsences();
+      await loadWeek();
+    } catch (err) {
+      setAbsenceError(err.message);
+    } finally {
+      setAbsenceBusy(false);
+    }
+  };
+
   const days = useMemo(() => (week ? weekDays(week) : []), [week]);
+  // the days inside each absence, from the employee's own record
+  const absentDates = useMemo(() => {
+    const set = new Set();
+    absences.forEach((a) => {
+      for (let d = a.start_date; d <= a.end_date; d = nextIsoDay(d)) set.add(d);
+    });
+    return set;
+  }, [absences]);
+  const isAbsent = (sheet, d) => absentDates.has(d) || (sheet.entries || []).some((e) => e.entry_date === d && e.absent);
   const today = todayIso();
   const typed = (sheet, day) => Number(hours[sheet.id]?.[day]) || 0;
   const serverOvertime = (sheet, day) => Number((sheet.entries || []).find((e) => e.entry_date === day)?.overtime_hours) || 0;
@@ -183,6 +251,12 @@ export default function MyTimesheetScreen() {
 
   // Submit sends what is on the card: each row with hours is saved, then submitted to the approver.
   // A rejected row with no change goes back with the response typed under it.
+  const handleUnlockRequest = (sheet) => run(async () => {
+    await requestMyTimesheetUnlock(sheet.id, unlockReason[sheet.id] || "");
+    setUnlockOpen((current) => ({ ...current, [sheet.id]: false }));
+    setUnlockReason((current) => ({ ...current, [sheet.id]: "" }));
+  }, "Unlock requested. Your approver has a task to unlock this week.");
+
   const handleSubmit = () => run(async () => {
     const sending = editableRows.filter((s) => rowTotal(s) > 0);
     if (!sending.length) throw new Error("Enter the hours you worked before submitting.");
@@ -285,6 +359,22 @@ export default function MyTimesheetScreen() {
                               {overtimeOpen[sheet.id] ? "Hide overtime" : "Overtime"}
                             </button>
                           )}
+                          {sheet.status === "APPROVED" ? (
+                            <div className="mt-1 space-y-1 text-xs">
+                              <div className="text-gray-500">Locked after approval.</div>
+                              {!unlockOpen[sheet.id] ? (
+                                <button type="button" onClick={() => setUnlockOpen((c) => ({ ...c, [sheet.id]: true }))}
+                                  className="font-semibold text-bx-orange hover:underline">Request unlock</button>
+                              ) : (
+                                <div className="space-y-1">
+                                  <input value={unlockReason[sheet.id] || ""} placeholder="Why does it need to change?"
+                                    onChange={(e) => setUnlockReason((c) => ({ ...c, [sheet.id]: e.target.value }))}
+                                    className="w-full rounded-bx border border-bx-border px-2 py-1" />
+                                  <Button onClick={() => handleUnlockRequest(sheet)} disabled={saving}>Send request</Button>
+                                </div>
+                              )}
+                            </div>
+                          ) : null}
                           {sheet.pipeline?.text && <div className="mt-0.5 text-xs text-gray-500">{sheet.pipeline.text}</div>}
                           {sheet.rejection && (
                             <div className="mt-1 rounded-bx border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
@@ -306,15 +396,16 @@ export default function MyTimesheetScreen() {
                           <td key={d} className="px-1 py-2">
                             <input
                               aria-label={`${sheet.work_label} ${dayName(d)} ${dayDate(d)}`}
-                              title={flagged.includes(d) ? "Flagged by your approver"
+                              title={isAbsent(sheet, d) ? "You are absent this day: no hours"
+                                : flagged.includes(d) ? "Flagged by your approver"
                                 : d > today ? "This day has not happened yet: hours are logged once worked" : undefined}
                               type="number"
                               min="0"
                               max="9"
                               step="0.5"
-                              disabled={!editable || d > today}
-                              className={`w-16 text-center text-sm border rounded-bx px-1 py-2 outline-none focus:border-bx-orange disabled:bg-bx-light disabled:text-gray-400 ${flagged.includes(d) ? "border-red-500 bg-red-50" : "border-bx-border"}`}
-                              value={hours[sheet.id]?.[d] ?? ""}
+                              disabled={!editable || d > today || isAbsent(sheet, d)}
+                              className={`w-16 text-center text-sm border rounded-bx px-1 py-2 outline-none focus:border-bx-orange disabled:bg-bx-light disabled:text-gray-400 ${isAbsent(sheet, d) ? "bg-gray-200 text-gray-500 border-gray-300" : flagged.includes(d) ? "border-red-500 bg-red-50" : "border-bx-border"}`}
+                              value={isAbsent(sheet, d) ? "0" : (hours[sheet.id]?.[d] ?? "")}
                               onChange={(e) => setHours({ ...hours, [sheet.id]: { ...hours[sheet.id], [d]: e.target.value } })}
                             />
                           </td>
@@ -429,6 +520,43 @@ export default function MyTimesheetScreen() {
             </tbody>
           </table>
         )}
+      </Card>
+
+      <Card>
+        <h2 className="mb-2 text-sm font-semibold text-bx-navy">My absences</h2>
+        <p className="mb-3 text-xs text-gray-600">Days you are away (leave, sickness, travel). Those days show greyed out at 0; no hours can be logged on them.</p>
+        {absenceError && <div className="mb-2 text-sm text-rose-700">{absenceError}</div>}
+        {absences.length === 0 ? (
+          <p className="text-sm text-gray-500">No absences recorded.</p>
+        ) : (
+          <ul className="mb-4 divide-y text-sm">
+            {absences.map((a) => (
+              <li key={a.id} className="flex items-center justify-between py-2">
+                <span>{a.start_date} to {a.end_date} · {a.reason}{a.note ? ` · ${a.note}` : ""}</span>
+                <button type="button" className="text-xs text-rose-700 hover:underline" disabled={absenceBusy}
+                  onClick={() => handleCancelAbsence(a.id)}>Cancel</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="grid gap-2 md:grid-cols-5">
+          <input type="date" aria-label="Absence from" className="border rounded-bx px-2 py-2 text-sm"
+            value={absenceForm.startDate} onChange={(e) => setAbsenceForm({ ...absenceForm, startDate: e.target.value })} />
+          <input type="date" aria-label="Absence to" className="border rounded-bx px-2 py-2 text-sm"
+            value={absenceForm.endDate} onChange={(e) => setAbsenceForm({ ...absenceForm, endDate: e.target.value })} />
+          <select aria-label="Absence reason" className="border rounded-bx px-2 py-2 text-sm"
+            value={absenceForm.reason} onChange={(e) => setAbsenceForm({ ...absenceForm, reason: e.target.value })}>
+            <option value="LEAVE">Leave</option>
+            <option value="SICK">Sick</option>
+            <option value="TRAVEL">Travel</option>
+            <option value="OTHER">Other</option>
+          </select>
+          <input type="text" aria-label="Absence note" placeholder="Note (optional)" className="border rounded-bx px-2 py-2 text-sm"
+            value={absenceForm.note} onChange={(e) => setAbsenceForm({ ...absenceForm, note: e.target.value })} />
+          <Button onClick={handleRecordAbsence} disabled={absenceBusy || !absenceForm.startDate || !absenceForm.endDate}>
+            {absenceBusy ? "Saving..." : "Record absence"}
+          </Button>
+        </div>
       </Card>
     </div>
   );

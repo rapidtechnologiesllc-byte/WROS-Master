@@ -10,6 +10,7 @@ import { Button, Card } from "../components/ui";
 import cx from "../utils/cx";
 import {
   approveTimesheetReview, getMyTimesheetApprovals, getTimesheetApproval, openClientEvidence, rejectTimesheetReview,
+  unlockTimesheet,
   requestClientApproval, uploadClientEvidence,
 } from "../services/api/timesheetApprovals";
 import { useSoftRefresh } from "../utils/softRefresh";
@@ -144,7 +145,9 @@ function ApprovalDetail({ timesheetId }) {
     setBusy(true);
     setError("");
     try {
-      setView(await action());
+      // an action returns the timesheet, not this approval view: reload the view it belongs to
+      await action();
+      await load();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -203,6 +206,18 @@ function ApprovalDetail({ timesheetId }) {
           </div>
         ) : null}
       </Card>
+
+      {view.status === "APPROVED" ? (
+        <Card title="Unlock">
+          <p className="mb-2 text-sm text-gray-600">This week is locked after approval. Unlock it so the employee can change it;
+            it goes back to draft and they submit it again for your approval.</p>
+          <textarea className="w-full rounded-lg border px-3 py-2 text-sm" rows={2} placeholder="Comment (optional)"
+            value={comment} onChange={(e) => setComment(e.target.value)} />
+          <button type="button" disabled={busy}
+            className="mt-2 rounded-lg bg-bx-orange px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            onClick={() => run(() => unlockTimesheet(timesheetId, comment))}>Unlock timesheet</button>
+        </Card>
+      ) : null}
 
       {view.may_decide ? (
         <div className="grid gap-4 md:grid-cols-2">

@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { BarChart3, RefreshCw } from "lucide-react";
 import { Card, Button, Input, Table as WideTable } from "../components/ui";
 import { getChainLines, getChainSummary, getPnl } from "../services/api/revenueChain";
+import { getCostRateCountries } from "../services/api/financeOperations";
+import { apiRequest } from "../services/api/client";
 import { useSoftRefresh } from "../utils/softRefresh";
 
 // Many money columns: they scroll inside their card on a narrow window, not the whole page
@@ -22,6 +24,18 @@ const monthBounds = (month) => {
   const [y, m] = month.split("-").map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return [`${month}-01`, `${month}-${String(last).padStart(2, "0")}`];
+};
+
+// Months are YYYY-MM. A period runs from the first month to the last one, both included.
+const addMonths = (month, delta) => {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+const periodOf = (from, to) => {
+  const [start] = monthBounds(from);
+  const [, end] = monthBounds(to);
+  return [start, end];
 };
 
 const MONEY_COLUMNS = [
@@ -93,7 +107,9 @@ function Tile({ label, value, hint }) {
 }
 
 export default function PnlScreen() {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const [from, setFrom] = useState(thisMonth);
+  const [to, setTo] = useState(thisMonth);
   const [country, setCountry] = useState(""); // "" = every location
   const [report, setReport] = useState(null);
   const [projects, setProjects] = useState([]);
@@ -101,9 +117,23 @@ export default function PnlScreen() {
   const [error, setError] = useState("");
   const [partner, setPartner] = useState(null);
   const [lines, setLines] = useState([]);
+  // every country a location is set up in, not only those with activity this period
+  const [countries, setCountries] = useState([]);
+  // paid invoices with no matching bank line yet: the cash side of the reconciliation
+  const [unmatchedPaid, setUnmatchedPaid] = useState(null);
+  useEffect(() => {
+    apiRequest("/bank-transactions/unmatched-paid-invoices", { method: "GET" })
+      .then((res) => setUnmatchedPaid(Array.isArray(res.data) ? res.data.length : null))
+      .catch(() => setUnmatchedPaid(null));
+  }, []);
+  useEffect(() => {
+    getCostRateCountries()
+      .then((list) => setCountries(list || []))
+      .catch((err) => console.error("[PnlScreen] Could not load the countries:", err));
+  }, []);
 
   const load = useCallback(async () => {
-    const [start, end] = monthBounds(month);
+    const [start, end] = periodOf(from, to);
     setLoading(true);
     setError("");
     try {
@@ -118,11 +148,11 @@ export default function PnlScreen() {
     } finally {
       setLoading(false);
     }
-  }, [month, country]);
+  }, [from, to, country]);
   useSoftRefresh(load);
 
   const openPartner = async (row) => {
-    const [start, end] = monthBounds(month);
+    const [start, end] = periodOf(from, to);
     setPartner(row);
     try {
       const res = await getChainLines(start, end, { partnerUserId: row.key });
@@ -146,12 +176,31 @@ export default function PnlScreen() {
         icon={<BarChart3 className="h-4 w-4" />}
         right={
           <div className="flex items-center gap-2">
-            <Input type="month" value={month} onChange={setMonth} />
+            <div className="flex flex-wrap items-end gap-2">
+              <Input type="month" label="From" value={from} onChange={(v) => setFrom(v > to ? to : v)} />
+              <Input type="month" label="To" value={to} onChange={(v) => setTo(v < from ? from : v)} />
+              {[
+                ["Month", 0],
+                ["Quarter", 2],
+                ["Year", null],
+              ].map(([label, back]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setTo(thisMonth);
+                    setFrom(back === null ? `${thisMonth.slice(0, 4)}-01` : addMonths(thisMonth, -back));
+                  }}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                >
+                  This {label.toLowerCase()}
+                </button>
+              ))}
+            </div>
             <select className="rounded-xl border bg-white px-2 py-2 text-sm" value={country}
-              onChange={(e) => setCountry(e.target.value)} aria-label="Location">
-              <option value="">All locations</option>
-              {(report?.by_location || []).filter((l) => l.key).map((l) => <option key={l.key} value={l.key}>{l.key}</option>)}
-              {country && !(report?.by_location || []).some((l) => l.key === country) ? <option value={country}>{country}</option> : null}
+              onChange={(e) => setCountry(e.target.value)} aria-label="Country">
+              <option value="">All countries</option>
+              {countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
             </select>
             <Button variant="ghost" onClick={load} disabled={loading}>
               <RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} /> Refresh
@@ -177,6 +226,23 @@ export default function PnlScreen() {
                 value={usd(report.pending_approval_usd_cents)}
                 hint={`timesheets awaiting approval · ${usd(report.pending_expenses_usd_cents)} expenses awaiting manager`}
               />
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <Tile label="Gross profit" value={usd(report.revenue_usd_cents - report.delivery_cost_usd_cents)}
+                hint="income less delivery cost (staff on projects and sub-vendors)" />
+              <Tile label="EBITDA" value={report.cost_data_complete ? usd(report.margin_usd_cents) : "—"}
+                hint={report.cost_data_complete ? `${pct(report.margin_pct)} of income, before depreciation, interest and tax`
+                  : "not shown until every cost is complete"} />
+              <Tile label="Net profit" value="—"
+                hint="needs depreciation, interest and tax, which are not recorded yet" />
+              <Tile label="Cash position" value={usd(report.collected_usd_cents)}
+                hint={`collected (cash basis) of ${usd(report.revenue_usd_cents)} earned (accrual); ${usd(report.revenue_usd_cents - report.collected_usd_cents)} still owed by clients`} />
+            </div>
+            <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+              <span className="font-semibold">Bank reconciliation:</span>{" "}
+              {unmatchedPaid == null ? "not available" : unmatchedPaid === 0
+                ? "every paid invoice is matched to a bank line" : `${unmatchedPaid} paid invoice(s) not yet matched to a bank line`}
+              {" "}· open the Bank Reconciliation tab to match them.
             </div>
             {!report.cost_data_complete ? (
               <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
