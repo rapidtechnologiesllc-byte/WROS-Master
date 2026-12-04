@@ -1,5 +1,5 @@
-// My reported issues (2026-12-03): the issues I reported from Ask Flash -> Report an Issue, with their ticket ID
-// (WR-00042), status and the activity on each. A fix comes back as "Ready for retest": I try it and press "It works"
+// My reported issues (2026-12-03): the issues I reported from Ask Flash -> Report an Issue, with their ticket number
+// (#42), status and the activity on each. A fix comes back as "Ready for retest": I try it and press "It works"
 // (closed as fixed) or "Still broken" (reopened, saying what still fails). Each step is also emailed to me; the
 // emails link here with ?issue=<id>, which opens that issue.
 import { useCallback, useEffect, useState } from "react";
@@ -8,7 +8,9 @@ import { Card } from "../components/ui";
 import { commentOnMyIssue, getMyIssue, listMyIssues, retestMyIssue } from "../services/api/defects";
 import cx from "../utils/cx";
 import { useSoftRefresh } from "../utils/softRefresh";
-import { CLOSED_ISSUE_STATUSES, ISSUE_STATUS_LABELS, ISSUE_STATUS_STYLES, issueTime } from "../utils/issueStatus";
+import {
+  CLOSED_ISSUE_STATUSES, ISSUE_STATUS_LABELS, ISSUE_STATUS_STYLES, TRIAGE_STYLES, issueTime,
+} from "../utils/issueStatus";
 
 function StatusBadge({ status }) {
   return (
@@ -68,6 +70,20 @@ function MyIssueDetail({ issueId, onChanged, onClose }) {
         <span className="text-gray-600">Being handled by: {issue.assignee_name || "not assigned yet"}</span>
       </div>
       <p className="whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-sm text-gray-800">{issue.description}</p>
+      {issue.triage_verdict ? (
+        <div className="space-y-1 rounded-lg border p-3 text-sm">
+          <div className="text-xs">
+            <span className="font-semibold text-gray-700">We checked it: </span>
+            <span className={cx("rounded px-2 py-0.5", TRIAGE_STYLES[issue.triage_verdict])}>{issue.triage_label}</span>
+            {issue.duplicate_of ? <span className="ml-2 text-gray-600">Same problem as {issue.duplicate_of}, fixed together.</span> : null}
+          </div>
+          {issue.triage_verdict === "NEEDS_INFO" ? (
+            <div className="text-gray-700">We found no error on record for this. Please add the exact steps, what you expected and what you saw, below.</div>
+          ) : issue.root_cause ? (
+            <div className="text-gray-700"><span className="font-semibold">What we found:</span> {issue.root_cause}</div>
+          ) : null}
+        </div>
+      ) : null}
       {issue.resolution ? (
         <div className="text-sm text-gray-700"><span className="font-semibold">What was done:</span> {issue.resolution}</div>
       ) : null}
@@ -175,7 +191,7 @@ export default function MyReportedIssuesScreen() {
   return (
     <Card
       title="My reported issues"
-      subtitle={`Issues you reported from Ask Flash, with their ticket IDs. ${waiting ? `${waiting} waiting for your retest.` : ""}`}
+      subtitle={`Issues you reported from Ask Flash, with their ticket numbers. ${waiting ? `${waiting} waiting for your retest.` : ""}`}
     >
       <div className="px-5 py-4">
         {error ? <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div> : null}
@@ -183,7 +199,7 @@ export default function MyReportedIssuesScreen() {
           <table className="min-w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-gray-500">
-                <th className="px-2 py-2">Ticket ID</th>
+                <th className="px-2 py-2">Ticket number</th>
                 <th className="px-2 py-2">Summary</th>
                 <th className="px-2 py-2">Status</th>
                 <th className="px-2 py-2">Reported</th>

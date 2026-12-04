@@ -1,8 +1,10 @@
 // Reported issues: report one from the app (Ask Flash -> Report an Issue) and work the HRMS issue log
 // (Admin -> System -> Reported Issues). Stored in HRMS; nothing is sent to an outside tracker.
 // The reporter's own issues (/defects/mine): follow them, comment, and retest a fix (works -> closed, else reopened).
-import { apiRequest } from "./client";
+import { apiRequest, getRecentApiFailures } from "./client";
 
+// The report carries the calls that failed in this session and the page it was raised on: the server checks the
+// issue against them (is it a real bug, where it fails, how to fix it) the moment it is logged.
 export const reportDefect = async (description, affected_screen, severity = "MEDIUM", blocking_production = false) => {
   const { data } = await apiRequest("/defects/report", {
     method: "POST",
@@ -11,8 +13,15 @@ export const reportDefect = async (description, affected_screen, severity = "MED
       affected_screen,
       severity,
       blocking_production,
+      page_url: window.location.pathname + window.location.search,
+      recent_failures: getRecentApiFailures(),
     }),
   });
+  return data;
+};
+
+export const retriageReportedIssue = async (id) => {
+  const { data } = await apiRequest(`/defects/${id}/triage`, { method: "POST" });
   return data;
 };
 

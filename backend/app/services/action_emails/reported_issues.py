@@ -1,5 +1,5 @@
-"""Emails along a reported issue's life (2026-12-03: a reporter got no acknowledgment, no ticket ID, no progress and no
-word when it was fixed). The reporter hears: that it is logged (with its ticket ID), each status change, every comment
+"""Emails along a reported issue's life (2026-12-03: a reporter got no acknowledgment, no ticket number, no progress and no
+word when it was fixed). The reporter hears: that it is logged (with its ticket number), each status change, every comment
 by someone else, when the fix is ready for them to retest, and when it closes. The assignee hears when it is assigned
 to them and when the reporter comments, retests or reopens it.
 
@@ -31,7 +31,7 @@ _STATUS_NEWS = {
 
 
 def _title(issue: ReportedIssue) -> str:
-    return f"{issue.reference}: {issue.summary}"
+    return f"{issue.ticket}: {issue.summary}"
 
 
 def _reporter(issue: ReportedIssue) -> Team:
@@ -54,7 +54,7 @@ def _step(db: Session, issue: ReportedIssue) -> int:
 
 
 def _details(issue: ReportedIssue, *, with_resolution: bool = False) -> List[str]:
-    lines = [f"Ticket ID: {issue.reference}", f"Screen: {issue.screen}",
+    lines = [f"Ticket number: {issue.ticket}", f"Screen: {issue.screen}",
              f"Severity: {issue.severity}" + (" (blocking)" if issue.blocking else "")]
     if with_resolution and issue.resolution:
         lines.append(f"What was done: {issue.resolution}")
@@ -65,24 +65,35 @@ def _to_reporter(db: Session, issue: ReportedIssue, step: str, subject: str, ope
                  details: Optional[List[str]] = None, actor_id: Optional[str] = None) -> int:
     return send(db, _reporter(issue), actor_id=actor_id, key=f"issue-{step}-{issue.id}-{_step(db, issue)}",
                 subject=subject, opening=opening, details=details or _details(issue),
-                link_path=f"{MY_ISSUES}?issue={issue.id}", link_label=f"Open {issue.reference}")
+                link_path=f"{MY_ISSUES}?issue={issue.id}", link_label=f"Open {issue.ticket}")
 
 
 def _to_assignee(db: Session, issue: ReportedIssue, step: str, subject: str, opening: str,
                  details: Optional[List[str]] = None, actor_id: Optional[str] = None) -> int:
     return send(db, _assignee(issue), actor_id=actor_id, key=f"issue-{step}-{issue.id}-{_step(db, issue)}",
                 subject=subject, opening=opening, details=details or _details(issue),
-                link_path=f"{ISSUE_LOG}&issue={issue.id}", link_label=f"Open {issue.reference}")
+                link_path=f"{ISSUE_LOG}&issue={issue.id}", link_label=f"Open {issue.ticket}")
 
 
 @after_commit("reported_issues")
 def notify_reported(db: Session, issue: ReportedIssue) -> int:
-    """The acknowledgment: the reporter is the actor here, and is emailed anyway (actor_id None)."""
+    """The acknowledgment, with what the automatic check found: the reporter is the actor here, and is emailed anyway
+    (actor_id None)."""
+    from app.services.reported_issue_triage_service import VERDICT_LABELS
+
+    found = []
+    if issue.triage_verdict:
+        found.append(f"We checked it automatically: {VERDICT_LABELS[issue.triage_verdict]}.")
+        if issue.triage_verdict == "NEEDS_INFO":
+            found.append("We found no error on record for it, so please reply on the issue with the exact steps, what "
+                         "you expected and what you saw.")
+        elif issue.root_cause:
+            found.append(f"What we found: {issue.root_cause}")
     return _to_reporter(db, issue, "reported", f"We received your report: {_title(issue)}",
-                        f"Thank you. Your report is logged as {issue.reference} and is tracked until it is fixed. "
-                        "Quote this ticket ID in any follow-up. You will get an email when it is picked up, when the "
+                        f"Thank you. Your report is logged as {issue.ticket} and is tracked until it is fixed. "
+                        "Quote this ticket number in any follow-up. You will get an email when it is picked up, when the "
                         "fix is ready for you to retest, and when it closes.",
-                        [*_details(issue), f"What you reported: {issue.description}"])
+                        [*_details(issue), f"What you reported: {issue.description}", *found])
 
 
 @after_commit("reported_issues")
@@ -90,7 +101,7 @@ def notify_status(db: Session, issue: ReportedIssue, *, previous: str, actor_id:
     if previous == issue.status or issue.status not in _STATUS_NEWS:
         return 0
     headline, opening = _STATUS_NEWS[issue.status]
-    sent = _to_reporter(db, issue, f"status-{issue.status.lower()}", f"{issue.reference} {headline}",
+    sent = _to_reporter(db, issue, f"status-{issue.status.lower()}", f"{issue.ticket} {headline}",
                         f"Your report \"{issue.summary}\" {headline}. {opening}",
                         _details(issue, with_resolution=True), actor_id=actor_id)
     return sent
@@ -102,7 +113,7 @@ def notify_assigned(db: Session, issue: ReportedIssue, *, actor_id: Optional[str
         return 0
     by = user_name(db, actor_id) or "Someone"
     return _to_assignee(db, issue, "assigned", f"Assigned to you: {_title(issue)}",
-                        f"{by} assigned reported issue {issue.reference} to you.",
+                        f"{by} assigned reported issue {issue.ticket} to you.",
                         [*_details(issue), f"Reported by: {issue.reporter_name or 'unknown'}",
                          f"What was reported: {issue.description}"], actor_id=actor_id)
 
@@ -113,9 +124,9 @@ def notify_comment(db: Session, issue: ReportedIssue, *, author_id: Optional[str
     author = user_name(db, author_id) or "Someone"
     sent = 0
     if author_id != issue.reported_by_user_id:
-        sent += _to_reporter(db, issue, "comment", f"New comment on {issue.reference}",
+        sent += _to_reporter(db, issue, "comment", f"New comment on {issue.ticket}",
                              f"{author} commented on your report \"{issue.summary}\": {body}", actor_id=author_id)
-    sent += _to_assignee(db, issue, "comment", f"New comment on {issue.reference}",
+    sent += _to_assignee(db, issue, "comment", f"New comment on {issue.ticket}",
                          f"{author} commented on \"{issue.summary}\": {body}", actor_id=author_id)
     return sent
 
@@ -130,11 +141,11 @@ def notify_retested(db: Session, issue: ReportedIssue, *, passed: bool, note: Op
     outcome = "it works; closed as fixed" if passed else f"still broken; reopened. {note or ''}".strip()
     sent = send(db, team, actor_id=issue.reported_by_user_id,
                 key=f"issue-retest-{issue.id}-{_step(db, issue)}",
-                subject=f"{issue.reference} retested: {'works' if passed else 'still broken'}",
+                subject=f"{issue.ticket} retested: {'works' if passed else 'still broken'}",
                 opening=f"{issue.reporter_name or 'The reporter'} retested \"{issue.summary}\": {outcome}",
-                details=_details(issue), link_path=f"{ISSUE_LOG}&issue={issue.id}", link_label=f"Open {issue.reference}")
+                details=_details(issue), link_path=f"{ISSUE_LOG}&issue={issue.id}", link_label=f"Open {issue.ticket}")
     sent += _to_reporter(db, issue, "retest-confirmed",
-                         f"{issue.reference} {'is closed as fixed' if passed else 'is reopened'}",
+                         f"{issue.ticket} {'is closed as fixed' if passed else 'is reopened'}",
                          "Thanks for retesting. " + ("The issue is closed as fixed." if passed else
                                                      "It is reopened and back in the queue; you will hear when the "
                                                      "next fix is ready."))
@@ -145,7 +156,7 @@ def notify_retested(db: Session, issue: ReportedIssue, *, passed: bool, note: Op
 def notify_auto_closed(db: Session, issue: ReportedIssue) -> int:
     from app.core.config import settings
 
-    return _to_reporter(db, issue, "auto-closed", f"{issue.reference} is closed as fixed",
+    return _to_reporter(db, issue, "auto-closed", f"{issue.ticket} is closed as fixed",
                         f"Your report \"{issue.summary}\" was ready for retest for {settings.RETEST_AUTO_CLOSE_DAYS} "
                         "days without an answer, so it is closed as fixed. If it still goes wrong, comment on it or "
                         "report it again.", _details(issue, with_resolution=True))

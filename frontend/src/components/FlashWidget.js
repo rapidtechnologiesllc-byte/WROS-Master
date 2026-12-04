@@ -7,7 +7,7 @@
 // answer that yet" straight from the backend, never a fabricated
 // answer -- "strict mode."
 // 2026-08-07: Added "Report Issue" button for production defect feedback.
-// 2026-12-03: a report answers with its ticket ID (WR-00042), kept on screen until dismissed with a link to
+// 2026-12-03: a report answers with its ticket number (#42), kept on screen until dismissed with a link to
 // My reported issues; the reporter is also emailed the acknowledgment and every later step.
 // 2026-10-15: the conversation lives on the server (one per user): loaded on mount, polled while
 // the bubble is closed (unread badge), opened on a record by a deep link (?flash=kind:ref, e.g.
@@ -243,8 +243,8 @@ export default function FlashWidget() {
     try {
       const severity = reportForm.blocking ? "CRITICAL" : reportForm.severity;
       const result = await reportDefect(reportForm.description, screen, severity, reportForm.blocking);
-      if (!result?.defect_id) throw new Error("The report was not acknowledged with a ticket ID. Please try again.");
-      setReported({ ticket: result.defect_id, issueId: result.issue_id });
+      if (!result?.defect_id) throw new Error("The report was not acknowledged with a ticket number. Please try again.");
+      setReported({ ticket: result.defect_id, issueId: result.issue_id, verdict: result.triage_verdict, label: result.triage_label });
       setReportForm({ description: "", screen: "", screenOther: "", severity: "MEDIUM", blocking: false });
       setShowReportModal(false);
     } catch (err) {
@@ -264,8 +264,14 @@ export default function FlashWidget() {
               <CheckCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-600" />
               <div className="text-sm text-green-800">
                 <div className="font-semibold">Issue reported: {reported.ticket}</div>
+                {reported.label ? (
+                  <div className="mt-1">
+                    We checked it: <span className="font-semibold">{reported.label}</span>.
+                    {reported.verdict === "NEEDS_INFO" ? " No error was on record, so please add the exact steps on the issue." : ""}
+                  </div>
+                ) : null}
                 <div className="mt-1">
-                  Quote this ticket ID in any follow-up. We have emailed you a copy and will email you as it progresses
+                  Quote this ticket number in any follow-up. We have emailed you a copy and will email you as it progresses
                   and when the fix is ready for you to retest.
                 </div>
                 <button

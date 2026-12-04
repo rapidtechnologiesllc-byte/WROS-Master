@@ -14,6 +14,9 @@ OPS_COMMAND:
   repair-employee-logins          email each of them a set-password link (up to OPS_LIMIT)
   default-password-check          read-only: whether admin@ / superuser@ / test@ still have a password that was once
                                   published in the docs (prints yes/no only)
+  triage-issue     run the automatic triage on one reported issue (OPS_REFERENCE: its ticket number, #42, or the
+                   end of an old DEFECT-... reference, e.g. 6303) and print it: the report, its thread, the verdict, root
+                   cause, fix steps and fix brief. Writes the triage on the ticket (the same as "Run triage again")
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
                    works (organizer lookup, meeting lookup, transcripts, the calendar event): status codes and
                    Graph error codes only, never addresses or content
@@ -343,6 +346,45 @@ def default_password_check() -> int:
         db.close()
 
 
+def triage_issue(reference: str) -> int:
+    """Triage one reported issue and print what an engineer needs to fix it."""
+    from app.core.database import SessionLocal
+    from app.services import reported_issue_service as issues
+    from app.services import reported_issue_triage_service as triage
+
+    if not re.fullmatch(r"#?[A-Za-z0-9-]{1,64}", reference or ""):
+        say("OPS_REFERENCE must be a ticket number (#42) or the end of an old reference (letters, digits, dashes)")
+        return 2
+    db = SessionLocal()
+    try:
+        matches = issues.find_by_ticket(db, reference)
+        if len(matches) != 1:
+            say(f"{len(matches)} issues match {reference!r}: "
+                + ", ".join(f"{i.ticket} ({i.reference})" for i in matches[:20]))
+            return 2
+        issue = matches[0]
+        triage.triage(db, issue)
+        db.commit()
+        formerly = f" (formerly {issue.legacy_reference})" if issue.legacy_reference else ""
+        say(f"{issue.ticket}{formerly} | {issue.status} | {issue.severity}{' blocking' if issue.blocking else ''}"
+            f" | screen {issue.screen} | reported {issue.created_at:%Y-%m-%d %H:%M} UTC by {issue.reporter_name or '-'}")
+        say(f"Summary: {issue.summary}")
+        for line in (issue.description or "").splitlines():
+            say(f"  | {line}")
+        say("Thread:")
+        for comment in issues.comments(db, issue.id)[-12:]:
+            first, *rest = (comment.body or "").splitlines() or [""]
+            say(f"  - {comment.created_at:%Y-%m-%d %H:%M} {comment.author_name or 'System'}: {first}")
+            for line in rest:
+                say(f"      {line}")
+        say("Fix brief:")
+        for line in triage.fix_brief(issue).splitlines():
+            say(f"  {line}")
+        return 0
+    finally:
+        db.close()
+
+
 def main() -> int:
     import importlib
     importlib.import_module("app.models")  # every table known before queries
@@ -365,6 +407,8 @@ def main() -> int:
         return default_password_check()
     if command == "teams-transcript-check":
         return teams_transcript_check()
+    if command == "triage-issue":
+        return triage_issue(os.getenv("OPS_REFERENCE", "").strip())
     if command == "smoke-candidate":
         return smoke(os.getenv("OPS_EMAIL", "").strip(), os.getenv("OPS_TIMEZONE") or "America/Los_Angeles")
     say(f"unknown OPS_COMMAND {command!r}")

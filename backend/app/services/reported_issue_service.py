@@ -1,10 +1,11 @@
 """Reported issues (CEO 2026-11-27): record every report, list them, move them through their status, and bring in the
 reports written to the old DEFECTS_LOG.md file before this existed.
 
-The reporter's side (2026-12-03): a report gets a ticket ID (WR-00042); a fix by someone else goes to READY_FOR_RETEST
+The reporter's side (2026-12-03): a report gets a ticket number (#42, the issue's own number, CEO 2026-12-04); a fix by someone else goes to READY_FOR_RETEST
 and only the reporter closes it (retest passed -> FIXED) or reopens it (failed -> OPEN, with what still fails); one the
 reporter leaves untested for RETEST_AUTO_CLOSE_DAYS closes itself. The emails are app.services.action_emails.
 reported_issues, sent by the caller after its commit."""
+import json
 import logging
 import os
 import re
@@ -32,12 +33,24 @@ def summary_of(description: str) -> str:
     return first[:252] + "..." if len(first) > 255 else first
 
 
-TICKET_PREFIX = "WR-"
-
-
 def ticket_id(issue_id: int) -> str:
-    """The short ticket ID a reporter is given and quotes back: WR-00042."""
-    return f"{TICKET_PREFIX}{issue_id:05d}"
+    """The ticket number a reporter is given and quotes back: #42 (the same as ReportedIssue.ticket)."""
+    return f"#{issue_id}"
+
+
+def find_by_ticket(db: Session, text: str) -> List[ReportedIssue]:
+    """The issues a person's reference points at: "#42" or "42" is ticket 42; anything else (or digits no ticket has)
+    is the end of an old DEFECT-... reference, e.g. "6303"."""
+    text = (text or "").strip()
+    number = text.lstrip("#")
+    if text.startswith("#") and number.isdigit():
+        issue = db.get(ReportedIssue, int(number))
+        return [issue] if issue is not None else []
+    legacy = db.query(ReportedIssue).filter(ReportedIssue.reference.ilike(f"%{text}")).all() if text else []
+    if legacy or not number.isdigit():
+        return legacy
+    issue = db.get(ReportedIssue, int(number))
+    return [issue] if issue is not None else []
 
 
 def _pending_reference() -> str:
@@ -48,7 +61,8 @@ def _pending_reference() -> str:
 
 
 def report(db: Session, user: Users, *, screen: str, description: str, severity: str, blocking: bool,
-           summary: Optional[str] = None, issue_type: str = "BUG") -> ReportedIssue:
+           summary: Optional[str] = None, issue_type: str = "BUG",
+           client_context: Optional[dict] = None) -> ReportedIssue:
     if not (description or "").strip():
         raise IssueRefused("Say what went wrong")
     if not (screen or "").strip():
@@ -63,12 +77,13 @@ def report(db: Session, user: Users, *, screen: str, description: str, severity:
                           summary=(summary or "").strip()[:255] or summary_of(description), issue_type=issue_type,
                           reported_by_user_id=user.UserID, reporter_name=user.UserName or user.UserEmail,
                           screen=screen.strip()[:255], description=description.strip(), severity=severity,
-                          blocking=bool(blocking), status="OPEN")
+                          blocking=bool(blocking), status="OPEN",
+                          client_context=json.dumps(client_context, default=str) if client_context else None)
     db.add(issue)
     db.flush()
     issue.reference = ticket_id(issue.id)
     db.flush()
-    logger.warning(f"[ReportedIssue] {issue.reference} {severity} on {issue.screen} by {user.UserID}"
+    logger.warning(f"[ReportedIssue] {issue.ticket} {severity} on {issue.screen} by {user.UserID}"
                    + (" (BLOCKING production)" if blocking else ""))
     return issue
 

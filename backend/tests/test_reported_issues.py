@@ -16,7 +16,7 @@ def test_a_report_is_tracked_with_summary_and_blocking_means_critical(db):
                           severity="LOW", blocking=True)
     assert issue.status == "OPEN" and issue.severity == "CRITICAL" and issue.blocking
     assert issue.summary == "Schedule button does nothing" and issue.reporter_name == "Asha Rao"
-    assert issue.reference == f"WR-{issue.id:05d}"
+    assert issue.reference == issue.ticket == f"#{issue.id}" and issue.legacy_reference is None
     with pytest.raises(issues.IssueRefused):
         issues.report(db, reporter, screen="Candidates", description="  ", severity="LOW", blocking=False)
 
@@ -71,6 +71,9 @@ Cannot schedule interviews at all
     assert issues.import_legacy_log(db, str(log)) == 1
     assert issues.import_legacy_log(db, str(log)) == 0
     row = db.query(ReportedIssue).filter(ReportedIssue.reference == "DEFECT-2026-11-20T101500").one()
+    assert row.ticket == f"#{row.id}" and row.legacy_reference == "DEFECT-2026-11-20T101500"
+    assert issues.find_by_ticket(db, "101500") == [row]  # the end of the old reference
+    assert issues.find_by_ticket(db, f"#{row.id}") == [row]
     assert row.blocking and row.severity == "CRITICAL" and row.summary == "Cannot schedule interviews at all"
     assert row.screen == "Candidates" and row.reporter_name == "Nobody"
 
@@ -109,8 +112,8 @@ def test_the_reporter_is_acknowledged_with_the_ticket_id(db):
     with patch(QUEUE, return_value=True) as queue:
         assert emails.notify_reported(db, issue) == 1
     (to, subject, paragraphs, link), = _sent(queue)
-    assert to == reporter.UserID and issue.reference in subject
-    assert any(f"Ticket ID: {issue.reference}" == p for p in paragraphs)
+    assert to == reporter.UserID and issue.ticket in subject
+    assert any(f"Ticket number: {issue.ticket}" == p for p in paragraphs)
     assert link == f"/my-issues?issue={issue.id}"
 
 
@@ -167,7 +170,7 @@ def test_an_untested_fix_closes_itself_and_the_reporter_is_told(db):
     with patch(QUEUE, return_value=True) as queue:
         result = issues.run_retest_auto_close(db)
     assert result["closed"] >= 1 and stale.status == "FIXED" and fresh.status == "READY_FOR_RETEST"
-    assert any(to == reporter.UserID and stale.reference in subject for to, subject, _, _ in _sent(queue))
+    assert any(to == reporter.UserID and stale.ticket in subject for to, subject, _, _ in _sent(queue))
 
 
 def test_comments_reach_the_other_side_never_the_author(db):
@@ -205,3 +208,13 @@ def test_the_reporters_own_routes_need_only_a_sign_in():
             values = [c.cell_contents for dep in route.dependant.dependencies
                       for c in (getattr(dep.call, "__closure__", None) or ()) if isinstance(c.cell_contents, str)]
             assert "my-tasks" in values and "error-logs" not in values
+
+
+def test_ticket_numbers_are_plain_numbers_and_digits_find_the_ticket(db):
+    """CEO 2026-12-04: "make the defect# easier, go from #1 and so on"."""
+    user = f.user(db)
+    issue = issues.report(db, user, screen="Jobs", description="x", severity="LOW", blocking=False)
+    assert issue.ticket == f"#{issue.id}"
+    assert issues.find_by_ticket(db, issue.ticket) == [issue]
+    assert issues.find_by_ticket(db, str(issue.id)) == [issue]
+    assert issues.find_by_ticket(db, "#999999999") == []

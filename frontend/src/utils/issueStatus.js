@@ -24,3 +24,12 @@ export const ISSUE_PRIORITY_STYLES = {
 };
 export const CLOSED_ISSUE_STATUSES = ["FIXED", "WONT_FIX", "DUPLICATE"];
 export const issueTime = (iso) => (iso ? new Date(iso).toLocaleString() : "-");
+
+// The automatic triage's verdict on a report (reported_issue_triage_service)
+export const TRIAGE_STYLES = {
+  CONFIRMED_BUG: "bg-rose-100 text-rose-800",
+  ACCESS_DECISION: "bg-violet-100 text-violet-800",
+  REFUSED_INPUT: "bg-amber-100 text-amber-800",
+  NEEDS_INFO: "bg-gray-100 text-gray-700",
+  QUESTION: "bg-sky-100 text-sky-800",
+};

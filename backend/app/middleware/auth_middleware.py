@@ -339,6 +339,38 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
                 return False
         return True
 
+_MAX_RECORDED_BODY = 4096
+
+
+async def _record_failure(request: Request, status_code: int, message: str, exc=None) -> None:
+    from starlette.concurrency import run_in_threadpool
+
+    from app.services.error_log_service import record_request_failure, should_record_request
+
+    user_id = getattr(request.state, "user_id", None)
+    if not should_record_request(status_code, user_id):
+        return
+    await run_in_threadpool(record_request_failure, method=request.method, path=request.url.path,
+                            status_code=status_code, user_id=user_id, message=message, exc=exc)
+
+
+async def _record_failed_response(request: Request, response):
+    """Record a failed response with its message (the JSON detail), then hand back an identical response."""
+    from starlette.responses import Response
+
+    from app.services.error_log_service import should_record_request
+
+    if not should_record_request(response.status_code, getattr(request.state, "user_id", None)):
+        return response
+    body = b""
+    async for chunk in response.body_iterator:
+        body += chunk
+    message = body[:_MAX_RECORDED_BODY].decode("utf-8", errors="replace")
+    await _record_failure(request, response.status_code, message)
+    return Response(content=body, status_code=response.status_code, headers=dict(response.headers),
+                    media_type=response.media_type, background=response.background)
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """
     Middleware to log all incoming requests and responses.
@@ -364,9 +396,16 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             f"Client: {request.client.host if request.client else 'Unknown'}"
         )
         
-        # Process request
-        response = await call_next(request)
-        
+        # Process request. A failure is recorded against the person who made it (error_log), so a reported issue is
+        # checked against what actually failed for them (reported_issue_triage_service, 2026-12-04)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            await _record_failure(request, 500, f"{type(exc).__name__}: {exc}", exc)
+            raise
+        if response.status_code >= 400:
+            response = await _record_failed_response(request, response)
+
         # Calculate processing time
         process_time = (time.time() - start_time) * 1000
         
