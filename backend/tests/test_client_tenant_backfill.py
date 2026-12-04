@@ -7,7 +7,7 @@ from app.models.client import Client
 
 
 def _default_tenant(db):
-    db.execute(text("INSERT INTO tenants (id, name, is_active) VALUES (1, 'Default Tenant', true) ON CONFLICT (id) DO NOTHING"))
+    db.execute(text("INSERT INTO app_schema.tenants (id, name, is_active) VALUES (1, 'Default Tenant', true) ON CONFLICT (id) DO NOTHING"))
 
 
 def test_a_client_with_no_tenant_takes_the_default_tenant(db):

@@ -472,9 +472,9 @@ def _client_tenant_backfill(db: Session) -> int:
     takes the tenant of its projects, else the default tenant 1 when that tenant exists (a row is left as it is
     otherwise, rather than pointed at a missing tenant)."""
     result = db.execute(text(
-        "UPDATE clients SET tenant_id = COALESCE("
-        "(SELECT p.tenant_id FROM projects p WHERE p.client_id = clients.id AND p.tenant_id IS NOT NULL "
-        "ORDER BY p.created_at LIMIT 1), (SELECT 1 WHERE EXISTS (SELECT 1 FROM tenants WHERE id = 1))) "
+        "UPDATE app_schema.clients SET tenant_id = COALESCE("
+        "(SELECT p.tenant_id FROM app_schema.projects p WHERE p.client_id = clients.id AND p.tenant_id IS NOT NULL "
+        "ORDER BY p.created_at LIMIT 1), (SELECT 1 WHERE EXISTS (SELECT 1 FROM app_schema.tenants WHERE id = 1))) "
         "WHERE tenant_id IS NULL"))
     return result.rowcount or 0
 
