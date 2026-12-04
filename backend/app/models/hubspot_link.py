@@ -30,6 +30,26 @@ class HubSpotLink(Base):
     last_synced_at = Column(DateTime, nullable=False, server_default=func.now())
 
 
+class HubSpotDealState(Base):
+    """The last values both systems agreed on for one linked deal.
+
+    A field changed on one side since this baseline is that side's change; a field changed on both
+    sides is a conflict, resolved by last change. Each side's baseline is only moved when that side
+    actually agrees, so a blocked or failed write is retried on the next run instead of lost.
+    """
+    __tablename__ = "hubspot_deal_states"
+
+    opportunity_id = Column(String(512), primary_key=True)
+    hubspot_deal_id = Column(String(64), nullable=False, unique=True)
+    hs_stage = Column(String(64), nullable=True)        # raw HubSpot dealstage id
+    hs_amount_cents = Column(Integer, nullable=True)
+    hs_close_date = Column(String(10), nullable=True)   # YYYY-MM-DD
+    wros_stage = Column(String(20), nullable=True)
+    wros_amount_cents = Column(Integer, nullable=True)
+    wros_close_date = Column(String(10), nullable=True)  # YYYY-MM-DD
+    updated_at = Column(DateTime, nullable=False, server_default=func.now())
+
+
 class HubSpotSyncRun(Base):
     __tablename__ = "hubspot_sync_runs"
 

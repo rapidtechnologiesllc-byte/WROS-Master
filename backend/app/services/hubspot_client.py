@@ -8,6 +8,7 @@ Only reads are implemented: WROS never writes to HubSpot in this integration.
 """
 import logging
 import os
+import time
 from typing import Any, Dict, Iterable, List, Optional
 
 import requests
@@ -19,7 +20,11 @@ TOKEN_ENV = "HUBSPOT_ACCESS_TOKEN"
 PIPELINE_ID = "default"  # the "Sales Pipeline" in the BlitzenX portal
 PAGE_SIZE = 100          # HubSpot's maximum for list and batch endpoints
 
-DEAL_PROPERTIES = ["dealname", "dealstage", "amount", "pipeline", "closedate", "hubspot_owner_id"]
+DEAL_PROPERTIES = ["dealname", "dealstage", "amount", "pipeline", "closedate", "hubspot_owner_id",
+                   "hs_lastmodifieddate"]
+# HubSpot's default association type ids (deal -> company, deal -> contact), per the v4 association API.
+DEAL_TO_COMPANY_ASSOCIATION = {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 5}
+RATE_LIMIT_RETRY_SECONDS = 10  # one retry after a 429; HubSpot's burst window is 10 seconds
 COMPANY_PROPERTIES = ["name", "domain", "industry", "country"]
 CONTACT_PROPERTIES = ["firstname", "lastname", "email", "jobtitle", "phone"]
 # Activity object types synced from HubSpot, with the property holding each one's title or body.
@@ -48,6 +53,10 @@ class HubSpotClient:
         url = f"{HUBSPOT_API}{path}"
         try:
             response = self._session.request(method, url, timeout=30, **kwargs)
+            if response.status_code == 429:
+                # Burst limit hit: wait out the window once, then try again.
+                time.sleep(RATE_LIMIT_RETRY_SECONDS)
+                response = self._session.request(method, url, timeout=30, **kwargs)
         except requests.RequestException as exc:
             raise HubSpotError(f"HubSpot unreachable: {type(exc).__name__}") from exc
         if response.status_code >= 400:
@@ -87,6 +96,21 @@ class HubSpotClient:
             for item in body.get("results", []):
                 found[str(item["id"])] = item
         return found
+
+    def update_deal(self, deal_id: str, properties: Dict[str, str]) -> None:
+        """Writes the given deal properties. Only the properties passed are changed."""
+        self._request("PATCH", f"/crm/v3/objects/deals/{deal_id}", json={"properties": properties})
+
+    def create_deal(self, properties: Dict[str, str], company_id: str) -> str:
+        """Creates a deal associated with a company and returns the new HubSpot deal id."""
+        body = {
+            "properties": properties,
+            "associations": [{
+                "to": {"id": company_id},
+                "types": [DEAL_TO_COMPANY_ASSOCIATION],
+            }],
+        }
+        return str(self._request("POST", "/crm/v3/objects/deals", json=body)["id"])
 
     def companies(self, ids: List[str]) -> Dict[str, Dict[str, Any]]:
         return self._batch_read("companies", ids, COMPANY_PROPERTIES)
