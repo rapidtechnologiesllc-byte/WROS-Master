@@ -199,6 +199,12 @@ def setup_database():
             print(f"✗ FATAL: Cannot create schema: {e2}")
             raise
 
+    # Step 4b: Run the app's startup seeding once, before any test writes. It commits on its own
+    # connection (outside each test's rollback); if it first ran mid-test, it collided with the
+    # test's uncommitted rows and committed seed data for the wrong tenant that every later test saw.
+    from app.core.db_contract import initialize_database
+    initialize_database()
+
     # Step 5: Verify tables were created
     inspector = inspect(engine)
     table_count = len(inspector.get_table_names(schema="app_schema"))
