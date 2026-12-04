@@ -6,6 +6,10 @@
 # Core Framework
 # ----------------------------------------------------------------------------
 fastapi>=0.115.0,<1.0.0          # Modern web framework for building APIs
+# FastAPI's native telemetry calls opentelemetry's get_logger() the pre-1.46 way: with opentelemetry-api 1.46.0
+# (released 2026-12-04) every request fails with "get_logger() takes 1 positional argument" (CI on PR 604).
+# It comes in transitively; held below 1.46 until FastAPI supports the new signature.
+opentelemetry-api>=1.30.0,<1.46.0
 uvicorn[standard]>=0.32.0,<1.0.0 # ASGI server with WebSocket support
 pydantic>=2.10.0,<3.0.0          # Data validation using Python type hints
 pydantic-settings>=2.0.0,<3.0.0  # Settings management for Pydantic v2

@@ -41,5 +41,11 @@ class ErrorLog(Base):
     # built yet, this table is Step 4's real read surface for it once
     # it exists. Nullable: most errors aren't integration-specific.
     integration_name = Column(String(512), nullable=True, index=True)
+    # a failed request (RequestLoggingMiddleware, 2026-12-04): who made it, where, and the status it got, so a reported
+    # issue is checked against what actually failed for its reporter
+    user_id = Column(String(512), nullable=True, index=True)
+    request_method = Column(String(10), nullable=True)
+    request_path = Column(String(512), nullable=True)
+    status_code = Column(Integer, nullable=True, index=True)
 
     created_at = Column(DateTime, server_default=func.now(), index=True)

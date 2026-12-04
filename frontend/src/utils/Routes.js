@@ -4,6 +4,7 @@ export const ROUTES = {
   MY_TIMESHEET: "/my-timesheet",
   MY_EXPENSES: "/my-expenses",
   MY_REFERRALS: "/my-referrals",
+  MY_ISSUES: "/my-issues",
   THUNDER: "/thunder",
   RESOURCE_MANAGEMENT: "/resource-management",
   CORE_PULL: "/core-pull",
