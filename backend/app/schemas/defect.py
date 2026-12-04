@@ -15,6 +15,7 @@ class DefectReportRequest(BaseModel):
 
 class DefectReportResponse(BaseModel):
     """Response after defect is logged."""
-    defect_id: str  # Unique defect identifier
+    defect_id: str  # the ticket ID the reporter quotes (WR-00042)
+    issue_id: int | None = None  # opens it under My reported issues (/my-issues?issue=<id>)
     timestamp: str  # ISO timestamp
     message: str  # Confirmation message

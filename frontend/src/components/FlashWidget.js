@@ -7,6 +7,8 @@
 // answer that yet" straight from the backend, never a fabricated
 // answer -- "strict mode."
 // 2026-08-07: Added "Report Issue" button for production defect feedback.
+// 2026-12-03: a report answers with its ticket ID (WR-00042), kept on screen until dismissed with a link to
+// My reported issues; the reporter is also emailed the acknowledgment and every later step.
 // 2026-10-15: the conversation lives on the server (one per user): loaded on mount, polled while
 // the bubble is closed (unread badge), opened on a record by a deep link (?flash=kind:ref, e.g.
 // a Direct certification decision from its task), with chips for the decisions waiting.
@@ -14,7 +16,7 @@
 // internal steps are marked hidden by the server and not shown.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { MessageCircleQuestion, Send, X, AlertCircle, CheckCircle, RotateCcw } from "lucide-react";
+import { MessageCircleQuestion, Send, X, AlertCircle, CheckCircle, RotateCcw, ListChecks } from "lucide-react";
 import {
   FLASH_WORKFLOW_DONE_EVENT,
   askFlash,
@@ -53,7 +55,8 @@ export default function FlashWidget() {
   // "Affected Screen" options: the screens in the user's own menu (GET /hr/me/navigation),
   // so a report always names a real screen instead of free text
   const [screenOptions, setScreenOptions] = useState([]);
-  const [actionSuccess, setActionSuccess] = useState(null);
+  // the last report's acknowledgment: { ticket, issueId }
+  const [reported, setReported] = useState(null);
   const scrollRef = useRef(null);
   const lastIdRef = useRef(null);
   const workflowRef = useRef(null);
@@ -240,7 +243,8 @@ export default function FlashWidget() {
     try {
       const severity = reportForm.blocking ? "CRITICAL" : reportForm.severity;
       const result = await reportDefect(reportForm.description, screen, severity, reportForm.blocking);
-      setActionSuccess(`Issue reported (${result?.defect_id || "logged"}). It is tracked until it is fixed.`);
+      if (!result?.defect_id) throw new Error("The report was not acknowledged with a ticket ID. Please try again.");
+      setReported({ ticket: result.defect_id, issueId: result.issue_id });
       setReportForm({ description: "", screen: "", screenOther: "", severity: "MEDIUM", blocking: false });
       setShowReportModal(false);
     } catch (err) {
@@ -253,15 +257,33 @@ export default function FlashWidget() {
   return (
     <>
       <ScreenErrorDisplay error={screenError} onDismiss={() => setScreenError(null)} />
-      {actionSuccess && (
-        <div className="fixed bottom-24 left-6 z-[9998] p-4 bg-green-50 border border-green-200 rounded-lg flex items-start justify-between max-w-xs">
-          <div className="flex items-start gap-3">
-            <CheckCircle className="h-5 w-5 text-green-600 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-green-800">{actionSuccess}</div>
+      {reported && (
+        <div className="fixed bottom-24 left-6 z-[9998] max-w-xs rounded-lg border border-green-200 bg-green-50 p-4" role="status">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <CheckCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-600" />
+              <div className="text-sm text-green-800">
+                <div className="font-semibold">Issue reported: {reported.ticket}</div>
+                <div className="mt-1">
+                  Quote this ticket ID in any follow-up. We have emailed you a copy and will email you as it progresses
+                  and when the fix is ready for you to retest.
+                </div>
+                <button
+                  type="button"
+                  className="mt-2 font-semibold text-green-900 underline"
+                  onClick={() => {
+                    navigate(reported.issueId ? `/my-issues?issue=${reported.issueId}` : "/my-issues");
+                    setReported(null);
+                  }}
+                >
+                  Track it in My reported issues
+                </button>
+              </div>
+            </div>
+            <button onClick={() => setReported(null)} className="text-green-600 hover:text-green-700" aria-label="Dismiss">
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button onClick={() => setActionSuccess(null)} className="text-green-600 hover:text-green-700">
-            <X className="h-4 w-4" />
-          </button>
         </div>
       )}
       <div className="fixed bottom-6 left-6 z-[9998]">
@@ -371,6 +393,14 @@ export default function FlashWidget() {
                 aria-label="Start a new conversation"
               >
                 <RotateCcw className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => navigate("/my-issues")}
+                className="rounded p-1 text-white/70 hover:bg-white/10 hover:text-white"
+                title="My reported issues"
+                aria-label="My reported issues"
+              >
+                <ListChecks className="h-4 w-4" />
               </button>
               <button
                 onClick={() => setShowReportModal(true)}

@@ -1,7 +1,10 @@
 // Reported issues (CEO 2026-11-27): every issue reported from Ask Flash -> Report an Issue, tracked in HRMS until it
 // is fixed. Laid out like an issue log (key, summary, type, priority, status, reporter, assignee, created / updated);
 // each issue opens with its description and a comment thread (status and assignee changes appear in it too).
+// 2026-12-03: "Fixed" on someone else's report goes to "Ready for retest" and the reporter closes it; the reporter is
+// emailed at each step. ?issue=<id> (from the emails) opens that issue.
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Card } from "../components/ui";
 import {
   commentOnReportedIssue, getReportedIssue, listReportedIssues, updateReportedIssue,
@@ -10,30 +13,15 @@ import { getUserDirectory } from "../services/api/users";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import cx from "../utils/cx";
 import { useSoftRefresh } from "../utils/softRefresh";
+import {
+  CLOSED_ISSUE_STATUSES, ISSUE_PRIORITY_STYLES, ISSUE_STATUS_LABELS, ISSUE_STATUS_STYLES, issueTime,
+} from "../utils/issueStatus";
 
-const STATUS_LABELS = {
-  OPEN: "Open",
-  IN_PROGRESS: "In progress",
-  FIXED: "Fixed",
-  WONT_FIX: "Will not fix",
-  DUPLICATE: "Duplicate",
-};
-const STATUS_STYLES = {
-  OPEN: "bg-rose-100 text-rose-800",
-  IN_PROGRESS: "bg-amber-100 text-amber-800",
-  FIXED: "bg-emerald-100 text-emerald-800",
-  WONT_FIX: "bg-gray-100 text-gray-700",
-  DUPLICATE: "bg-gray-100 text-gray-700",
-};
-const PRIORITY_STYLES = {
-  CRITICAL: "text-red-700 font-semibold",
-  HIGH: "text-orange-700 font-semibold",
-  MEDIUM: "text-gray-800",
-  LOW: "text-gray-500",
-};
-const CLOSED = ["FIXED", "WONT_FIX", "DUPLICATE"];
-
-const when = (iso) => (iso ? new Date(iso).toLocaleString() : "-");
+const STATUS_LABELS = ISSUE_STATUS_LABELS;
+const STATUS_STYLES = ISSUE_STATUS_STYLES;
+const PRIORITY_STYLES = ISSUE_PRIORITY_STYLES;
+const CLOSED = CLOSED_ISSUE_STATUSES;
+const when = issueTime;
 
 function IssueDetail({ issueId, people, onChanged, onClose }) {
   const [issue, setIssue] = useState(null);
@@ -131,7 +119,8 @@ function IssueDetail({ issueId, people, onChanged, onClose }) {
             </select>
           </label>
           <label className="text-xs text-gray-700 sm:col-span-2">
-            Resolution: what was done (or why not) and where (PR or commit). Needed to close the issue.
+            Resolution: what was done (or why not) and where (PR or commit). Needed to close the issue or send it for
+            retest. "Fixed" on someone else's report goes to "Ready for retest": the reporter is emailed and closes it.
             <textarea
               className="mt-1 w-full rounded-lg border px-2 py-1.5 text-sm"
               rows={2}
@@ -192,7 +181,9 @@ export default function ReportedIssuesScreen() {
   const [issues, setIssues] = useState([]);
   const [openCount, setOpenCount] = useState(0);
   const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState(null);
+  const [searchParams] = useSearchParams();
+  const linked = Number(searchParams.get("issue")) || null;
+  const [selected, setSelected] = useState(linked);
   const [people, setPeople] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -214,6 +205,10 @@ export default function ReportedIssuesScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (linked) setSelected(linked);
+  }, [linked]);
 
   useEffect(() => {
     if (!hasPermission("error-logs", "edit")) return;

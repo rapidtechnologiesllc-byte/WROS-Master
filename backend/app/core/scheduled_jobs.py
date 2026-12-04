@@ -159,6 +159,10 @@ _JOBS = (
     ScheduledJob("notification_release", "app.services.notification_service:release_pending_notifications",
                  timedelta(minutes=5), timeout_s=120,
                  backlog_guard="app.services.notification_service:release_backlog_guard"),
+    # internal only: a reported issue left in READY_FOR_RETEST past RETEST_AUTO_CLOSE_DAYS closes as fixed and its
+    # reporter is told (reported_issue_service)
+    ScheduledJob("reported_issue_retest_close", "app.services.reported_issue_service:run_retest_auto_close",
+                 timedelta(hours=6), timeout_s=120),
     # Wishes go by themselves (occasion_email_service), so there are no drafts to approve any more
     ScheduledJob("occasion_emails", "app.services.occasion_email_service:run_occasion_emails_job",
                  timedelta(days=1), timeout_s=300, daily_after_utc="13:30"),

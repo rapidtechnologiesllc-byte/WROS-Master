@@ -1,5 +1,6 @@
 // Reported issues: report one from the app (Ask Flash -> Report an Issue) and work the HRMS issue log
 // (Admin -> System -> Reported Issues). Stored in HRMS; nothing is sent to an outside tracker.
+// The reporter's own issues (/defects/mine): follow them, comment, and retest a fix (works -> closed, else reopened).
 import { apiRequest } from "./client";
 
 export const reportDefect = async (description, affected_screen, severity = "MEDIUM", blocking_production = false) => {
@@ -33,5 +34,28 @@ export const updateReportedIssue = async (id, changes) => {
 
 export const commentOnReportedIssue = async (id, body) => {
   const { data } = await apiRequest(`/defects/${id}/comments`, { method: "POST", body: JSON.stringify({ body }) });
+  return data;
+};
+
+export const listMyIssues = async () => {
+  const { data } = await apiRequest("/defects/mine", { method: "GET" });
+  return data;
+};
+
+export const getMyIssue = async (id) => {
+  const { data } = await apiRequest(`/defects/mine/${id}`, { method: "GET" });
+  return data;
+};
+
+export const commentOnMyIssue = async (id, body) => {
+  const { data } = await apiRequest(`/defects/mine/${id}/comments`, { method: "POST", body: JSON.stringify({ body }) });
+  return data;
+};
+
+export const retestMyIssue = async (id, passed, note) => {
+  const { data } = await apiRequest(`/defects/mine/${id}/retest`, {
+    method: "POST",
+    body: JSON.stringify({ passed, note: note || null }),
+  });
   return data;
 };

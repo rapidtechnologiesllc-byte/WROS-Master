@@ -1,6 +1,10 @@
 """Reported issues (CEO 2026-11-27): a report from the app (Ask Flash -> Report an Issue) is stored and tracked until it
 is fixed, under Admin -> System -> Reported issues (app.services.reported_issue_service). Anyone signed in (my-tasks
-view) may report; the "error-logs" permission gates the log: view to see and comment, edit to assign and change status."""
+view) may report; the "error-logs" permission gates the log: view to see and comment, edit to assign and change status.
+
+The reporter's side (2026-12-03): the report answers with a ticket ID (WR-00042) and an acknowledgment email; the
+reporter follows their own issues under /defects/mine (comment, and retest a fix: it works -> closed, still broken ->
+reopened), and is emailed at each step (app.services.action_emails.reported_issues)."""
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +17,7 @@ from app.models.reported_issue import ReportedIssue
 from app.models.user import Users
 from app.schemas.defect import DefectReportRequest, DefectReportResponse
 from app.services import reported_issue_service as issues
+from app.services.action_emails import reported_issues as issue_emails
 
 router = APIRouter(tags=["Defect Reporting"])
 
@@ -50,6 +55,11 @@ class ReportedIssueDetail(ReportedIssueItem):
 
 class CommentRequest(BaseModel):
     body: str
+
+
+class RetestRequest(BaseModel):
+    passed: bool
+    note: Optional[str] = None  # required when it is still broken: what still goes wrong
 
 
 class ReportedIssueList(BaseModel):
@@ -104,8 +114,77 @@ def report_defect(report: DefectReportRequest, db: Session = Depends(get_db),
     except issues.IssueRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     db.commit()
-    return DefectReportResponse(defect_id=issue.reference, timestamp=issue.created_at.isoformat() + "Z",
-                                message="Thanks: your report is logged and will be tracked until it is fixed.")
+    issue_emails.notify_reported(db, issue)
+    return DefectReportResponse(defect_id=issue.reference, issue_id=issue.id,
+                                timestamp=issue.created_at.isoformat() + "Z",
+                                message=f"Thanks: your report is logged as {issue.reference}. We have emailed you a "
+                                        "copy and will email you as it progresses and when the fix is ready to retest.")
+
+
+def _my_issue(db: Session, issue_id: int, user: Users) -> ReportedIssue:
+    issue = db.get(ReportedIssue, issue_id)
+    if issue is None or not issues.is_reporter(issue, user):
+        raise HTTPException(status_code=404, detail="Reported issue not found")
+    return issue
+
+
+@router.get(
+    "/defects/mine",
+    response_model=ReportedIssueList,
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))],
+)
+def list_my_reported_issues(db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    """The issues the caller reported: waiting on their retest first."""
+    rows = issues.list_mine(db, current_user)
+    return ReportedIssueList(issues=[_item(db, i) for i in rows],
+                             open_count=sum(1 for i in rows if i.status not in ("FIXED", "WONT_FIX", "DUPLICATE")))
+
+
+@router.get(
+    "/defects/mine/{issue_id}",
+    response_model=ReportedIssueDetail,
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))],
+)
+def get_my_reported_issue(issue_id: int, db: Session = Depends(get_db),
+                          current_user: Users = Depends(get_current_internal_user)):
+    return _detail(db, _my_issue(db, issue_id, current_user))
+
+
+@router.post(
+    "/defects/mine/{issue_id}/comments",
+    response_model=ReportedIssueDetail,
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))],
+)
+def comment_on_my_reported_issue(issue_id: int, body: CommentRequest, db: Session = Depends(get_db),
+                                 current_user: Users = Depends(get_current_internal_user)):
+    """The reporter adds detail; whoever is assigned is emailed."""
+    issue = _my_issue(db, issue_id, current_user)
+    try:
+        issues.comment(db, issue, current_user, body.body)
+    except issues.IssueRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    db.commit()
+    issue_emails.notify_comment(db, issue, author_id=current_user.UserID, body=body.body.strip())
+    return _detail(db, issue)
+
+
+@router.post(
+    "/defects/mine/{issue_id}/retest",
+    response_model=ReportedIssueDetail,
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))],
+)
+def retest_my_reported_issue(issue_id: int, body: RetestRequest, db: Session = Depends(get_db),
+                             current_user: Users = Depends(get_current_internal_user)):
+    """The reporter's answer to a fix: it works (closed as fixed) or it is still broken (reopened)."""
+    issue = _my_issue(db, issue_id, current_user)
+    try:
+        issues.retest(db, issue, current_user, passed=body.passed, note=body.note)
+    except issues.IssueRefused as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    db.commit()
+    issue_emails.notify_retested(db, issue, passed=body.passed, note=(body.note or "").strip() or None)
+    return _detail(db, issue)
 
 
 @router.get(
@@ -129,6 +208,7 @@ def list_reported_issues(status: Optional[str] = None, db: Session = Depends(get
 def update_reported_issue(issue_id: int, body: IssueUpdateRequest, db: Session = Depends(get_db),
                           current_user: Users = Depends(get_current_internal_user)):
     issue = _visible_issue(db, issue_id, current_user)
+    previous_status, previous_assignee = issue.status, issue.assignee_user_id
     try:
         if body.assignee_user_id is not None:
             issues.assign(db, issue, current_user, body.assignee_user_id)
@@ -140,6 +220,9 @@ def update_reported_issue(issue_id: int, body: IssueUpdateRequest, db: Session =
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
     db.commit()
+    if issue.assignee_user_id and issue.assignee_user_id != previous_assignee:
+        issue_emails.notify_assigned(db, issue, actor_id=current_user.UserID)
+    issue_emails.notify_status(db, issue, previous=previous_status, actor_id=current_user.UserID)
     return _item(db, issue)
 
 
@@ -172,4 +255,5 @@ def comment_on_reported_issue(issue_id: int, body: CommentRequest, db: Session =
     except issues.IssueRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     db.commit()
+    issue_emails.notify_comment(db, issue, author_id=current_user.UserID, body=body.body.strip())
     return _detail(db, issue)
