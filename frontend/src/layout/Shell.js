@@ -152,13 +152,26 @@ async function fetchNavigationFromBackend() {
 // The sidebar's collapsed state survives reloads. Storage can be unavailable (private mode, blocked cookies);
 // then the sidebar simply starts expanded, which is the intentional fallback.
 const SIDEBAR_STORAGE_KEY = "wros.sidebar.collapsed";
-const readCollapsedPreference = () => {
+// Only a choice the user made is stored. null means "no choice yet": the sidebar follows the viewport.
+const readManualPreference = () => {
   try {
-    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+    const value = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (value === "1") return true;
+    if (value === "0") return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
 };
+const writeManualPreference = (collapsed) => {
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // Storage unavailable: the choice lasts for this page view only.
+  }
+};
+// Approved (#606): the full sidebar at 1280px and wider; the icon rail below it.
+const AUTO_COLLAPSE_QUERY = "(min-width: 1280px)";
 const DESKTOP_QUERY = "(min-width: 768px)";
 const isDesktop = () => window.matchMedia(DESKTOP_QUERY).matches;
 
@@ -230,7 +243,18 @@ export default function Shell({
   const [openGroups, setOpenGroups] = useState(() => new Set());
 
   // Desktop: icon rail (collapsed) or full sidebar. Mobile: off-canvas drawer opened from the top bar.
-  const [collapsed, setCollapsed] = useState(readCollapsedPreference);
+  const [collapsed, setCollapsed] = useState(() => {
+    const manual = readManualPreference();
+    return manual !== null ? manual : !window.matchMedia(AUTO_COLLAPSE_QUERY).matches;
+  });
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  // Every user toggle (button or Ctrl/Cmd+B) makes a manual choice that overrides the viewport.
+  const toggleCollapsed = () => {
+    const next = !collapsedRef.current;
+    writeManualPreference(next);
+    setCollapsed(next);
+  };
   const [mobileOpen, setMobileOpen] = useState(false);
   // Collapsed rail: the group whose items float out beside its icon. Rendered in a portal, because the
   // sidebar scrolls and an absolutely positioned panel inside it would be clipped.
@@ -240,13 +264,15 @@ export default function Shell({
   // Labels show unless the desktop rail is collapsed. The drawer on mobile always shows labels.
   const iconOnly = collapsed && !mobileOpen;
 
+  // Automatic state: follow the viewport across the breakpoint, unless the user has made a choice.
   useEffect(() => {
-    try {
-      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? "1" : "0");
-    } catch {
-      // Storage unavailable: the choice lasts for this page view only.
-    }
-  }, [collapsed]);
+    const media = window.matchMedia(AUTO_COLLAPSE_QUERY);
+    const onChange = (event) => {
+      if (readManualPreference() === null) setCollapsed(!event.matches);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   // Route change (any navigation) closes the drawer and any flyout.
   useEffect(() => {
@@ -266,7 +292,7 @@ export default function Shell({
         && event.key.toLowerCase() === "b";
       if (!isToggle || isEditableTarget(event.target)) return;
       event.preventDefault();
-      if (isDesktop()) setCollapsed((value) => !value);
+      if (isDesktop()) toggleCollapsed();
       else setMobileOpen((value) => !value);
     };
     window.addEventListener("keydown", onKey);
@@ -423,7 +449,7 @@ export default function Shell({
 
               <button
                 type="button"
-                onClick={() => setCollapsed((value) => !value)}
+                onClick={toggleCollapsed}
                 aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 aria-expanded={!collapsed}
                 aria-controls="app-sidebar-nav"
