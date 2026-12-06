@@ -1,4 +1,5 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import OutlookGate from "../components/OutlookGate";
 import {
   BadgeDollarSign,
@@ -6,6 +7,10 @@ import {
   BarChart3,
   ChevronDown,
   LayoutDashboard,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X,
   Shield,
   UserCheck,
   Users,
@@ -34,6 +39,7 @@ import {
   Linkedin,
 } from "lucide-react";
 import cx from "../utils/cx";
+import ScreenErrorBoundary from "../components/ScreenErrorBoundary";
 import TopBar from "./TopBar";
 import FlashWidget from "../components/FlashWidget";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -143,6 +149,23 @@ async function fetchNavigationFromBackend() {
   }));
 }
 
+// The sidebar's collapsed state survives reloads. Storage can be unavailable (private mode, blocked cookies);
+// then the sidebar simply starts expanded, which is the intentional fallback.
+const SIDEBAR_STORAGE_KEY = "wros.sidebar.collapsed";
+const readCollapsedPreference = () => {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const DESKTOP_QUERY = "(min-width: 768px)";
+const isDesktop = () => window.matchMedia(DESKTOP_QUERY).matches;
+
+const isEditableTarget = (target) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
 
 export default function Shell({
   role,
@@ -206,6 +229,77 @@ export default function Shell({
 
   const [openGroups, setOpenGroups] = useState(() => new Set());
 
+  // Desktop: icon rail (collapsed) or full sidebar. Mobile: off-canvas drawer opened from the top bar.
+  const [collapsed, setCollapsed] = useState(readCollapsedPreference);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  // Collapsed rail: the group whose items float out beside its icon. Rendered in a portal, because the
+  // sidebar scrolls and an absolutely positioned panel inside it would be clipped.
+  const [flyout, setFlyout] = useState(null); // { label, top, left } | null
+  const flyoutRef = useRef(null);
+
+  // Labels show unless the desktop rail is collapsed. The drawer on mobile always shows labels.
+  const iconOnly = collapsed && !mobileOpen;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? "1" : "0");
+    } catch {
+      // Storage unavailable: the choice lasts for this page view only.
+    }
+  }, [collapsed]);
+
+  // Route change (any navigation) closes the drawer and any flyout.
+  useEffect(() => {
+    setMobileOpen(false);
+    setFlyout(null);
+  }, [location.pathname]);
+
+  // Keyboard: Ctrl/Cmd+B toggles the sidebar (the drawer on mobile); Escape closes the drawer or a flyout.
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        setFlyout(null);
+        setMobileOpen(false);
+        return;
+      }
+      const isToggle = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
+        && event.key.toLowerCase() === "b";
+      if (!isToggle || isEditableTarget(event.target)) return;
+      event.preventDefault();
+      if (isDesktop()) setCollapsed((value) => !value);
+      else setMobileOpen((value) => !value);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // A drawer left open while the window grows to desktop width would show labels in a collapsed rail: close it.
+  useEffect(() => {
+    const media = window.matchMedia(DESKTOP_QUERY);
+    const onChange = (event) => { if (event.matches) setMobileOpen(false); };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  // Flyout: close on an outside click, on scroll or resize (its position would be stale), and on Escape.
+  useEffect(() => {
+    if (!flyout) return undefined;
+    const onMouseDown = (event) => {
+      if (flyoutRef.current?.contains(event.target)) return;
+      if (event.target.closest?.("[data-flyout-trigger]")) return; // the trigger toggles it itself
+      setFlyout(null);
+    };
+    const close = () => setFlyout(null);
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [flyout]);
+
   // Auto-expand whichever group contains the current route -- so
   // navigating in (e.g. a deep link, or a redirect after an action)
   // never leaves you looking at a collapsed group with no indication
@@ -228,6 +322,14 @@ export default function Shell({
     });
   };
 
+  // Every navigation from the sidebar goes through here, so the drawer and flyout close even when the
+  // user picks the page they are already on (no pathname change, so the effect above would not fire).
+  const go = (path) => {
+    setMobileOpen(false);
+    setFlyout(null);
+    navigate(path);
+  };
+
   // Clicking a menu group opens its own dashboard when it has one (CEO 2026-11-09; 2026-11-27: the dashboard is
   // not listed again under the group). The server names it (group.landing); the arrow beside it only folds the
   // group. A group without one just folds.
@@ -237,7 +339,16 @@ export default function Shell({
       return;
     }
     setOpenGroups((prev) => new Set(prev).add(group.label));
-    navigate(group.landing);
+    go(group.landing);
+  };
+
+  const openFlyout = (group, trigger) => {
+    if (flyout?.label === group.label) {
+      setFlyout(null);
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    setFlyout({ label: group.label, top: Math.max(8, rect.top), left: rect.right + 10 });
   };
 
   const renderLink = (n) => {
@@ -249,35 +360,91 @@ export default function Shell({
     return (
       <button
         key={n.path}
-        onClick={() => navigate(n?.path)}
+        type="button"
+        onClick={() => go(n?.path)}
+        aria-current={active ? "page" : undefined}
+        aria-label={iconOnly ? n.label : undefined}
+        title={iconOnly ? n.label : undefined}
         className={cx(
-          "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold transition",
+          "flex w-full items-center rounded-xl py-2 text-sm font-semibold transition",
+          iconOnly ? "justify-center px-0" : "gap-3 px-3",
           active
             ? "bg-bx-orange text-white"
             : "text-white/80 hover:bg-white/10 hover:text-white",
         )}
       >
-        <Icon className="h-4 w-4" />
-        {n.label}
+        <Icon className="h-4 w-4 shrink-0" />
+        {!iconOnly && <span className="truncate">{n.label}</span>}
       </button>
     );
   };
 
+  const flyoutGroup = flyout ? nav.groups.find((g) => g.label === flyout.label) : null;
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
-      <div className="flex w-full gap-6 px-4 py-6">
-        <aside className="hidden w-64 shrink-0 md:block">
-          <div className="rounded-2xl bg-bx-navy dark:bg-gray-800 p-4 shadow-sm">
-            {/* The logo is Home ("/"): Home is not a menu item (CEO 2026-10-24) */}
-            <button type="button" onClick={() => navigate("/")} aria-label="Home"
-              className="mb-3 block rounded-lg text-left focus:outline-none focus:ring-2 focus:ring-white/40">
-              <div className="text-xs font-semibold text-white/60">BlitzenX</div>
-              <div className="text-lg font-extrabold tracking-tight text-white">
-                WROS
-              </div>
-            </button>
+      {/* Drawer backdrop (mobile only) */}
+      {mobileOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm md:hidden"
+        />
+      )}
 
-            <nav className="space-y-1">
+      <div className="flex w-full gap-6 px-4 py-6">
+        <aside
+          id="app-sidebar"
+          aria-label="Main navigation"
+          className={cx(
+            "shrink-0 transition-[width,transform] duration-200 ease-out motion-reduce:transition-none",
+            // Mobile: off-canvas drawer. Desktop: in the page flow, sticky so a long menu scrolls on its own.
+            "fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] p-3 md:static md:z-auto md:block md:p-0",
+            "md:sticky md:top-6 md:self-start",
+            collapsed ? "md:w-[4.75rem]" : "md:w-64",
+            mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
+          )}
+        >
+          <div className="flex h-full flex-col rounded-2xl bg-bx-navy dark:bg-gray-800 p-3 shadow-sm md:max-h-[calc(100vh-3rem)] md:h-auto">
+            {/* Header: logo (Home) and the collapse toggle. Collapsed, they stack so the rail stays one column. */}
+            <div className={cx("mb-3 flex items-center", iconOnly ? "flex-col gap-2" : "justify-between gap-2")}>
+              {/* The logo is Home ("/"): Home is not a menu item (CEO 2026-10-24) */}
+              <button type="button" onClick={() => go("/")} aria-label="Home" title="Home"
+                className="rounded-lg text-left focus:outline-none focus:ring-2 focus:ring-white/40 px-1">
+                {iconOnly ? (
+                  <span className="block text-lg font-extrabold tracking-tight text-white">W</span>
+                ) : (
+                  <>
+                    <div className="text-xs font-semibold text-white/60">BlitzenX</div>
+                    <div className="text-lg font-extrabold tracking-tight text-white">WROS</div>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCollapsed((value) => !value)}
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                aria-expanded={!collapsed}
+                aria-controls="app-sidebar-nav"
+                title={`${collapsed ? "Expand" : "Collapse"} sidebar (Ctrl+B)`}
+                className="hidden rounded-lg p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-white/40 md:inline-flex"
+              >
+                {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+              </button>
+
+              {/* Mobile drawer close */}
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                aria-label="Close navigation"
+                className="rounded-lg p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-white/40 md:hidden"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <nav id="app-sidebar-nav" aria-label="Menu" className="min-h-0 flex-1 space-y-1 overflow-y-auto overflow-x-hidden pr-0.5">
               {nav.standalone && nav.standalone.length > 0 && nav.standalone.map((n, idx) => (
                 <div key={`standalone-${n.key || n.label || idx}`}>
                   {renderLink(n)}
@@ -288,34 +455,57 @@ export default function Shell({
                 // Backend returns icon as string name (e.g., "Users2"), convert to component
                 const GroupIcon = ICON_COMPONENTS_BY_NAME[group.icon] || LayoutDashboard;
                 const isOpen = openGroups.has(group.label);
+                const hasItems = Boolean(group.items && group.items.length > 0);
                 // Check if any item in this group matches current path
                 const hasActiveItem = location.pathname === group.landing || group.items?.some(
                   (item) => location.pathname === item.path || location.pathname.startsWith(item.path + '/')
                 );
+                const groupTone = cx(
+                  "rounded-xl transition",
+                  hasActiveItem || isOpen || flyout?.label === group.label
+                    ? "text-white bg-bx-orange/20"
+                    : "text-white/80 hover:bg-white/10 hover:text-white",
+                );
+
+                if (iconOnly) {
+                  return (
+                    <div key={group.label}>
+                      <button
+                        type="button"
+                        data-flyout-trigger
+                        onClick={(event) => openFlyout(group, event.currentTarget)}
+                        aria-label={group.label}
+                        aria-haspopup="menu"
+                        aria-expanded={flyout?.label === group.label}
+                        title={group.label}
+                        className={cx("flex h-10 w-full items-center justify-center", groupTone)}
+                      >
+                        <GroupIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                  );
+                }
 
                 return (
                   <div key={group.label}>
-                    <button
-                      onClick={() => openGroup(group)}
-                      className={cx(
-                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold transition",
-                        hasActiveItem || isOpen
-                          ? "text-white bg-bx-orange/20"
-                          : "text-white/80 hover:bg-white/10 hover:text-white",
-                      )}
-                    >
-                      <GroupIcon className="h-4 w-4" />
-                      <span className="flex-1 text-left">{group.label}</span>
-                      {group.items && group.items.length > 0 && (
-                        <span
-                          role="button"
-                          tabIndex={0}
+                    {/* The group's own button and its fold arrow are siblings: a button cannot nest a button. */}
+                    <div className={cx("flex items-center", groupTone)}>
+                      <button
+                        type="button"
+                        onClick={() => openGroup(group)}
+                        aria-expanded={hasItems ? isOpen : undefined}
+                        className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-sm font-semibold"
+                      >
+                        <GroupIcon className="h-4 w-4 shrink-0" />
+                        <span className="flex-1 truncate text-left">{group.label}</span>
+                      </button>
+                      {hasItems && (
+                        <button
+                          type="button"
                           aria-label={isOpen ? `Fold ${group.label}` : `Unfold ${group.label}`}
-                          onClick={(e) => { e.stopPropagation(); toggleGroup(group.label); }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); toggleGroup(group.label); }
-                          }}
-                          className="-mr-1 rounded p-1 hover:bg-white/10"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleGroup(group.label)}
+                          className="mr-1 rounded p-1.5 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/40"
                         >
                           <ChevronDown
                             className={cx(
@@ -323,11 +513,11 @@ export default function Shell({
                               isOpen ? "rotate-180" : "",
                             )}
                           />
-                        </span>
+                        </button>
                       )}
-                    </button>
+                    </div>
 
-                    {isOpen && group.items && group.items.length > 0 && (
+                    {isOpen && hasItems && (
                       <div className="ml-3 mt-1 space-y-1 border-l border-white/10 pl-3">
                         {group.items.map((item, idx) => {
                           const ItemIcon = typeof item.icon === 'string'
@@ -339,7 +529,9 @@ export default function Shell({
                           return (
                             <button
                               key={uniqueKey}
-                              onClick={() => navigate(item.path)}
+                              type="button"
+                              onClick={() => go(item.path)}
+                              aria-current={itemActive ? "page" : undefined}
                               className={cx(
                                 "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition",
                                 itemActive
@@ -358,13 +550,14 @@ export default function Shell({
                 );
               })}
 
-              {(!nav.standalone || nav.standalone.length === 0) && (!nav.groups || nav.groups.length === 0) && (
+              {(!nav.standalone || nav.standalone.length === 0) && (!nav.groups || nav.groups.length === 0) && !iconOnly && (
                 <div className="rounded-lg bg-yellow-50/10 border border-yellow-200/30 p-3 mt-4">
                   <div className="text-xs font-semibold text-yellow-200 mb-2">No Access</div>
                   <p className="text-xs text-white/70 leading-relaxed">
                     You don't have permission to access any modules yet. Contact your administrator to assign roles or permissions.
                   </p>
                   <button
+                    type="button"
                     onClick={onLogout}
                     className="mt-3 text-xs px-2 py-1 bg-yellow-600/30 hover:bg-yellow-600/50 text-yellow-100 rounded border border-yellow-200/30 transition"
                   >
@@ -376,7 +569,72 @@ export default function Shell({
           </div>
         </aside>
 
+        {/* Collapsed-rail flyout: a group's items beside its icon, rendered outside the scrolling sidebar. */}
+        {iconOnly && flyout && flyoutGroup && createPortal(
+          <div
+            ref={flyoutRef}
+            role="menu"
+            aria-label={flyoutGroup.label}
+            style={{ top: flyout.top, left: flyout.left }}
+            className="fixed z-[60] max-h-[80vh] w-64 overflow-y-auto rounded-2xl bg-bx-navy p-2 shadow-xl ring-1 ring-white/10"
+          >
+            <div className="px-2.5 pb-1.5 pt-1 text-xs font-semibold uppercase tracking-wide text-white/50">
+              {flyoutGroup.label}
+            </div>
+            {flyoutGroup.landing && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => go(flyoutGroup.landing)}
+                aria-current={location.pathname === flyoutGroup.landing ? "page" : undefined}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-semibold text-white/90 hover:bg-white/10"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5 flex-shrink-0" />
+                Dashboard
+              </button>
+            )}
+            {(flyoutGroup.items || []).map((item, idx) => {
+              const ItemIcon = typeof item.icon === 'string'
+                ? (ICON_COMPONENTS_BY_NAME[item.icon] || Briefcase)
+                : (item.icon || Briefcase);
+              const itemActive = location.pathname === item.path;
+              return (
+                <button
+                  key={`${flyoutGroup.label}-${item.key}-${idx}`}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => go(item.path)}
+                  aria-current={itemActive ? "page" : undefined}
+                  className={cx(
+                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium transition",
+                    itemActive ? "bg-bx-orange text-white" : "text-white/75 hover:bg-white/10 hover:text-white",
+                  )}
+                >
+                  <ItemIcon className="h-3.5 w-3.5 flex-shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+
         <main className="min-w-0 flex-1">
+          {/* Mobile: the drawer's opener, since the sidebar is off-canvas below the md breakpoint */}
+          <div className="mb-3 flex items-center gap-3 md:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation"
+              aria-expanded={mobileOpen}
+              aria-controls="app-sidebar"
+              className="rounded-xl bg-bx-navy p-2 text-white shadow-sm focus:outline-none focus:ring-2 focus:ring-bx-orange"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <span className="text-base font-extrabold tracking-tight text-bx-navy dark:text-white">WROS</span>
+          </div>
+
           <TopBar
             role={role}
             screen={screen}
@@ -390,9 +648,11 @@ export default function Shell({
           />
           <div className="mt-4">
             <OutlookGate>
-              <Suspense fallback={<div className="py-10 text-center text-sm text-gray-500">Loading...</div>}>
-                <Outlet />
-              </Suspense>
+              <ScreenErrorBoundary resetKey={location.pathname}>
+                <Suspense fallback={<div className="py-10 text-center text-sm text-gray-500">Loading...</div>}>
+                  <Outlet />
+                </Suspense>
+              </ScreenErrorBoundary>
             </OutlookGate>
           </div>
         </main>
