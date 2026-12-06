@@ -111,7 +111,6 @@ from app.api.v1.endpoints.users_access_control import router as users_access_con
 from app.api.v1.endpoints.learning import router as learning_router
 from app.api.v1.endpoints.learning_transcript import router as learning_transcript_router
 from app.api.v1.endpoints.health_check import router as health_check_router
-from app.api.v1.endpoints.slm_exports import router as slm_exports_router
 from app.api.v1.endpoints.flash_queue_metrics import router as flash_queue_metrics_router
 from app.api.v1.endpoints.system_diagnostics import router as system_diagnostics_router
 from app.api.v1.endpoints.api_keys import router as api_keys_router
@@ -149,7 +148,6 @@ router.include_router(router=learning_analytics_router)
 router.include_router(router=learning_dashboard_router)
 router.include_router(router=learning_transcript_router)
 router.include_router(router=health_check_router)
-router.include_router(router=slm_exports_router)
 router.include_router(router=flash_queue_metrics_router)
 router.include_router(router=system_diagnostics_router)
 router.include_router(router=api_keys_router)

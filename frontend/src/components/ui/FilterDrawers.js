@@ -6,7 +6,7 @@ import {
   locationOptions,
   priorityOptions,
   statusOptions,
-} from "../../utils/mockData";
+} from "../../utils/filterOptions";
 import { getUserDirectory } from "../../services/api/users";
 import { listBusinessUnits, departmentList } from "../../services/api/rbac";
 import { listClients } from "../../services/api/clients";
