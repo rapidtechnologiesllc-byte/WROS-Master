@@ -1,9 +1,9 @@
 // HRMS-0906 (S-225 Revenue Leakage Detection) + HRMS-0903 (Timesheet-
-// to-Revenue Reconciliation) + HRMS-0909 (S-228 Client Revenue
-// Realization Dashboard). Internal-only estimates, not finance figures
-// -- each response is labeled as such by the backend.
+// to-Revenue Reconciliation): the revenue control checks shown under P&L.
+// The client realization estimate was removed: P&L already reports income
+// by client, and the estimate was not finance data.
 import { useEffect, useState } from "react";
-import { AlertOctagon, RefreshCw, GitCompareArrows, LineChart } from "lucide-react";
+import { AlertOctagon, RefreshCw, GitCompareArrows } from "lucide-react";
 import { Card, Button, Input, Select, TextArea } from "../components/ui";
 import { listClients } from "../services/api/clients";
 import { getProjects } from "../services/api/projects";
@@ -15,7 +15,6 @@ import {
   scanReconciliationGaps,
   getReconciliationAlerts,
   resolveReconciliationAlert,
-  getClientRevenueDashboard,
 } from "../services/api/revenue";
 import { useSoftRefresh } from "../utils/softRefresh";
 
@@ -196,83 +195,6 @@ function ReconciliationAlertRow({ alert, onChanged }) {
   );
 }
 
-function ClientDashboardPanel() {
-  const [clientId, setClientId] = useState("");
-  const [clients, setClients] = useState([]);
-  const [dashboard, setDashboard] = useState(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    listClients({ activeOnly: false })
-      .then((data) => setClients(data?.clients || []))
-      .catch((err) => setError(err.message || "Failed to load clients."));
-  }, []);
-
-  const handleLoad = async () => {
-    if (!clientId.trim()) {
-      setError("Select a client.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const res = await getClientRevenueDashboard(clientId.trim());
-      setDashboard(res);
-    } catch (err) {
-      setError(err.message || "Failed to load dashboard.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const formatUsdCents = (cents) =>
-    cents == null ? "—" : `$${(cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-  return (
-    <div className="rounded-2xl border p-4">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-[240px]">
-          <Select
-            label="Client"
-            value={clientId}
-            onChange={setClientId}
-            options={[
-              { value: "", label: "Select a client" },
-              ...clients.map((c) => ({ value: c.id, label: c.company_name })),
-            ]}
-          />
-        </div>
-        <Button variant="primary" disabled={busy} onClick={handleLoad}>
-          {busy ? "Loading…" : "Load Dashboard"}
-        </Button>
-      </div>
-      {error ? <div className="mt-2 text-xs text-rose-700">{error}</div> : null}
-      {dashboard ? (
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border px-3 py-2">
-            <div className="text-[11px] text-gray-500">Earned</div>
-            <div className="text-lg font-semibold text-gray-900">{formatUsdCents(dashboard.earned_usd_cents)}</div>
-          </div>
-          <div className="rounded-lg border px-3 py-2">
-            <div className="text-[11px] text-gray-500">Planned</div>
-            <div className="text-lg font-semibold text-gray-900">{formatUsdCents(dashboard.planned_usd_cents)}</div>
-          </div>
-          <div className="rounded-lg border px-3 py-2">
-            <div className="text-[11px] text-gray-500">Billable Ratio</div>
-            <div className="text-lg font-semibold text-gray-900">{dashboard.billable_ratio_pct != null ? `${dashboard.billable_ratio_pct}%` : "—"}</div>
-          </div>
-          <div className="rounded-lg border px-3 py-2 sm:col-span-3">
-            <div className="text-[11px] text-gray-500">Burn Rate (fixed-bid only)</div>
-            <div className="text-lg font-semibold text-gray-900">{dashboard.burn_rate_pct != null ? `${dashboard.burn_rate_pct}%` : "N/A"}</div>
-          </div>
-          <div className="text-[11px] text-gray-400 sm:col-span-3">{dashboard.note}</div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 export default function RevenueScreen() {
   const [flags, setFlags] = useState([]);
   const [alerts, setAlerts] = useState([]);
@@ -370,13 +292,6 @@ export default function RevenueScreen() {
         </div>
       </Card>
 
-      <Card
-        title="Client Revenue Realization Dashboard"
-        subtitle="Internal only, estimate -- earned vs planned revenue and billable ratio for a client."
-        icon={<LineChart className="h-4 w-4" />}
-      >
-        <ClientDashboardPanel />
-      </Card>
     </div>
   );
 }
