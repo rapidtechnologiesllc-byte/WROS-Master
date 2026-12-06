@@ -13,6 +13,21 @@
 
 ---
 
+## 🚨 MANDATORY CHANGE PROCESS (CEO) - EVERY CHANGE, IN THIS ORDER
+
+No change is made, committed, or pushed until each step below is done and recorded on the GitHub issue. Skipping a step is a process failure, even when the change looks small.
+
+1. **Issue first.** Open or update the GitHub issue (`gh api repos/<owner>/<repo>/issues`) with the user story and acceptance criteria. Every commit references it (`Closes #N` or `Relates to #N`). Nothing lives only in chat.
+2. **Confirm the requirement.** Write the requirement on the issue, including any business decision still open. Open decisions go to the CEO with a recommended answer. Technical choices are not sent for approval.
+3. **Fix / build.** Implement against the confirmed requirement. Record the approach on the issue.
+4. **Ruthless architect review.** Before code is committed, review the design on the issue: upstream and downstream effects, data and permission impact, and what breaks at scale. Record the verdict on the issue. A rejected design goes back to step 3.
+5. **Code and test.** Build the frontend, run the backend tests that cover the change, and record the commands and results on the issue. Report failures as they are. Do not skip or disable a test to pass.
+6. **Push to production.** Changes go to `master` through the branch and pull request. Release to production is a pull request `master` -> `main`, merged only when CI is green and the CEO has asked for the release. `main` is never committed to directly.
+
+Every step leaves a written trace on the issue. If a step cannot be done, say so on the issue and stop there.
+
+---
+
 ## 🚨 CRITICAL: TWO BRANCHES ONLY (CEO, 2026-11-27)
 
 - **`main` = production.** Every push to `main` deploys (deploy.yml, test-and-deploy.yml). Never commit to it directly.

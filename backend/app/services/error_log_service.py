@@ -99,3 +99,47 @@ def query_error_log(
     if until:
         query = query.filter(ErrorLog.created_at <= until)
     return query.order_by(ErrorLog.created_at.desc()).limit(limit).all()
+
+
+# the refusals worth checking a reported issue against; 401 is a sign-in, everything else 4xx is routine
+RECORDED_CLIENT_STATUSES = (403, 404, 409, 422)
+
+
+def should_record_request(status_code: int, user_id: Optional[str]) -> bool:
+    """Every server error; a refusal only for a signed-in person (anonymous 404s are scanners, not users)."""
+    return status_code >= 500 or (bool(user_id) and status_code in RECORDED_CLIENT_STATUSES)
+
+
+def record_request_failure(*, method: str, path: str, status_code: int, user_id: Optional[str],
+                           message: str, exc: Optional[BaseException] = None) -> None:
+    """A failed request, in its own session (the request's own may be broken). Never raises: the request already
+    failed and this is its evidence trail, so a failure here is logged with the stack and dropped."""
+    from app.core.database import SessionLocal
+    from app.models.user import Users
+
+    db = SessionLocal()
+    try:
+        tenant_id = None
+        if user_id:
+            user = db.query(Users).filter(Users.UserID == user_id).first()
+            tenant_id = user.tenant_id if user is not None else None
+        stack = ("".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[:MAX_STACK_TRACE_CHARS]
+                 if exc is not None else None)
+        db.add(ErrorLog(
+            tenant_id=tenant_id, error_type=type(exc).__name__ if exc is not None else f"HTTP {status_code}",
+            severity="ERROR" if status_code >= 500 else "INFO", message=(message or "")[:4000], stack_trace=stack,
+            request_context=json.dumps({"method": method, "path": path, "status": status_code, "user_id": user_id}),
+            user_id=user_id, request_method=method[:10], request_path=path[:512], status_code=status_code))
+        db.commit()
+    except Exception as err:
+        db.rollback()
+        logger.error(f"[ErrorLog] could not record {status_code} {method} {path}: {err}", exc_info=True)
+    finally:
+        db.close()
+
+
+def failures_for_user(db: Session, user_id: str, since, until, limit: int = 50) -> List[ErrorLog]:
+    """The failed requests recorded for one person in a time window, newest first."""
+    return (db.query(ErrorLog).filter(ErrorLog.user_id == user_id, ErrorLog.created_at >= since,
+                                      ErrorLog.created_at <= until)
+            .order_by(ErrorLog.created_at.desc()).limit(limit).all())

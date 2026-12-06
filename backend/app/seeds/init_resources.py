@@ -54,7 +54,7 @@ RESOURCE_ROUTES = {
     "invoices": "/invoices",
     "revenue": "/pnl",  # partner & org P&L
     "finance-operations": "/pnl",  # a tab of P&L
-    "sales-ops": "/pnl",  # Revenue Health: a tab of P&L
+    "sales-ops": "/pnl",  # Revenue Controls: a tab of P&L
     "forecasts": "/pnl",  # Forecast vs Actual: a tab of P&L
     # Leadership (CEO / CFO / BU Head dashboards are each person's Home, not menu items)
     # FY goal tree (Org > Location > Partner > BU) + executive revenue

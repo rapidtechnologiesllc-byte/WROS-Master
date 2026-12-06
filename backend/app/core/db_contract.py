@@ -2654,6 +2654,25 @@ def _migrate_company_partner_structure(db: Session):
         ("invoice_automation_decisions: one Staff Aug decision per client and period",
          "CREATE UNIQUE INDEX IF NOT EXISTS uq_invoice_automation_staff_aug_period "
          "ON app_schema.invoice_automation_decisions (client_id, period_start) WHERE project_id IS NULL"),
+        # reported issues are triaged automatically (2026-12-04): verdict, root cause, fix steps, evidence
+        *[(f"reported_issues.{col}", f"ALTER TABLE app_schema.reported_issues ADD COLUMN IF NOT EXISTS {col} {ddl}")
+          for col, ddl in (("client_context", "TEXT"), ("triage_verdict", "VARCHAR(24)"),
+                           ("triage_confidence", "VARCHAR(8)"), ("root_cause", "TEXT"), ("fix_steps", "TEXT"),
+                           ("triage_evidence", "TEXT"), ("failure_signature", "VARCHAR(512)"),
+                           ("duplicate_of_id", "INTEGER REFERENCES app_schema.reported_issues(id) ON DELETE SET NULL"),
+                           ("triaged_at", "TIMESTAMP"))],
+        ("reported_issues.triage_verdict index",
+         "CREATE INDEX IF NOT EXISTS ix_reported_issues_triage_verdict ON app_schema.reported_issues (triage_verdict)"),
+        ("reported_issues.failure_signature index",
+         "CREATE INDEX IF NOT EXISTS ix_reported_issues_failure_signature "
+         "ON app_schema.reported_issues (failure_signature)"),
+        # a failed request is recorded with who made it, so a report is checked against it (2026-12-04)
+        *[(f"error_log.{col}", f"ALTER TABLE app_schema.error_log ADD COLUMN IF NOT EXISTS {col} {ddl}")
+          for col, ddl in (("user_id", "VARCHAR(512)"), ("request_method", "VARCHAR(10)"),
+                           ("request_path", "VARCHAR(512)"), ("status_code", "INTEGER"))],
+        ("error_log.user_id index", "CREATE INDEX IF NOT EXISTS ix_error_log_user_id ON app_schema.error_log (user_id)"),
+        ("error_log.status_code index",
+         "CREATE INDEX IF NOT EXISTS ix_error_log_status_code ON app_schema.error_log (status_code)"),
         ("business_unit_companies from business_units.location_id", """
             INSERT INTO app_schema.business_unit_companies (tenant_id, business_unit_id, company_id, created_at)
             SELECT bu.tenant_id, bu.id, bu.location_id, now()

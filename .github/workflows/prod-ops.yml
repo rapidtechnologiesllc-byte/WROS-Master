@@ -11,6 +11,7 @@ name: Production Ops
 #   requisition-migration-run      the split itself (after the CEO approved the report; Thunder and Flash paused in production's .env)
 #   open-tasks-report       read-only: open tasks grouped by kind, age, overdue, unassigned, assigned to leavers
 #   default-password-check  read-only: whether a built-in account still has a password once written in the docs
+#   triage-issue            run the automatic triage on one reported issue (`reference`) and print the fix brief
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ on:
       command:
         description: "Operation"
         type: choice
-        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run]
+        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue]
         default: enroll-dry-run
       limit:
         description: "enroll: maximum candidates to enrol"
@@ -29,6 +30,9 @@ on:
       timezone:
         description: "smoke-candidate: timezone for the test candidate's send window"
         default: "America/Los_Angeles"
+      reference:
+        description: "triage-issue: the ticket number (#42) or the end of an old DEFECT- reference (e.g. 6303)"
+        default: ""
 
 env:
   PROD_SERVER: ${{ secrets.PROD_SERVER_HOST }}
@@ -59,14 +63,16 @@ jobs:
           LIMIT: ${{ inputs.limit }}
           EMAIL: ${{ inputs.email }}
           TZ_NAME: ${{ inputs.timezone }}
+          REFERENCE: ${{ inputs.reference }}
           # default-password-check: the passwords once published in the docs, '|'-separated (repo secret); sent
           # inside the script on stdin, never on a command line
           PUBLISHED: ${{ secrets.OPS_PUBLISHED_PASSWORDS }}
         run: |
-          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run) ;; *) echo "bad command"; exit 2;; esac
+          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue) ;; *) echo "bad command"; exit 2;; esac
           [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "limit must be a number"; exit 2; }
           [[ -z "$EMAIL" || "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "bad email"; exit 2; }
           [[ "$TZ_NAME" =~ ^[A-Za-z_]+(/[A-Za-z_+-]+)*$ ]] || { echo "bad timezone"; exit 2; }
+          [[ -z "$REFERENCE" || "$REFERENCE" =~ ^#?[A-Za-z0-9-]{1,64}$ ]] || { echo "bad reference"; exit 2; }
           ssh -o StrictHostKeyChecking=no -p 22587 ${{ env.PROD_USER }}@${{ env.PROD_SERVER }} \
-            "cd ${{ env.PROD_PATH }}/backend && OPS_COMMAND='$COMMAND' OPS_LIMIT='$LIMIT' OPS_EMAIL='$EMAIL' OPS_TIMEZONE='$TZ_NAME' timeout 300 ${{ env.PROD_PATH }}/venv/bin/python -" \
+            "cd ${{ env.PROD_PATH }}/backend && OPS_COMMAND='$COMMAND' OPS_LIMIT='$LIMIT' OPS_EMAIL='$EMAIL' OPS_TIMEZONE='$TZ_NAME' OPS_REFERENCE='$REFERENCE' timeout 300 ${{ env.PROD_PATH }}/venv/bin/python -" \
             < <(python3 -c 'import json, os; print("import os; os.environ[\"OPS_PUBLISHED_PASSWORDS\"] = " + json.dumps(os.environ.get("PUBLISHED", "")))'; cat backend/scripts/prod_ops.py)

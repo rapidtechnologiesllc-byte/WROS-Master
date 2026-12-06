@@ -218,6 +218,23 @@ export const apiFetch = async (path, init = {}) => {
   return response;
 };
 
+// The last failed calls of this browser session (method, path, status, message, screen), newest last. A report from
+// Ask Flash -> Report an Issue sends them, so the issue is checked against what actually failed (2026-12-04).
+const RECENT_FAILURE_LIMIT = 15;
+const recentFailures = [];
+const recordFailure = (method, path, status, message) => {
+  recentFailures.push({
+    at: new Date().toISOString(),
+    method,
+    path: path.split("?")[0],
+    status,
+    message: String(message || "").slice(0, 500),
+    screen: typeof window !== "undefined" ? window.location.pathname : "",
+  });
+  if (recentFailures.length > RECENT_FAILURE_LIMIT) recentFailures.shift();
+};
+export const getRecentApiFailures = () => recentFailures.slice();
+
 export const apiRequest = async (path, options = {}) => {
   const {
     headers,
@@ -250,6 +267,7 @@ export const apiRequest = async (path, options = {}) => {
     console.error('[API] Debugging info:');
     console.error('  URL:', url);
     console.error('  Method:', method);
+    recordFailure(method, normalizedPath, 0, `Network error: ${error.message}`);
     throw new Error(`Network error: ${error.message}. Is the backend running on ${API_BASE_URL}?`);
   }
 
@@ -331,6 +349,7 @@ export const apiRequest = async (path, options = {}) => {
 
     const message = formatApiErrorMessage(data);
     console.error(`[API] Error ${response.status} for ${normalizedPath}: ${message}`, data);
+    recordFailure(method, normalizedPath, response.status, message);
     const error = new Error(message);
     error.status = response.status;
     // Structured 4xx bodies (e.g. { error, review_id, ... }) -- callers that

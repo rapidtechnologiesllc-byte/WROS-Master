@@ -56,6 +56,7 @@ const ClientManagementScreen = lazy(() => import("../screens/ClientManagementScr
 const ClientContactApprovalsScreen = lazy(() => import("../screens/ClientContactApprovalsScreen"));
 const OpportunityPipelineScreen = lazy(() => import("../screens/OpportunityPipelineScreen"));
 const MyExpensesScreen = lazy(() => import("../screens/MyExpensesScreen"));
+const MyReportedIssuesScreen = lazy(() => import("../screens/MyReportedIssuesScreen"));
 const ExpenseVisitScreen = lazy(() => import("../screens/ExpenseVisitScreen"));
 const CandidateBooleanSearch = lazy(() => import("../screens/CandidateBooleanSearch"));
 const ExecutiveRevenueDashboardScreen = lazy(() => import("../screens/ExecutiveRevenueDashboardScreen"));
@@ -672,6 +673,8 @@ function AuthenticatedApp() {
           <Route path="my-expenses" element={<MyExpensesScreen />} />
           <Route path="my-expenses/visits/:visitId" element={<ExpenseVisitScreen />} />
           <Route path="my-referrals" element={<MyReferralsScreen />} />
+          {/* the issues I reported from Ask Flash; the reporter emails link here (?issue=<id>) */}
+          <Route path="my-issues" element={<MyReportedIssuesScreen />} />
           <Route path="buddy-program" element={<Navigate to="/workforce?view=buddy" replace />} />
           <Route path="buddy-program/:recordId" element={<BuddyProgramScreen />} />
           <Route path="executive-signal" element={<ExecutiveSignalScreen />} />
