@@ -26,6 +26,7 @@ from app.api.v1.endpoints.thunder import router as thunder_router
 from app.api.v1.endpoints.resource_management import router as resource_management_router
 from app.api.v1.endpoints.core_pull import router as core_pull_router
 from app.api.v1.endpoints.employees import router as employees_router
+from app.api.v1.endpoints.global_search import router as global_search_router
 from app.api.v1.endpoints.submissions import router as submissions_router
 from app.api.v1.endpoints.workforce import router as workforce_router
 from app.api.v1.endpoints.core_certification import router as core_certification_router
@@ -177,6 +178,7 @@ router.include_router(router=thunder_router)
 router.include_router(router=resource_management_router)
 router.include_router(router=core_pull_router)
 router.include_router(router=employees_router)
+router.include_router(router=global_search_router)
 router.include_router(router=submissions_router)
 router.include_router(router=workforce_router)
 router.include_router(router=core_certification_router)

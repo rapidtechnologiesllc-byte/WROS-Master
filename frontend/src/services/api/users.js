@@ -69,6 +69,13 @@ export const updateHrUser = async (userId, { user_name, user_role } = {}) => {
   return data;
 };
 
+export const reactivateHrUser = async (userId) => {
+  const { data } = await apiRequest(`/hr/users/${encodeURIComponent(userId)}/reactivate`, {
+    method: "POST",
+  });
+  return data;
+};
+
 export const deleteHrUser = async (userId) => {
   const { data } = await apiRequest(`/hr/users/${encodeURIComponent(userId)}`, {
     method: "DELETE",

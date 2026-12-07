@@ -585,8 +585,6 @@ function AuthenticatedApp() {
             <Shell
               role={storedRole}
               onLogout={handleLogout}
-              candidates={candidates}
-              jobs={jobs}
               onSearchFocus={wantData}
             />
           }

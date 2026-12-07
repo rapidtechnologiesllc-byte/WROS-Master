@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getMyEmployeeId } from "../services/api/employees";
 import { Bell, Eye, EyeOff, Home, Search, User, KeyRound, LogOut, Sun, Moon } from "lucide-react";
 import { useTheme } from "../context/ThemeContext";
 import { Button, Input } from "../components/ui";
 import { getHrMe, changeHrMePassword, updateWhatsAppNumber } from "../services/api/users";
 import { getNotifications, markNotificationRead } from "../services/api/notifications";
+import { searchEverything } from "../services/api/search";
 import { useNavigate } from "react-router-dom";
 import cx from "../utils/cx";
 import ThunderActivityFeedPanel from "../components/activity/ThunderActivityFeedPanel";
@@ -12,47 +13,11 @@ import { hasPermission } from "../utils/permissionsRoleTemplate";
 import BUSwitcher from "../components/BUSwitcher";
 import { alertDialog } from "../utils/dialogs";
 
-// Pure search helpers: module scope so the memoised filters below depend only on their inputs.
-const getSearchableText = (item, fields) =>
-  fields
-    .map((field) => {
-      const value = item?.[field];
-      if (Array.isArray(value)) {
-        return value.join(" ");
-      }
-      return value || "";
-    })
-    .join(" ")
-    .toLowerCase();
-const matchesSearch = (item, query, fields) => {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const searchableText = getSearchableText(item, fields);
-  const matchesKeyword = (keyword) => {
-    const cleanKeyword = keyword.trim().toLowerCase();
-    if (!cleanKeyword) return true;
-    return searchableText.includes(cleanKeyword);
-  };
-  if (q.includes(" and ")) {
-    return q.split(" and ").every((keyword) => matchesKeyword(keyword));
-  }
-  if (q.includes(" or ")) {
-    return q.split(" or ").some((keyword) => matchesKeyword(keyword));
-  }
-  if (q.includes(" not ")) {
-    const [includeKeyword, excludeKeyword] = q.split(" not ");
-    return matchesKeyword(includeKeyword) && !matchesKeyword(excludeKeyword);
-  }
-  return matchesKeyword(q);
-};
-
 export default function TopBar({
   role,
   screen,
   setScreen,
   onLogout,
-  candidates = [],
-  jobs = [],
   onSearchFocus,
   setSelectedCandidateData,
   setSelectedJobId,
@@ -69,6 +34,9 @@ export default function TopBar({
   const [passwordSuccess, setPasswordSuccess] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [showSearchResults, setShowSearchResults] = useState(false);
+  const [searchResults, setSearchResults] = useState({ candidates: [], jobs: [], employees: [] });
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [showWhatsappModal, setShowWhatsappModal] = useState(false);
   const [whatsappNumber, setWhatsappNumber] = useState("");
   const [whatsappError, setWhatsappError] = useState("");
@@ -180,24 +148,41 @@ export default function TopBar({
     setShowNewPassword(false);
     setShowPasswordModal(true);
   };
-  const filteredCandidates = useMemo(() => {
-    return candidates
-      .filter((candidate) =>
-        matchesSearch(candidate, searchTerm, [
-          "name",
-          "email",
-          "phone",
-          "jobTitle",
-        ]),
-      )
-      .slice(0, 5);
-  }, [candidates, searchTerm]);
-
-  const filteredJobs = useMemo(() => {
-    return jobs
-      .filter((job) => matchesSearch(job, searchTerm, ["title", "location"]))
-      .slice(0, 5);
-  }, [jobs, searchTerm]);
+  // Global search runs on the server (candidates, jobs, employees the user may see); a failure is shown, not hidden.
+  useEffect(() => {
+    const q = searchTerm.trim();
+    if (q.length < 2) {
+      setSearchResults({ candidates: [], jobs: [], employees: [] });
+      setSearchError("");
+      setSearchLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchEverything(q);
+        if (cancelled) return;
+        setSearchResults({
+          candidates: res?.candidates || [],
+          jobs: res?.jobs || [],
+          employees: res?.employees || [],
+        });
+        setSearchError("");
+      } catch (err) {
+        if (cancelled) return;
+        console.error("[TopBar] Global search failed:", err);
+        setSearchResults({ candidates: [], jobs: [], employees: [] });
+        setSearchError(err.message || "Search failed");
+      } finally {
+        if (!cancelled) setSearchLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchTerm]);
 
   return (
     <>
@@ -217,7 +202,7 @@ export default function TopBar({
                   setShowSearchResults(true);
                   if (onSearchFocus) onSearchFocus();
                 }}
-                placeholder="Search candidates or jobs..."
+                placeholder="Search candidates, jobs or employees..."
                 style={{ border: '1.5px solid #4b5563' }}
                 className="
         w-full
@@ -244,73 +229,49 @@ export default function TopBar({
 
               {showSearchResults && searchTerm && (
                 <div className="absolute top-14 z-50 max-h-96 w-full overflow-y-auto rounded-2xl border bg-white dark:bg-gray-800 dark:border-gray-600 shadow-xl">
-                  {filteredCandidates.length > 0 && (
-                    <div className="border-b p-2">
-                      <div className="px-3 py-2 text-xs font-semibold text-gray-500">
-                        CANDIDATES
+                  {[
+                    { key: "candidates", label: "CANDIDATES", render: (item) => ({ primary: item.title, secondary: item.subtitle }) },
+                    { key: "jobs", label: "JOBS", render: (item) => ({ primary: item.title, secondary: item.subtitle }) },
+                    { key: "employees", label: "EMPLOYEES", render: (item) => ({ primary: item.title, secondary: item.subtitle }) },
+                  ].map((group) =>
+                    searchResults[group.key].length > 0 && (
+                      <div key={group.key} className="border-b p-2 last:border-b-0">
+                        <div className="px-3 py-2 text-xs font-semibold text-gray-500">{group.label}</div>
+                        {searchResults[group.key].map((item) => {
+                          const { primary, secondary } = group.render(item);
+                          return (
+                            <button
+                              key={`${group.key}-${item.id}`}
+                              onClick={() => {
+                                navigate(item.url);
+                                setShowSearchResults(false);
+                                setSearchTerm("");
+                              }}
+                              className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-gray-50"
+                            >
+                              <span className="text-sm font-medium">{primary}</span>
+                              {secondary && <span className="text-xs text-gray-500">{secondary}</span>}
+                            </button>
+                          );
+                        })}
                       </div>
-
-                      {filteredCandidates.map((candidate) => (
-                        <button
-                          key={candidate.id}
-                          onClick={() => {
-                            navigate(`/candidates/${candidate.id}`);
-                            setShowSearchResults(false);
-                            setSearchTerm("");
-                          }}
-                          className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-gray-50"
-                        >
-                          <span className="text-sm font-medium">
-                            {candidate.candidate_name}
-                          </span>
-
-                          {candidate.jobTitle && (
-                            <span className="text-xs text-gray-600">
-                              {candidate.jobTitle}
-                            </span>
-                          )}
-
-                          <span className="text-xs text-gray-500">
-                            {candidate.candidate_email}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                    )
                   )}
-
-                  {filteredJobs.length > 0 && (
-                    <div className="p-2">
-                      <div className="px-3 py-2 text-xs font-semibold text-gray-500">
-                        JOBS
-                      </div>
-
-                      {filteredJobs.map((job) => (
-                        <button
-                          key={job.id}
-                          onClick={() => {
-                            navigate(`/jobs/${job.id}/workspace`);
-                            setShowSearchResults(false);
-                            setSearchTerm("");
-                          }}
-                          className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-gray-50"
-                        >
-                          <span className="text-sm font-medium">
-                            {job.title}
-                          </span>
-
-                          <span className="text-xs text-gray-500">
-                            {job.location}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                  {searchError && (
+                    <div className="px-4 py-4 text-center text-sm text-red-600">Search failed: {searchError}</div>
                   )}
-                  {filteredCandidates.length === 0 &&
-                    filteredJobs.length === 0 && (
+                  {!searchError && searchLoading && (
+                    <div className="px-4 py-4 text-center text-sm text-gray-500">Searching...</div>
+                  )}
+                  {!searchError && !searchLoading && searchTerm.trim().length >= 2 &&
+                    searchResults.candidates.length + searchResults.jobs.length + searchResults.employees.length === 0 && (
                       <div className="px-4 py-6 text-center text-sm text-gray-500">
-                        No matching candidates or jobs found
+                        No matching candidates, jobs or employees found
                       </div>
                     )}
+                  {searchTerm.trim().length < 2 && (
+                    <div className="px-4 py-4 text-center text-sm text-gray-500">Type at least 2 characters</div>
+                  )}
                 </div>
               )}
             </div>
