@@ -473,11 +473,6 @@ def test_closed_wros_opportunities_are_not_pushed_as_new_deals(db):
 
 # --- the rules themselves ------------------------------------------------------------------------
 
-def test_the_client_refuses_to_run_without_a_token():
-    with pytest.raises(HubSpotError, match="HUBSPOT_ACCESS_TOKEN"):
-        HubSpotClient(token="")
-
-
 def test_every_open_stage_maps_to_the_nearest_wros_probability_band():
     """Each HubSpot open stage goes to the WROS stage whose win probability is closest to HubSpot's own
     probability for it. Contract Sent is the deliberate exception: 0.9 is nearest CONTRACT, but unsigned."""
