@@ -185,8 +185,6 @@ export default function Shell({
   screen,
   setScreen,
   onLogout,
-  candidates = [],
-  jobs = [],
   onSearchFocus,
   setSelectedCandidateData,
   setSelectedJobId,
@@ -666,8 +664,6 @@ export default function Shell({
             screen={screen}
             setScreen={setScreen}
             onLogout={onLogout}
-            candidates={candidates}
-            jobs={jobs}
             onSearchFocus={onSearchFocus}
             setSelectedCandidateData={setSelectedCandidateData}
             setSelectedJobId={setSelectedJobId}

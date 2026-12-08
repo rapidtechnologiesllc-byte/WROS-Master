@@ -260,7 +260,7 @@ const MessageQueueMonitorEnhanced = () => {
                                     {expandedPayloads[row.id] ? '▼' : '▶'}
                                   </button>
                                   <span title={row.message_id} style={{fontSize: '12px', fontFamily: 'monospace'}}>
-                                    {row.message_id ? row.message_id.substring(0, 8) : 'N/A'}...
+                                    {row.message_id ? `${row.message_id.substring(0, 8)}...` : '—'}
                                   </span>
                                   <button
                                     onClick={(e) => {

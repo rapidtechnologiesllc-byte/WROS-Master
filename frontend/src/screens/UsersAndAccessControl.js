@@ -5,13 +5,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
-  Plus, Edit2, Trash2, Lock, Users, Building2, MapPin, Globe, AlertCircle, CheckCircle, X
+  Plus, Edit2, Trash2, Lock, Users, Building2, MapPin, Globe, AlertCircle, CheckCircle, X, UserCheck
 } from "lucide-react";
 import { Card, Button, Input, Table } from "../components/ui";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import {
   getAllUsers,
-  deleteHrUser
+  deleteHrUser,
+  reactivateHrUser
 } from "../services/api/users";
 import {
   listRoleTemplates,
@@ -74,6 +75,26 @@ function UsersSection({ loading, error, users, roles, currentUserPermissions = {
 
   // Takes the row's id directly: reading selectedUserId here would see the
   // previous render's value and could delete a different user.
+  const handleReactivate = async (userId) => {
+    if (!userId) return;
+    const name = users.find(u => u.user_id === userId)?.user_name || "this user";
+    if (!(await confirmDialog(`Reactivate ${name}?
+
+They will be able to sign in again with their existing password.`))) return;
+
+    setActionError(null);
+    setBusy(true);
+    try {
+      const result = await reactivateHrUser(userId);
+      await alertDialog(result?.message || "User reactivated.");
+      window.location.reload();
+    } catch (err) {
+      setActionError(err.message || "Failed to reactivate user.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDelete = async (userId) => {
     if (!userId) return;
     const name = users.find(u => u.user_id === userId)?.user_name || "this user";
@@ -227,6 +248,17 @@ function UsersSection({ loading, error, users, roles, currentUserPermissions = {
                 >
                   <Lock className="h-4 w-4" />
                 </button>
+                {hasPermission("users-access-control", "edit") && row.active === false && (
+                  <button
+                    onClick={() => handleReactivate(row.user_id)}
+                    disabled={busy}
+                    className="text-green-700 hover:text-green-800 disabled:opacity-50"
+                    title="Reactivate user"
+                    aria-label={`Reactivate ${row.user_name || "user"}`}
+                  >
+                    <UserCheck className="h-4 w-4" />
+                  </button>
+                )}
                 {hasPermission("users-access-control", "delete") && row.active !== false && (
                   <button
                     onClick={() => handleDelete(row.user_id)}

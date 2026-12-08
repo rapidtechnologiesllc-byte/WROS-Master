@@ -1105,6 +1105,34 @@ def delete_user(
     logger.info(f"[Users] {user_id} deleted by {current_user.UserID}")
     return DeleteResponse(status="Success", message=f"{name} deleted")
 
+
+@router.post(
+    "/users/{user_id}/reactivate",
+    response_model=DeleteResponse,
+    summary="Reactivate a deactivated user account",
+    dependencies=[Depends(require_resource_permission("users-access-control", "edit"))],
+)
+def reactivate_user(
+    user_id: str,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_internal_user),
+):
+    """Clear the deactivation of a user: they can sign in again with their existing password."""
+    from app.services.role_template_permission_service import invalidate_permissions
+
+    target = db.query(Users).filter(Users.UserID == user_id, Users.tenant_id == current_user.tenant_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail=f"User {user_id} not found")
+    name = target.UserName or target.UserEmail
+    if target.terminated_at is None:
+        raise HTTPException(status_code=400, detail=f"{name} is already active")
+    target.terminated_at = None
+    target.terminated_by_user_id = None
+    db.commit()
+    invalidate_permissions()
+    logger.info(f"[Users] {user_id} reactivated by {current_user.UserID}")
+    return DeleteResponse(status="Success", message=f"{name} reactivated: they can sign in again.")
+
 @router.put(
     "/users/me/change-password",
     response_model=DeleteResponse,
