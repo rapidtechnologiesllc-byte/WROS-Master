@@ -242,3 +242,20 @@ def test_the_system_moves_a_live_fix_to_ready_for_retest_never_to_fixed():
     issue = SimpleNamespace(reported_by_user_id="U1")
     assert issues.is_reporter(issue, None) is False
     assert issues.is_reporter(issue, SimpleNamespace(UserID="U1")) is True
+
+
+
+def test_the_system_can_move_a_reported_issue_to_ready_for_retest(monkeypatch):
+    """prod-ops issue-fixed calls update() with no user (2026-12-10: it crashed on user.UserID)."""
+    from types import SimpleNamespace
+
+    from app.services import reported_issue_service as issues
+
+    said = []
+    monkeypatch.setattr(issues, "comment", lambda db, issue, user, body, kind="COMMENT": said.append((user, body)))
+    db = SimpleNamespace(flush=lambda: None)
+    issue = SimpleNamespace(reported_by_user_id="U1", status="IN_PROGRESS", resolution=None, resolved_at=None,
+                            resolved_by_user_id=None)
+    issues.update(db, issue, None, status="FIXED", resolution="Live since release PR #634")
+    assert issue.status == "READY_FOR_RETEST" and issue.resolved_by_user_id is None and issue.resolved_at
+    assert said[0][0] is None and "READY_FOR_RETEST" in said[0][1]

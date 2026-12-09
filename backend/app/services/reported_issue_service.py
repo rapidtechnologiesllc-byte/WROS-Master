@@ -146,7 +146,7 @@ def assign(db: Session, issue: ReportedIssue, user: Users, assignee_user_id: Opt
     return issue
 
 
-def update(db: Session, issue: ReportedIssue, user: Users, *, status: str, resolution: Optional[str]) -> ReportedIssue:
+def update(db: Session, issue: ReportedIssue, user: Optional[Users], *, status: str, resolution: Optional[str]) -> ReportedIssue:
     """Move an issue. A fix by anyone but its reporter goes to READY_FOR_RETEST, not FIXED: the reporter confirms it."""
     if status not in ISSUE_STATUSES:
         raise IssueRefused(f"Status must be one of {', '.join(ISSUE_STATUSES)}")
@@ -163,7 +163,8 @@ def update(db: Session, issue: ReportedIssue, user: Users, *, status: str, resol
         issue.resolution = resolution.strip() or None
     if status in CLOSED_STATUSES or status == "READY_FOR_RETEST":
         if previous != status or issue.resolved_at is None:
-            issue.resolved_by_user_id, issue.resolved_at = user.UserID, datetime.utcnow()
+            # the system (prod-ops issue-fixed) moves a live fix with no user
+            issue.resolved_by_user_id, issue.resolved_at = (user.UserID if user else None), datetime.utcnow()
     else:
         issue.resolved_by_user_id = issue.resolved_at = None
     db.flush()
