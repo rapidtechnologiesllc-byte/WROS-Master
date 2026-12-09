@@ -502,3 +502,28 @@ def test_the_earliest_reminder_carries_the_brief(db, world):
         "minutes": interview_brief.brief_minutes(), "start_key": f"{interview.start_time:%Y%m%dT%H%M}"})
     InterviewNoticeHandler.process(message, db, send=lambda **kw: sent.append(kw) or {"status": "success"})
     assert sent[0]["heading"].startswith("Brief: ") and "Who they are" in sent[0]["message"]
+
+
+def test_a_rescheduled_interview_without_a_teams_meeting_gets_a_new_one(db, world, queued):
+    """The old reschedule deleted the Teams event first: moving such an interview must create a new meeting."""
+    from datetime import timedelta
+
+    from app.services.interview_meeting_service import INTERVIEW_MEETING_TASK
+
+    interview = _booked(db, world, "SCREEN")
+    interview.mode, interview.meeting_link, interview.outlook_event_id = "ONLINE", None, None
+    db.commit()
+    api_user = world.users[0]
+    from tests.scope_fixtures import ApiClient
+    from unittest.mock import patch
+
+    api = ApiClient(db)
+    try:
+        with patch("app.core.dependencies.RoleTemplatePermissionService.has_permission", return_value=True):
+            response = api.put(api_user, f"/api/v1/interviews/{interview.id}", json={
+                "start_time": (interview.start_time + timedelta(days=1)).isoformat() + "Z",
+                "end_time": (interview.end_time + timedelta(days=1)).isoformat() + "Z", "reason": "candidate asked"})
+    finally:
+        api.close()
+    assert response.status_code == 200, response.text
+    assert INTERVIEW_MEETING_TASK in [c.task_name for c in queued]

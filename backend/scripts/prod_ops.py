@@ -35,6 +35,9 @@ OPS_COMMAND:
   issue-note       write a progress note on one reported issue (OPS_REFERENCE = its ticket number, OPS_NOTE = the
                    text); an OPEN issue moves to IN_PROGRESS. The status never moves past that here: a fix goes to
                    READY_FOR_RETEST from the Reported issues screen, where the reporter confirms it
+  interview-repair  for one candidate (OPS_REFERENCE = its ID): each upcoming Scheduled online interview without a
+                   Teams meeting gets one (the calendar invite reaches the candidate and the panel), and the candidate's
+                   invitation for its current time is queued if it was never sent. Prints the state before and after.
   delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
                    through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
@@ -574,6 +577,47 @@ def issue_note(reference: str, note: str) -> int:
         db.close()
 
 
+def interview_repair(candidate_id: str) -> int:
+    from datetime import datetime
+
+    from app.core.database import SessionLocal
+    from app.models.pipeline_email import PipelineEmail
+    from app.models.user import Interview
+    from app.services import interview_scheduling_service as scheduling
+    from app.services.interview_meeting_service import needs_meeting, queue_meeting
+
+    db = SessionLocal()
+    try:
+        rows = (db.query(Interview).filter(Interview.candidate_id == candidate_id)
+                .order_by(Interview.start_time).all())
+        say(f"{candidate_id}: {len(rows)} interviews")
+        for iv in rows:
+            ref = f"{iv.id}:{iv.start_time:%Y%m%dT%H%M}" if iv.start_time else None
+            invited = bool(ref) and db.query(PipelineEmail.id).filter(PipelineEmail.kind == "INTERVIEW_INVITE",
+                                                                     PipelineEmail.ref == ref).first() is not None
+            say(f"  interview {iv.id}: {iv.status} {iv.start_time} UTC mode {getattr(iv, 'mode', '-')} "
+                f"teams event {'yes' if iv.outlook_event_id else 'NO'} link {'yes' if iv.meeting_link else 'NO'} "
+                f"invitation for this time {'queued/sent' if invited else 'NONE'}")
+            if iv.status != "Scheduled" or iv.start_time is None or iv.start_time <= datetime.utcnow():
+                continue
+            if iv.mode == "ONLINE" and not iv.outlook_event_id and iv.meeting_link:
+                # the old reschedule deleted the Teams event and then wrote the dead link back on the booking
+                say("    -> meeting link without a Teams event (deleted by the old reschedule): cleared, a new one follows")
+                iv.meeting_link = None
+                db.flush()
+            if needs_meeting(iv):
+                from app.models.candidate import Candidate
+                person = db.get(Candidate, iv.candidate_id)
+                db.commit()  # the meeting handler reads the row in its own session
+                say(f"    -> Teams meeting queued: {queue_meeting(iv, person.tenant_id if person else None)}")
+            if not invited:
+                say(f"    -> invitation queued: {scheduling.queue_invite(db, iv)}")
+        db.commit()
+        return 0
+    finally:
+        db.close()
+
+
 def delete_one_candidate(candidate_id: str) -> int:
     from app.core.database import SessionLocal
     from app.models.candidate import Candidate
@@ -690,6 +734,12 @@ def main() -> int:
         return teams_transcript_check()
     if command == "triage-issue":
         return triage_issue(os.getenv("OPS_REFERENCE", "").strip())
+    if command == "interview-repair":
+        reference = os.getenv("OPS_REFERENCE", "")
+        if not reference.startswith("CAN-"):
+            say("interview-repair needs OPS_REFERENCE = the candidate ID (CAN-...)")
+            return 2
+        return interview_repair(reference)
     if command == "open-issues":
         return open_issues()
     if command == "issue-note":

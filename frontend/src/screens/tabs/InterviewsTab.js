@@ -602,8 +602,6 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
         candidate_id: selectedInterview.candidate_id,
         start_time: updatedStart,
         end_time: updatedEnd,
-        meeting_link: selectedInterview.meeting_link || "",
-        outlook_event_id: selectedInterview.outlook_event_id || "",
         status: rescheduleForm.status,
         reason: rescheduleForm.reason || null,
       };

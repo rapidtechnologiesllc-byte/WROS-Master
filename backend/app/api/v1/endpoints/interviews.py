@@ -1388,7 +1388,10 @@ def update_interview(
     if interview.status == "Cancelled" and previous_status != "Cancelled":
         queue_meeting_change(interview, tenant_id, "cancel")  # the candidate keeps no live Teams invite
     elif interview.start_time != previous_start:
-        queue_meeting_change(interview, tenant_id, "move")
+        # an interview whose Teams meeting was lost (the old reschedule cancelled it first) gets a new one
+        if not queue_meeting_change(interview, tenant_id, "move"):
+            from app.services.interview_meeting_service import queue_meeting
+            queue_meeting(interview, tenant_id)
     if interview.start_time != previous_start:
         from app.models.candidate_history import CandidateHistory
 
