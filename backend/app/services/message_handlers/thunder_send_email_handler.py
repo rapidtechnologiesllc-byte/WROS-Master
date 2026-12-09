@@ -184,6 +184,16 @@ class ThunderSendEmailHandler:
             if role_outreach is None:
                 variant = db.query(ThunderOutreachVariant).filter_by(id=out.variant_id).one()
                 subject, body = cadence.render(variant, candidate, job, extra)
+                out.composed_by = "template"
+                if not step.startswith("NURTURE"):  # a nurture email lists new jobs verbatim: the template stays
+                    from app.services.thunder_mail import ai_composer
+
+                    written = ai_composer.compose(
+                        db, candidate, step, cadence.step_family(step), subject, body, extra.get("fields_request", ""),
+                        (job.salaryRange or "") if job else "", job.jobTitle if job else "")
+                    if written:
+                        subject, body = written
+                        out.composed_by = "ai"
                 out.subject, out.body_text = subject, cadence.plain_text(body)
         except ValueError:
             db.rollback()

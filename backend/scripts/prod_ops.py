@@ -41,6 +41,8 @@ OPS_COMMAND:
   load-stats       read-only (#627): Postgres connection limit and use (by state, longest-running), the slowest
                    statements when pg_stat_statements is on, table sizes, the backend processes (workers, threads,
                    memory), CPU and memory of the host, and recent upstream timeouts in the nginx error log.
+  issue-fixed      a reported issue's fix is live: OPS_REFERENCE = ticket (#42), OPS_NOTE = what was done and where (PR).
+                   The ticket moves to READY_FOR_RETEST (the reporter confirms and closes it) with that resolution.
   delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
                    through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
@@ -646,6 +648,30 @@ def issue_note(reference: str, note: str) -> int:
         db.close()
 
 
+def issue_fixed(reference: str, note: str) -> int:
+    from app.core.database import SessionLocal
+    from app.services import reported_issue_service as issues
+
+    if not re.fullmatch(r"#[0-9]{1,9}", reference or ""):
+        say("OPS_REFERENCE must be a ticket number with its # (#42)")
+        return 2
+    if not (note or "").strip():
+        say("OPS_NOTE must say what was done and where (the PR)")
+        return 2
+    db = SessionLocal()
+    try:
+        matches = issues.find_by_ticket(db, reference)
+        if len(matches) != 1:
+            say(f"{len(matches)} issues match {reference!r}")
+            return 2
+        issue = issues.update(db, matches[0], None, status="FIXED", resolution=note.strip())
+        db.commit()
+        say(f"{issue.ticket}: status {issue.status}")
+        return 0
+    finally:
+        db.close()
+
+
 def interview_repair(candidate_id: str) -> int:
     from datetime import datetime
 
@@ -809,6 +835,8 @@ def main() -> int:
             say("interview-repair needs OPS_REFERENCE = the candidate ID (CAN-...)")
             return 2
         return interview_repair(reference)
+    if command == "issue-fixed":
+        return issue_fixed(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
     if command == "load-stats":
         return load_stats()
     if command == "open-issues":

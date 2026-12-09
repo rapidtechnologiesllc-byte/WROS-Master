@@ -56,6 +56,7 @@ class ThunderEmailMessage(Base):
     intent_evidence = Column(String(255), nullable=True)
     credited_out_id = Column(String(36), ForeignKey("thunder_email_messages.id"), nullable=True)
     not_sent_reason = Column(String(512), nullable=True)
+    composed_by = Column(String(16), nullable=True)  # OUT: "ai" or "template" (#629), so reply rates compare them
     created_at = Column(DateTime, server_default=func.now())
     sent_at = Column(DateTime, nullable=True)
     received_at = Column(DateTime, nullable=True)
