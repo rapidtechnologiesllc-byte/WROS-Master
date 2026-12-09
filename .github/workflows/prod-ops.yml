@@ -19,7 +19,7 @@ on:
       command:
         description: "Operation"
         type: choice
-        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit]
+        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit, thunder-why]
         default: enroll-dry-run
       limit:
         description: "enroll: maximum candidates to enrol"
@@ -31,7 +31,7 @@ on:
         description: "smoke-candidate: timezone for the test candidate's send window"
         default: "America/Los_Angeles"
       reference:
-        description: "triage-issue: the ticket number (#42) or the end of an old DEFECT- reference (e.g. 6303); delete-candidate: the candidate ID (CAN-...)"
+        description: "triage-issue: the ticket number (#42) or the end of an old DEFECT- reference (e.g. 6303); delete-candidate / thunder-why: the candidate ID (CAN-...)"
         default: ""
 
 env:
@@ -68,7 +68,7 @@ jobs:
           # inside the script on stdin, never on a command line
           PUBLISHED: ${{ secrets.OPS_PUBLISHED_PASSWORDS }}
         run: |
-          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue|test-data-report|test-data-delete|delete-candidate|candidate-audit) ;; *) echo "bad command"; exit 2;; esac
+          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue|test-data-report|test-data-delete|delete-candidate|candidate-audit|thunder-why) ;; *) echo "bad command"; exit 2;; esac
           [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "limit must be a number"; exit 2; }
           [[ -z "$EMAIL" || "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "bad email"; exit 2; }
           [[ "$TZ_NAME" =~ ^[A-Za-z_]+(/[A-Za-z_+-]+)*$ ]] || { echo "bad timezone"; exit 2; }

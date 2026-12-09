@@ -756,17 +756,18 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
         <SectionCard title="Summary">
           <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
             {[
-              ["all", "Total Interviews", summary.totalInterviews],
-              ["scheduled", "Scheduled", summary.scheduled],
-              ["completed", "Completed", summary.completedInterviews],
-              ["cancelled", "Cancelled", summary.cancelled],
-              ["withFeedback", "With Feedback", summary.interviewsWithFeedback],
-              ["withoutFeedback", "Without Feedback", summary.interviewsWithoutFeedback],
-            ].map(([key, label, value]) => (
+              ["all", "Total Interviews", summary.totalInterviews, "blue"],
+              ["scheduled", "Scheduled", summary.scheduled, "purple"],
+              ["completed", "Completed", summary.completedInterviews, "green"],
+              ["cancelled", "Cancelled", summary.cancelled, "red"],
+              ["withFeedback", "With Feedback", summary.interviewsWithFeedback, "amber"],
+              ["withoutFeedback", "Without Feedback", summary.interviewsWithoutFeedback, "gray"],
+            ].map(([key, label, value, color]) => (
               <Stat
                 key={key}
                 label={label}
                 value={value}
+                color={color}
                 active={(roundFilter || "all") === key}
                 onClick={() => setRoundFilter(key === "all" || roundFilter === key ? null : key)}
               />
@@ -1580,19 +1581,29 @@ function SkipFeedbackModal({ reason, error, loading, onReasonChange, onClose, on
   );
 }
 
-function Stat({ label, value, active = false, onClick }) {
+// the same colours as the History tab's counters
+const STAT_COLORS = {
+  blue: "bg-blue-50 border-blue-100 text-blue-700",
+  purple: "bg-purple-50 border-purple-100 text-purple-700",
+  green: "bg-green-50 border-green-100 text-green-700",
+  red: "bg-red-50 border-red-100 text-red-700",
+  amber: "bg-amber-50 border-amber-100 text-amber-700",
+  gray: "bg-gray-50 border-gray-100 text-gray-700",
+};
+
+function Stat({ label, value, color = "gray", active = false, onClick }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
       title={`Show ${label.toLowerCase()}`}
-      className={`rounded-xl border px-4 py-4 text-center transition hover:border-blue-400 hover:bg-blue-50 ${
-        active ? "border-blue-500 bg-blue-50" : "border-gray-200 bg-gray-50"
+      className={`rounded-xl border px-4 py-4 text-center transition hover:shadow-sm ${STAT_COLORS[color] || STAT_COLORS.gray} ${
+        active ? "ring-2 ring-offset-1 ring-current" : ""
       }`}
     >
-      <div className="text-2xl font-semibold text-gray-900 underline-offset-4 hover:underline">{value ?? 0}</div>
-      <div className="mt-1 text-xs text-gray-500">{label}</div>
+      <div className="text-2xl font-semibold underline-offset-4 hover:underline">{value ?? 0}</div>
+      <div className="mt-1 text-xs font-medium opacity-80">{label}</div>
     </button>
   );
 }

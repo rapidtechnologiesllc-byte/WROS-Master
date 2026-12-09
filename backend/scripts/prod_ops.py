@@ -26,6 +26,10 @@ OPS_COMMAND:
   candidate-audit  read-only: what is wrong across all candidates (a resume heading as the name, a client's or our
                    own address, test data, resumes never read or read by an older parser, a resume on file with empty
                    Experience / Education), counts and up to 15 candidate IDs each. Needs the 2026-12-09 release.
+  thunder-why      read-only: for one candidate (OPS_REFERENCE = its ID), why Thunder has or has not emailed them:
+                   switched on, contactable (consent, window, caps), closed or employee, cadence stage and next step,
+                   every outbound email and why one was not sent, the candidate's queue items and their errors, and
+                   the details still missing. Never prints an address or an email body.
   delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
                    through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
@@ -457,6 +461,54 @@ def candidate_audit() -> int:
         db.close()
 
 
+def thunder_why(candidate_id: str) -> int:
+    from sqlalchemy import String, cast
+
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate
+    from app.models.channel_queue import ChannelQueueItem
+    from app.models.thunder_email import ThunderCadenceState, ThunderEmailMessage
+    from app.services.candidate_contact_policy import is_contactable
+    from app.services.thunder_mail.cadence_service import email_consent_revoked
+    from app.services.thunder_mail.status_service import thunder_status
+
+    db = SessionLocal()
+    try:
+        candidate = db.get(Candidate, candidate_id)
+        if candidate is None:
+            say(f"{candidate_id} not found")
+            return 1
+        say(f"candidate {candidate_id}: created {candidate.candidateCreatedAt}, source {candidate.candidateSource or '-'}, "
+            f"timezone {candidate.timezone or '-'}, has email {bool(candidate.candidateEmail)}, "
+            f"thunder_enabled {candidate.thunder_enabled}")
+        contactable, reason = is_contactable(db, candidate)
+        say(f"contactable: {contactable} ({reason or 'no restriction'}); email consent revoked: "
+            f"{email_consent_revoked(db, candidate_id)}")
+        state = db.query(ThunderCadenceState).filter_by(candidate_id=candidate_id).first()
+        if state is None:
+            say("cadence: NONE - Thunder never enrolled this candidate (no cadence was started)")
+        else:
+            say(f"cadence: stage {state.stage}, next {state.next_step} at {state.next_action_at}, touches "
+                f"{state.touches_sent}, last out {state.last_outbound_at}, stop reason {state.stop_reason or '-'}")
+        status = thunder_status(db, candidate)
+        say(f"missing details ({len(status['missing_fields'])}): {', '.join(status['missing_fields']) or '-'}")
+        emails = (db.query(ThunderEmailMessage).filter(ThunderEmailMessage.candidate_id == candidate_id)
+                  .order_by(ThunderEmailMessage.created_at).all())
+        say(f"thunder emails: {len(emails)}")
+        for m in emails:
+            say(f"  {m.created_at} {m.direction} step {m.step or '-'} status {m.status} "
+                f"sent {m.sent_at or '-'} not sent: {m.not_sent_reason or '-'}")
+        items = (db.query(ChannelQueueItem).filter(cast(ChannelQueueItem.payload, String).contains(candidate_id))
+                 .order_by(ChannelQueueItem.created_at).all())
+        say(f"queue items mentioning the candidate: {len(items)}")
+        for q in items:
+            say(f"  {q.created_at} {q.type} {q.status} retries {q.retry_count} scheduled {q.scheduled_for or '-'} "
+                f"error: {(q.error or '-')[:300]}")
+        return 0
+    finally:
+        db.close()
+
+
 def delete_one_candidate(candidate_id: str) -> int:
     from app.core.database import SessionLocal
     from app.models.candidate import Candidate
@@ -573,6 +625,12 @@ def main() -> int:
         return teams_transcript_check()
     if command == "triage-issue":
         return triage_issue(os.getenv("OPS_REFERENCE", "").strip())
+    if command == "thunder-why":
+        reference = os.getenv("OPS_REFERENCE", "")
+        if not reference.startswith("CAN-"):
+            say("thunder-why needs OPS_REFERENCE = the candidate ID (CAN-...)")
+            return 2
+        return thunder_why(reference)
     if command == "candidate-audit":
         return candidate_audit()
     if command == "delete-candidate":

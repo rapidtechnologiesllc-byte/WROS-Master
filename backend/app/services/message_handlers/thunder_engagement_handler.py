@@ -85,6 +85,8 @@ class ThunderEngagementHandler:
             contactable, reason = is_contactable(db, candidate)
             if not contactable:
                 logger.info(f"[Thunder] Skipping engagement for {candidate_id}: {reason}")
+                from app.services.thunder_mail import held_notes
+                held_notes.note(db, candidate_id, f"not contacted: {reason}")
                 return {"status": "skipped", "reason": reason, "candidate_id": candidate_id,
                         "message_sent": False, "delivery_confirmed": False}
 

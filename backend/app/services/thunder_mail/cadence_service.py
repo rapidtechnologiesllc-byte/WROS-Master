@@ -343,6 +343,9 @@ def stop(db: Session, state: Optional[ThunderCadenceState], candidate: Candidate
          captured_by: str = "candidate_email_reply") -> None:
     """End outreach: the cadence (when there is one) stops and email consent is withdrawn.
     captured_by names where the opt-out came from (shown on the candidate's Messages tab)."""
+    from app.services.thunder_mail import held_notes
+
+    held_notes.note(db, candidate.candidateID, f"outreach stopped: {reason}")
     if state is not None:
         state.stage, state.stop_reason = "STOPPED", reason
         state.next_step, state.next_action_at = None, None

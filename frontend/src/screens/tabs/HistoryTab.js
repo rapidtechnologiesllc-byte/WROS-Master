@@ -110,7 +110,7 @@ const getEventBadgeClass = (eventType) => {
   }
 };
 
-function CounterCard({ label, count, color }) {
+function CounterCard({ label, count, color, active = false, onClick }) {
   const colorClasses = {
     blue: "bg-blue-50 border-blue-100 text-blue-700",
     purple: "bg-purple-50 border-purple-100 text-purple-700",
@@ -121,10 +121,18 @@ function CounterCard({ label, count, color }) {
   };
 
   return (
-    <div className={`rounded-xl border p-3 ${colorClasses[color] || colorClasses.gray}`}>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      title={`Show ${label.toLowerCase()}`}
+      className={`rounded-xl border p-3 text-left transition hover:shadow-sm ${colorClasses[color] || colorClasses.gray} ${
+        active ? "ring-2 ring-offset-1 ring-current" : ""
+      }`}
+    >
       <p className="text-xs font-medium opacity-80">{label}</p>
-      <p className="mt-1 text-2xl font-semibold">{count}</p>
-    </div>
+      <p className="mt-1 text-2xl font-semibold underline-offset-4 hover:underline">{count}</p>
+    </button>
   );
 }
 
@@ -218,17 +226,33 @@ export default function HistoryTab({ candidateId }) {
     });
   }, [historyData?.events, searchText]);
 
-  const activityCounters = useMemo(() => {
+  // Each counter is a rule on the events; the card shows how many match and, clicked, shows exactly those
+  // (CEO 2026-12-09). Feedback is per interview: an interview has feedback once its "Interview Completed" event
+  // (written when the panel's feedback is recorded) exists. Before, any event with a note counted as "with feedback".
+  const counterRules = useMemo(() => {
     const events = Array.isArray(historyData?.events) ? historyData.events : [];
+    const ofType = (type) => (e) => e.event_type === type;
+    const scheduledIds = new Set(events.filter(ofType(HISTORY_EVENT_TYPES.INTERVIEW_SCHEDULED))
+      .map((e) => e.interview_id).filter(Boolean).map(String));
+    const feedbackIds = new Set(events.filter(ofType(HISTORY_EVENT_TYPES.INTERVIEW_COMPLETED))
+      .map((e) => e.interview_id).filter(Boolean).map(String));
+    const awaitingIds = new Set([...scheduledIds].filter((id) => !feedbackIds.has(id)));
     return {
-      submitted: events.filter((e) => e.event_type === HISTORY_EVENT_TYPES.APPLIED).length,
-      interviewed: events.filter((e) => e.event_type === HISTORY_EVENT_TYPES.INTERVIEW_COMPLETED).length,
-      started: events.filter((e) => e.event_type === HISTORY_EVENT_TYPES.ONBOARDED).length,
-      cancelled: events.filter((e) => e.event_type === HISTORY_EVENT_TYPES.REJECTED).length,
-      withFeedback: events.filter((e) => e.note && e.note.trim()).length,
-      withoutFeedback: events.filter((e) => !e.note || !e.note.trim()).length,
+      submitted: { label: "Submitted", color: "blue", match: ofType(HISTORY_EVENT_TYPES.APPLIED) },
+      interviewed: { label: "Interviewed", color: "purple", match: ofType(HISTORY_EVENT_TYPES.INTERVIEW_COMPLETED) },
+      started: { label: "Started", color: "green", match: ofType(HISTORY_EVENT_TYPES.ONBOARDED) },
+      rejected: { label: "Rejected", color: "red", match: ofType(HISTORY_EVENT_TYPES.REJECTED) },
+      withFeedback: { label: "Interviews with feedback", color: "amber", count: feedbackIds.size,
+        match: (e) => e.interview_id != null && feedbackIds.has(String(e.interview_id)) },
+      withoutFeedback: { label: "Interviews without feedback", color: "gray", count: awaitingIds.size,
+        match: (e) => e.interview_id != null && awaitingIds.has(String(e.interview_id)) },
     };
   }, [historyData?.events]);
+  const [counterFilter, setCounterFilter] = useState(null);
+  const counterEvents = useMemo(
+    () => (counterFilter ? filteredEvents.filter(counterRules[counterFilter].match) : filteredEvents),
+    [filteredEvents, counterFilter, counterRules],
+  );
 
   if (!candidateId) {
     return (
@@ -279,12 +303,16 @@ export default function HistoryTab({ candidateId }) {
 
         {/* Activity Counters */}
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <CounterCard label="Submitted" count={activityCounters.submitted} color="blue" />
-          <CounterCard label="Interviewed" count={activityCounters.interviewed} color="purple" />
-          <CounterCard label="Started" count={activityCounters.started} color="green" />
-          <CounterCard label="Cancelled" count={activityCounters.cancelled} color="red" />
-          <CounterCard label="With Feedback" count={activityCounters.withFeedback} color="amber" />
-          <CounterCard label="Without Feedback" count={activityCounters.withoutFeedback} color="gray" />
+          {Object.entries(counterRules).map(([key, rule]) => (
+            <CounterCard
+              key={key}
+              label={rule.label}
+              color={rule.color}
+              count={rule.count ?? (historyData?.events || []).filter(rule.match).length}
+              active={counterFilter === key}
+              onClick={() => setCounterFilter(counterFilter === key ? null : key)}
+            />
+          ))}
         </div>
 
         <div className="mt-5 grid gap-3 lg:grid-cols-[260px_1fr_auto] lg:items-center">
@@ -318,7 +346,7 @@ export default function HistoryTab({ candidateId }) {
           <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm text-gray-600">
             Total:{" "}
             <span className="font-semibold text-gray-900">
-              {historyData?.total ?? filteredEvents.length}
+              {counterFilter ? counterEvents.length : (historyData?.total ?? filteredEvents.length)}
             </span>
           </div>
         </div>
@@ -370,7 +398,7 @@ export default function HistoryTab({ candidateId }) {
             <Loader2 size={18} className="animate-spin" />
             Loading candidate history...
           </div>
-        ) : filteredEvents.length === 0 ? (
+        ) : counterEvents.length === 0 ? (
           <div className="py-14 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-400">
               <History size={24} />
@@ -388,7 +416,7 @@ export default function HistoryTab({ candidateId }) {
             <div className="absolute left-5 top-1 h-[calc(100%-8px)] w-px bg-gray-200" />
 
             <div className="space-y-5">
-              {filteredEvents.map((event, index) => {
+              {counterEvents.map((event, index) => {
                 const Icon = getEventIcon(event?.event_type);
                 const eventKey =
                   event?.id ||
