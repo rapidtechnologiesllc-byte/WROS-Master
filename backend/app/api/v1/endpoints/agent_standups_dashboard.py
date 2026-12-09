@@ -67,7 +67,7 @@ def get_standups_dashboard(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/provide-feedback/{agent_name}", dependencies=[Depends(require_resource_permission("admin-settings", "edit"))])
-async def ceo_provide_feedback(
+def ceo_provide_feedback(
     agent_name: str,
     feedback_text: str,
     action: str = None,  # "encourage", "improve", "escalate", "replace"
@@ -136,7 +136,7 @@ async def ceo_provide_feedback(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/agent/{agent_name}/details", dependencies=[Depends(require_resource_permission("admin-settings", "view"))])
-async def get_agent_details(
+def get_agent_details(
     agent_name: str,
     db: Session = Depends(get_db),
     current_user: Users = Depends(get_current_internal_user)

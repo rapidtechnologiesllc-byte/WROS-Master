@@ -633,7 +633,7 @@ def refresh_token_endpoint(
 
 
 @router.post("/reset-password")
-async def reset_password(
+def reset_password(
     request: dict,
     current_user: Users = Depends(get_current_user),
     db: Session = Depends(get_db)

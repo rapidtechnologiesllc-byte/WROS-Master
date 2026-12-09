@@ -45,7 +45,7 @@ def _reject_if_candidate_otp_pending(payload: dict) -> None:
 # Base user resolution
 # ---------------------------------------------------------------------------
 
-async def get_current_user(
+def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db)
 ):
@@ -85,7 +85,7 @@ async def get_current_user(
         logger.error(f"Auth failed in get_current_user: {e}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication failed")
 
-async def get_current_candidate(
+def get_current_candidate(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db)
 ):
@@ -117,7 +117,7 @@ async def get_current_candidate(
         logger.error(f"[get_current_candidate] Error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Authentication failed: {str(e)}")
 
-async def get_current_candidate_otp_pending(
+def get_current_candidate_otp_pending(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> Candidate:
@@ -151,7 +151,7 @@ async def get_current_candidate_otp_pending(
         logger.error(f"[get_current_candidate_otp_pending] Error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Authentication failed: {str(e)}")
 
-async def get_current_internal_user(
+def get_current_internal_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db)
 ) -> Users:
@@ -187,7 +187,7 @@ async def get_current_internal_user(
         # never echo internals (SQL, stack text) to the caller of an auth check
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Authentication failed.")
 
-async def get_current_mfa_pending_user(
+def get_current_mfa_pending_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> Users:
@@ -242,7 +242,7 @@ def require_permission(permission: str):
     New Usage (preferred):
     @router.post("/path", dependencies=[Depends(require_role_template_permission("candidates", "can_create"))])
     """
-    async def _check(
+    def _check(
         credentials: HTTPAuthorizationCredentials = Depends(security),
         db: Session = Depends(get_db),
     ):
@@ -295,7 +295,7 @@ def require_role_template_permission(resource_name: str, field_name: str = "can_
 
     action = field_to_action.get(field_name, field_name)
 
-    async def _check(
+    def _check(
         credentials: HTTPAuthorizationCredentials = Depends(security),
         db: Session = Depends(get_db),
     ):

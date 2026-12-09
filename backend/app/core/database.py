@@ -68,12 +68,22 @@ if DATABASE_URL.startswith("postgresql://"):
 # CRITICAL FIX (2026-09-21): Increased pool size to prevent stuck message monitor exhaustion
 # Monitor runs every 10s and holds 8-10 connections. Old size (20) starved normal requests.
 # New size (40) provides: 10 for normal requests + 10 for monitor + 10 buffer
+def _connections_per_worker():
+    budget = int(os.getenv("DB_CONNECTION_BUDGET", "60"))
+    workers = max(1, int(os.getenv("WEB_CONCURRENCY", "1") or 1))
+    each = max(4, budget // workers)
+    return each * 2 // 3, each - each * 2 // 3
+
+
+_per_worker = _connections_per_worker()
 _engine_kwargs = {
     "pool_pre_ping": True,      # Check connection health before use
     "echo": False,              # Set to True for SQL debugging
-    # Per worker process: workers x (pool_size + max_overflow) must stay under Postgres max_connections
-    "pool_size": int(os.getenv("DB_POOL_SIZE", "40")),
-    "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "20")),
+    # #627: the web server's connection budget is shared by its worker processes (WEB_CONCURRENCY, which uvicorn
+    # also reads for --workers), so workers x (pool_size + max_overflow) never passes Postgres max_connections
+    # (100 in production, with the queue worker, cron jobs and other apps on the same server).
+    "pool_size": int(os.getenv("DB_POOL_SIZE", "0")) or _per_worker[0],
+    "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "-1")) if os.getenv("DB_MAX_OVERFLOW") else _per_worker[1],
     "pool_recycle": 1800,       # Recycle connections after 30 minutes - changed from 3600 to detect stale faster
 }
 

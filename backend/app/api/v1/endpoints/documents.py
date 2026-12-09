@@ -6,6 +6,7 @@ Uses service account authentication - candidates don't need Microsoft accounts.
 
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query
+from starlette.concurrency import run_in_threadpool  # #627: blocking work off the event loop
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -23,7 +24,7 @@ from app.core.logging import logger
 
 router = APIRouter(prefix="/documents", tags=["Documents uploads"])
 
-async def _upload_document_helper(
+def _upload_document_helper(
     file: UploadFile,
     document_type: str,
     user,
@@ -153,7 +154,7 @@ async def upload_resume(
         raise HTTPException(status_code=404, detail=f"Candidate with ID {candidate_id} not found")
 
     # Use candidate object for upload (not the HR user)
-    response = await _upload_document_helper(file, "resume", candidate, db)
+    response = await run_in_threadpool(_upload_document_helper, file, "resume", candidate, db)
 
     # Read it like an emailed resume (CEO 2026-12-09): the text is kept, empty sections and a heading-as-name are
     # filled, and it is read again whenever the parser improves. The upload already succeeded: a file with no text
@@ -197,7 +198,7 @@ async def upload_pan(
     db: Session = Depends(get_db)
 ):
     """Upload PAN card document to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "pan", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "pan", user, db)
 
 @router.post("/upload/aadhar", response_model=DocumentUploadResponse)
 async def upload_aadhar(
@@ -206,7 +207,7 @@ async def upload_aadhar(
     db: Session = Depends(get_db)
 ):
     """Upload Aadhar card document to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "aadhar", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "aadhar", user, db)
 
 @router.post("/upload/education", response_model=DocumentUploadResponse)
 async def upload_education_certificate(
@@ -215,7 +216,7 @@ async def upload_education_certificate(
     db: Session = Depends(get_db)
 ):
     """Upload education certificate to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "education", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "education", user, db)
 
 @router.post("/upload/experience", response_model=DocumentUploadResponse)
 async def upload_experience_letter(
@@ -224,7 +225,7 @@ async def upload_experience_letter(
     db: Session = Depends(get_db)
 ):
     """Upload experience letter to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "experience", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "experience", user, db)
 
 @router.post("/upload/salary-slip", response_model=DocumentUploadResponse)
 async def upload_salary_slip(
@@ -233,7 +234,7 @@ async def upload_salary_slip(
     db: Session = Depends(get_db)
 ):
     """Upload salary slip to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "salary_slip", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "salary_slip", user, db)
 
 @router.post("/upload/bank-statement", response_model=DocumentUploadResponse)
 async def upload_bank_statement(
@@ -242,7 +243,7 @@ async def upload_bank_statement(
     db: Session = Depends(get_db)
 ):
     """Upload bank statement to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "bank_statement", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "bank_statement", user, db)
 
 @router.post("/upload/uan-pf", response_model=DocumentUploadResponse)
 async def upload_uan_pf(
@@ -251,7 +252,7 @@ async def upload_uan_pf(
     db: Session = Depends(get_db)
 ):
     """Upload UAN-PF to SharePoint with database tracking."""
-    return await _upload_document_helper(file, "uan_pf", user, db)
+    return await run_in_threadpool(_upload_document_helper, file, "uan_pf", user, db)
 
 # ============================================
 # Candidate Self-Service Document Endpoint
@@ -261,7 +262,7 @@ async def upload_uan_pf(
     "/my-documents",
     summary="Get all documents uploaded by the currently authenticated candidate"
 )
-async def get_my_documents(
+def get_my_documents(
     current_user=Depends(get_current_candidate),
     db: Session = Depends(get_db),
 ):
@@ -350,7 +351,7 @@ async def get_my_documents(
     "/candidate/{candidate_id}",
     dependencies=[Depends(require_resource_permission("candidates", "view"))],
 )
-async def get_candidate_documents(
+def get_candidate_documents(
     candidate_id: str,
     verification_status: Optional[str] = Query(
         default=None,
@@ -464,7 +465,7 @@ async def get_candidate_documents(
     summary="Get a single document's metadata by its ID",
     dependencies=[Depends(require_resource_permission("candidates", "view"))]
 )
-async def get_document_by_id(
+def get_document_by_id(
     document_id: int,
     current_user=Depends(get_current_internal_user),
     db: Session = Depends(get_db),
@@ -522,7 +523,7 @@ async def get_document_by_id(
     "/verify/{document_id}",
     dependencies=[Depends(require_resource_permission("candidates", "edit"))],
 )
-async def update_document_verification(
+def update_document_verification(
     document_id: int,
     verification_status: str,
     notes: str = None,

@@ -39,7 +39,7 @@ def require_webhook_secret(x_webhook_secret: str = Header(default="")) -> None:
     if not _secret_is_valid(x_webhook_secret):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook secret")
 
-async def require_webhook_secret_or_internal_user(
+def require_webhook_secret_or_internal_user(
     request: Request,
     x_webhook_secret: str = Header(default=""),
     db: Session = Depends(get_db),

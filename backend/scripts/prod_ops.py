@@ -540,7 +540,11 @@ def load_stats() -> int:
     say(sh("ps -eo pid,nlwp,rss,pcpu,args --sort=-rss | grep -E 'gunicorn|uvicorn|celery|python' | grep -v grep "
            "| awk '{printf \"%s %s %d %s \", $1, $2, $3/1024, $4; for (i=5;i<=NF && i<12;i++) printf \"%s \", $i; print \"\"}' | head -30"))
     say("== systemd unit")
-    say(sh("systemctl cat wros-backend 2>/dev/null | grep -E 'ExecStart|workers|threads|timeout|--' | head -12"))
+    say(sh("systemctl cat wros-backend 2>/dev/null | grep -v '^#' | grep -v '^\\s*$' | head -40"))
+    say(sh("systemctl show wros-backend -p EnvironmentFiles -p User -p WorkingDirectory -p Restart 2>/dev/null"))
+    say("WEB_CONCURRENCY in the running backend: " + sh("for p in $(pgrep -f 'uvicorn app.main:app'); do "
+        "tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -E '^(WEB_CONCURRENCY|UVICORN_|DB_POOL|DB_CONNECTION)' "
+        "| sed 's/=.*/=set/'; done | sort -u"))
     say("== engine pool in this process: " + str(engine.pool.status()))
     db = SessionLocal()
     try:

@@ -150,7 +150,7 @@ class CreateCandidateResponse(BaseModel):
     response_model=CreateCandidateResponse,
     dependencies=[Depends(require_resource_permission("candidates", "create"))],
 )
-async def create_candidate(
+def create_candidate(
     request: CreateCandidateRequest,
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user),
