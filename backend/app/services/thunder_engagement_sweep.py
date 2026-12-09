@@ -83,6 +83,8 @@ def run_sweep(db: Session, now: datetime = None) -> Dict:
             considered += 1
             ok, reason = is_contactable(db, candidate)
             if not ok:
+                from app.services.thunder_mail import held_notes
+                held_notes.note(db, candidate.candidateID, f"not contacted: {reason}")
                 skipped += 1
                 continue
             attempt = _next_attempt(db, candidate.candidateID)
@@ -128,7 +130,11 @@ def engage_now(db: Session, candidate: Candidate) -> bool:
         return False
     if db.query(ThunderCadenceState.candidate_id).filter_by(candidate_id=candidate.candidateID).first():
         return False
-    if not is_contactable(db, candidate)[0]:
+    from app.services.thunder_mail import held_notes
+
+    contactable, reason = is_contactable(db, candidate)
+    if not contactable:
+        held_notes.note(db, candidate.candidateID, f"not contacted: {reason}")
         return False
     attempt = _next_attempt(db, candidate.candidateID)
     if attempt is None:

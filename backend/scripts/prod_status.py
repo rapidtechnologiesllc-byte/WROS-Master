@@ -127,7 +127,24 @@ def main() -> int:
           "| SEARXNG_URL", "set" if settings.SEARXNG_URL else "not set",
           "| GOOGLE_CSE", "set" if settings.GOOGLE_CSE_API_KEY and settings.GOOGLE_CSE_ID else "not set",
           "| GITHUB_TOKEN", "set" if settings.GITHUB_TOKEN else "not set")
+    print("ENVIRONMENT:", os.getenv("ENVIRONMENT") or "(empty: test data is not refused)")
     print("LLM: GEMINI_API_KEY", "set" if os.getenv("GEMINI_API_KEY") else "not set")
+    if os.getenv("GEMINI_API_KEY"):
+        # a key that is set is not enough: a retired model answers 404 to every call (gemini-2.0-flash, 2026-06-01)
+        from app.core.gemini_model import gemini_model
+        from app.services.prompt_framework_service import _default_llm_call
+
+        def ping():
+            import requests
+            try:
+                _default_llm_call("Reply with the single word OK.", "ping", 5, 0.0, os.getenv("GEMINI_API_KEY"))
+            except requests.HTTPError as exc:  # its text holds the URL, and the URL holds the key: the status only
+                raise RuntimeError(f"HTTP {exc.response.status_code if exc.response is not None else '?'}") from None
+            except requests.RequestException as exc:
+                raise RuntimeError(type(exc).__name__) from None
+            return "replied"
+
+        check(f"LLM model {gemini_model()} answers", ping)
 
     section("Microsoft Graph mailbox permissions")
     from app.services.thunder_mail.graph_mailbox import GraphMailbox

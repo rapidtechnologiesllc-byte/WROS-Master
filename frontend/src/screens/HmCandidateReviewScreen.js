@@ -13,6 +13,7 @@
 // different ID. Now loads "my own" candidates automatically from the
 // authenticated session, same as every other self-service screen.
 import { useEffect, useState } from "react";
+import { dateInZone, timeInZone } from "../utils/zonedTime";
 import { UserCheck, CheckCircle2, XCircle, HelpCircle } from "lucide-react";
 import { Button, Card } from "../components/ui";
 import cx from "../utils/cx";
@@ -38,7 +39,7 @@ function RoundCard({ round }) {
         </span>
       </div>
       <div className="text-xs text-gray-500">
-        {round.status} · {round.start_time ? new Date(round.start_time).toLocaleString() : "—"}
+        {round.status} · {round.start_time ? `${dateInZone(round.start_time)}, ${timeInZone(round.start_time)}` : "—"}
       </div>
       {(round.feedbacks || []).length === 0 ? (
         <div className="mt-2 text-xs text-gray-400">No feedback submitted yet.</div>

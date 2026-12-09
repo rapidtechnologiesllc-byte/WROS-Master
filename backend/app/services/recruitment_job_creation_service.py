@@ -21,6 +21,7 @@ import os
 import re
 import json
 from dotenv import load_dotenv
+from app.core.gemini_model import gemini_model
 
 load_dotenv()
 
@@ -41,7 +42,7 @@ def _get_llm_provider():
         return ChatAnthropic(api_key=anthropic_key, model="claude-sonnet-5-5", temperature=0, max_retries=1)
     gemini_key = real_api_key("GEMINI_API_KEY")
     if gemini_key:
-        return ChatGoogleGenerativeAI(api_key=gemini_key, model="gemini-2.5-flash", temperature=0, max_retries=1)
+        return ChatGoogleGenerativeAI(api_key=gemini_key, model=gemini_model(), temperature=0, max_retries=1)
     logger.warning("[RecruitmentJobAgent] No AI provider key configured; using deterministic fallbacks")
     return None
 

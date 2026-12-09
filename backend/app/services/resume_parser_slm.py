@@ -107,7 +107,12 @@ class ResumeSLM:
     ISSUERS = ("Guidewire", "AWS", "Amazon", "Microsoft", "Azure", "Google", "Oracle", "Sun", "Cisco", "PMI", "Scrum Alliance",
                "Salesforce", "SAFe", "ISTQB", "IBM", "CompTIA", "ITIL", "TOGAF", "Duck Creek")
     INSTITUTION_WORDS = ("university", "college", "institute", "school", "academy", "polytechnic", "iit ", "nit ", "vidyalaya")
-    CERTIFICATE_WORDS = re.compile(r"\b(?:certifi\w*|certificate\w*|licen[sc]e\w*|credential\w*|associate in|AINS|CPCU|PMP|CSM|CSPO|SAFe|ITIL|TOGAF|ISTQB|CISSP|ACE)\b")
+    # the words in any case ("Certified", "CERTIFIED"); the acronyms only as written (not "ace" in a sentence)
+    CERTIFICATE_WORDS = re.compile(r"\b(?:(?i:certifi\w*|certificate\w*|licen[sc]e\w*|credential\w*|associate in)"
+                                   r"|AINS|CPCU|PMP|CSM|CSPO|SAFe|ITIL|TOGAF|ISTQB|CISSP|ACE|SHRM-[A-Z]+)\b")
+    # a heading or label the text layer put first is not the candidate's name ("Professional Summary")
+    NOT_A_NAME = re.compile(r"\b(?:resume|résumé|curriculum|vitae|summary|profile|objective|experience|education|"
+                            r"skills|certifications?|contact|details|page|confidential)\b", re.IGNORECASE)
     NOT_A_SKILL_START = {"and", "or", "with", "the", "to", "of", "for", "in", "on", "by", "a", "an", "as", "at", "from", "into", "knowledge", "experience",
                          "proficient", "technically", "good", "strong", "hands-on", "key"}
     NOT_A_SKILL_END = {"and", "or", "with", "the", "to", "of", "for", "in", "on", "by", "a", "an", "as", "at", "from", "into"}
@@ -398,8 +403,10 @@ class ResumeSLM:
                 line = line.split(":", 1)[1]
             elif "," in line:  # "Project Management Jira, Agile": the category runs straight into the list
                 line = ResumeSLM.SKILL_CATEGORY.sub("", line, count=1)
-            for item in re.split(r"[,;|\u2022]", line):
-                item = item.split(":")[-1].strip(" .()")
+            for item in re.split(r"[,;|\u2022](?![^()]*\))", line):  # "ATS (Workday, Taleo)" is one skill
+                item = item.split(":")[-1].strip(" .")
+                if item.count("(") != item.count(")"):
+                    item = item.strip("()")
                 if 1 < len(item) <= 40 and ResumeSLM._is_skill(item) and item.lower() not in {s.lower() for s in skills}:
                     skills.append(item)
         return skills[:60]
@@ -441,15 +448,43 @@ class ResumeSLM:
             "certifications": (slm._section_certifications(sections.get("certifications") or []) or slm._certifications_mentioned(raw_text)
                                or slm._extract_certifications(raw_text)),
             "languages": slm._extract_languages(raw_text),
+            "location": slm._extract_location(raw_text),
+            "total_experience_years": slm._extract_total_years(raw_text),
         }
+
+    LOCATION_LABEL = re.compile(r"^\s*(?:location|address|based in|current location)\s*[:\-]\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+    PLACE = re.compile(r"^[A-Z][A-Za-z.' ]{1,30},\s*[A-Z][A-Za-z.' ]{1,30}(?:,\s*[A-Z][A-Za-z.' ]{1,30})?$")
+    TOTAL_YEARS = re.compile(r"\b(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\.?\s+(?:of\s+)?(?:\w+\s+){0,3}?(?:experience|exp\b)",
+                             re.IGNORECASE)
+
+    @staticmethod
+    def _extract_location(text: str) -> Optional[str]:
+        """A labelled location, else a "City, Region" part of the contact lines at the top ("Gurgaon, Haryana | +91 ...")."""
+        labelled = ResumeSLM.LOCATION_LABEL.search(text or "")
+        if labelled:
+            return labelled.group(1).strip()[:120]
+        for line in (text or "").splitlines()[:8]:
+            for part in re.split(r"\s*[|•·]\s*", line.strip()):
+                if ResumeSLM.PLACE.match(part.strip()) and not ResumeSLM._looks_like_title(part):
+                    return part.strip()
+        return None
+
+    @staticmethod
+    def _extract_total_years(text: str) -> Optional[float]:
+        """The total the resume states ("12+ years of experience"), the largest if it says more than one."""
+        values = [float(m.group(1)) for m in ResumeSLM.TOTAL_YEARS.finditer(text or "") if 0 < float(m.group(1)) < 60]
+        return max(values) if values else None
 
     @staticmethod
     def _extract_name(text: str) -> Optional[str]:
         """Extract candidate's full name (usually first 2-3 lines)"""
         lines = text.strip().split('\n')
 
+        headings = {name for names in ResumeSLM.HEADINGS.values() for name in names}
         for line in lines[:5]:  # Check first 5 lines
             line_clean = line.strip()
+            if re.sub(r"\s+", " ", line_clean.rstrip(": ")).lower() in headings or ResumeSLM.NOT_A_NAME.search(line_clean):
+                continue
 
             # Skip if line contains special markers
             if any(marker in line_clean.lower() for marker in
@@ -460,7 +495,7 @@ class ResumeSLM:
             words = line_clean.split()
             if 2 <= len(words) <= 4 and all(w[0].isupper() for w in words if w):
                 if not any(char.isdigit() for char in line_clean):
-                    return line_clean
+                    return line_clean.title() if line_clean.isupper() else line_clean
 
         return None
 

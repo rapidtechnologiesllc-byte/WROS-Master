@@ -33,8 +33,9 @@ from app.core.logging import logger
 from app.models.candidate import Candidate
 from app.models.candidate_desire_profile import CandidateDesireProfile
 from app.models.candidate_desire_signal import CandidateDesireSignal
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 COMPETING_OFFER_KEYWORDS = ("other offer", "another company", "counter offer", "considering other options")
 
@@ -198,7 +199,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "maxOutputTokens": 500}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     return result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
 

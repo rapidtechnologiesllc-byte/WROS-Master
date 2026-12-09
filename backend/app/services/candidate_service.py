@@ -204,6 +204,10 @@ def create_candidate(
     if existing:
         # Duplicate found - return existing candidate, let caller track as multiple application
         return existing, False
+    from app.services.candidate_email_guard import ensure_candidate_allowed
+
+    # a new record only: a client's or our own address, or test data, is never a candidate (NotACandidateError: not retried)
+    ensure_candidate_allowed(db, email, tenant_id, fields.get("candidateFirstName"), fields.get("candidateLastName"))
 
     candidate_id = candidate_id or candidate_id_generator()
     plain_password = plain_password or generate_password()

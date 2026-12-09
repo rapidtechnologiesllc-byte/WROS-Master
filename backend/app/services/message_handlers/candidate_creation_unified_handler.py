@@ -220,31 +220,9 @@ class CandidateCreationUnifiedHandler:
             if payload.get('thunder_enabled') is False:
                 candidate.thunder_enabled = False
                 db.add(candidate)
-            else:
-                # Queue Thunder engagement for newly created candidates (PRODUCTION: Thunder is ACTIVE)
-                # Thunder will send welcome email/WhatsApp and begin autonomous outreach
-                from app.services.message_queue_service import MessageQueueService
-                try:
-                    result = MessageQueueService.enqueue(
-                        task_name='engage_candidate_with_thunder',
-                        tenant_id=tenant_id,
-                        data={
-                            'candidate_id': candidate_id,
-                            'email': email,
-                            'first_name': first_name,
-                            'last_name': last_name,
-                            'source': source,
-                            'tenant_id': tenant_id,
-                        }
-                    )
-                    logger.info(
-                        f"[CandidateCreationUnified] ✅ Queued Thunder engagement for {candidate_id}: "
-                        f"message_id={result.get('message_id')}"
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"[CandidateCreationUnified] Failed to queue Thunder engagement for {candidate_id}: {e}"
-                    )
+            # else: Thunder's first email is queued by handle() after this candidate is committed. Queued here
+            # (before 2026-12-09) the engagement could run before the commit, find no candidate and fail for good,
+            # so a new candidate waited for the hourly sweep or was never contacted.
 
         # Employee referral of someone already in the system: credited only when they are
         # dormant (re-checked here; the endpoint already refused an active one with a warning)
@@ -342,6 +320,14 @@ class CandidateCreationUnifiedHandler:
             message.completed_at = datetime.utcnow()
             message.result = result
             db.commit()
+
+            # A candidate added now is emailed now (CEO 2026-12-09: "when we add someone new, bang bang"); the
+            # hourly sweep is for candidates already in the database. engage_now applies the sweep's rules
+            # (Thunder on, contactable, not already in a cadence, none in flight) and says why when it holds back.
+            if result.get('is_new') and candidate.thunder_enabled is not False:
+                from app.services.thunder_engagement_sweep import engage_now
+                if not engage_now(db, candidate):
+                    logger.info(f"[CandidateCreationUnified] {candidate_id}: Thunder engagement not queued (see History)")
 
             logger.info(
                 f"[CandidateCreationUnified] ✅ Message marked COMPLETED: "

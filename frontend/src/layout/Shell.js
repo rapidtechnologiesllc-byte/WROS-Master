@@ -44,6 +44,7 @@ import TopBar from "./TopBar";
 import FlashWidget from "../components/FlashWidget";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Outlet } from "react-router-dom";
+import InterviewAlerts from "../components/InterviewAlerts";
 import { installClickRefresh } from "../utils/softRefresh";
 
 // Constants
@@ -677,6 +678,7 @@ export default function Shell({
               </ScreenErrorBoundary>
             </OutlookGate>
           </div>
+          <InterviewAlerts />
         </main>
       </div>
       <FlashWidget />

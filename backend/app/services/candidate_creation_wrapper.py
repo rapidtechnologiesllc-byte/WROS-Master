@@ -82,6 +82,9 @@ def queue_candidate_creation(
     # Validation
     if not email:
         raise ValueError("Email is required for candidate creation")
+    from app.services.candidate_email_guard import ensure_candidate_allowed
+
+    ensure_candidate_allowed(db, email, tenant_id, first_name, last_name)  # before queuing, not only in the handler
     if not first_name:
         raise ValueError("First name is required for candidate creation")
     if not last_name:

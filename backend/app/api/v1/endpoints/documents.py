@@ -155,6 +155,23 @@ async def upload_resume(
     # Use candidate object for upload (not the HR user)
     response = await _upload_document_helper(file, "resume", candidate, db)
 
+    # Read it like an emailed resume (CEO 2026-12-09): the text is kept, empty sections and a heading-as-name are
+    # filled, and it is read again whenever the parser improves. The upload already succeeded: a file with no text
+    # layer (a scan) or a parsing error is logged and leaves the profile as it is.
+    try:
+        from app.services.candidate_resume_intake import read_resume_file
+
+        await file.seek(0)
+        filled = read_resume_file(db, candidate, file.filename or "resume", await file.read())
+        db.commit()
+        logger.info(f"[ResumeUpload] {candidate_id}: resume read; filled {filled}")
+    except ValueError as read_err:
+        db.rollback()
+        logger.warning(f"[ResumeUpload] {candidate_id}: resume stored but has no readable text: {read_err}")
+    except Exception as read_err:
+        db.rollback()
+        logger.error(f"[ResumeUpload] {candidate_id}: resume stored but could not be read: {read_err}", exc_info=True)
+
     # PHASE 2C: Log resume upload with user attribution
     try:
         from app.services.candidate_activity_service import log_resume_uploaded

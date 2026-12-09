@@ -70,7 +70,13 @@ class InterviewNoticeHandler:
         round_name = panel.round_name if panel and panel.round_name else "Interview"
         candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
         name = candidate_display_name(candidate)
-        if notice == "REMINDER":
+        from app.services import interview_brief
+
+        if notice == "REMINDER" and candidate is not None and minutes == interview_brief.brief_minutes():
+            # the earliest reminder carries the full brief (reported issue #3)
+            heading = f"Brief: {round_name} with {name} in {_duration(minutes)}"
+            body = interview_brief.panel_brief(db, interview, candidate, minutes)
+        elif notice == "REMINDER":
             heading = f"Reminder: {round_name} with {name} in {_duration(minutes)}"
             body = (f"The {round_name} interview with <strong>{name}</strong> starts in {_duration(minutes)}"
                     f" ({interview.start_time:%d %b %Y %H:%M} UTC).<br>"

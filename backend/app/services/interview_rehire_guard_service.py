@@ -41,8 +41,9 @@ from sqlalchemy.orm import Session
 
 from app.models.user import Interview, InterviewFeedback, InterviewPanel, Jobs
 from app.models.interview_rehire_review import InterviewRehireReview
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 FAIL_CLOSED_REASONING = (
     "AI review unavailable -- routed to hiring manager for manual approval (fail-closed)."
@@ -104,7 +105,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 300}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()

@@ -138,6 +138,7 @@ def test_accept_creates_the_candidate_with_the_vendor_as_source_and_reject_needs
     candidate_id = roles.accept_submission(db, w.org_user, good)
     candidate = db.get(Candidate, candidate_id)
     assert w.vendor.company_name in candidate.candidateSource
+    assert candidate.thunder_enabled is False  # the vendor's candidate: Thunder never contacts them
     assert good.status == "ACCEPTED" and good.created_candidate_id == candidate_id
     with pytest.raises(roles.SubVendorSubmissionError):
         roles.accept_submission(db, w.org_user, bad)  # no email

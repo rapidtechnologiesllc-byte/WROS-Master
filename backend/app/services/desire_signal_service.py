@@ -27,8 +27,9 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import logger
 from app.models.candidate_desire_signal import CandidateDesireSignal
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 # BR-03: objection_type (app.services.objection_handling_service.OBJECTION_TAXONOMY)
 # -> desire_category. AWAY_FROM always, per BR-03's own rule -- an
@@ -164,7 +165,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 200}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()

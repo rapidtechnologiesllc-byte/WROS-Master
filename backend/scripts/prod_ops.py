@@ -17,6 +17,29 @@ OPS_COMMAND:
   triage-issue     run the automatic triage on one reported issue (OPS_REFERENCE: its ticket number, #42, or the
                    end of an old DEFECT-... reference, e.g. 6303) and print it: the report, its thread, the verdict, root
                    cause, fix steps and fix brief. Writes the triage on the ticket (the same as "Run triage again")
+  test-data-report  read-only: candidates whose details are test or throwaway data (reserved example domains such
+                   as example.com, disposable inboxes such as mailinator, pentest addresses, placeholder names), by
+                   the same rules that now refuse them at creation (candidate_email_guard)
+  test-data-delete  permanently delete exactly those candidates and everything attached (candidate_delete_service:
+                   never one who became an employee; the audit log keeps each one). OPS_LIMIT must equal the number
+                   the report found, so only the list that was reviewed is deleted
+  candidate-audit  read-only: what is wrong across all candidates (a resume heading as the name, a client's or our
+                   own address, test data, resumes never read or read by an older parser, a resume on file with empty
+                   Experience / Education), counts and up to 15 candidate IDs each. Needs the 2026-12-09 release.
+  thunder-why      read-only: for one candidate (OPS_REFERENCE = its ID), why Thunder has or has not emailed them:
+                   switched on, contactable (consent, window, caps), closed or employee, cadence stage and next step,
+                   every outbound email and why one was not sent, the candidate's queue items and their errors, and
+                   the details still missing. Never prints an address or an email body.
+  open-issues      read-only: every reported issue not closed, most severe first: ticket, status, severity, screen,
+                   summary, description, triage verdict and root cause, and the thread
+  issue-note       write a progress note on one reported issue (OPS_REFERENCE = its ticket number, OPS_NOTE = the
+                   text); an OPEN issue moves to IN_PROGRESS. The status never moves past that here: a fix goes to
+                   READY_FOR_RETEST from the Reported issues screen, where the reporter confirms it
+  interview-repair  for one candidate (OPS_REFERENCE = its ID): each upcoming Scheduled online interview without a
+                   Teams meeting gets one (the calendar invite reaches the candidate and the panel), and the candidate's
+                   invitation for its current time is queued if it was never sent. Prints the state before and after.
+  delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
+                   through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
                    works (organizer lookup, meeting lookup, transcripts, the calendar event): status codes and
                    Graph error codes only, never addresses or content
@@ -317,6 +340,308 @@ def open_tasks_report() -> int:
         db.close()
 
 
+def _guard():
+    """candidate_email_guard's test_data_reason: from the deployed code, else from the source the workflow sent
+    (OPS_GUARD_SOURCE: the same file from this branch), so the rules are never copied."""
+    try:
+        from app.services.candidate_email_guard import test_data_reason
+        return test_data_reason
+    except ImportError:
+        namespace = {"__name__": "candidate_email_guard"}
+        exec(compile(os.environ["OPS_GUARD_SOURCE"], "candidate_email_guard.py", "exec"), namespace)
+        return namespace["test_data_reason"]
+
+
+def _masked(email: str) -> str:
+    local, _, domain = (email or "").partition("@")
+    return f"{local[:2]}***@{domain}" if domain else "(no email)"
+
+
+def _test_candidates(db):
+    from app.models.candidate import Candidate
+    from app.models.employee import Employee
+
+    reason_of = _guard()
+    employees = {c for (c,) in db.query(Employee.candidate_id).filter(Employee.candidate_id.isnot(None))}
+    found = []
+    for c in db.query(Candidate).order_by(Candidate.candidateCreatedAt).all():
+        reason = reason_of(c.candidateEmail, c.candidateFirstName, c.candidateLastName)
+        if reason and c.candidateID not in employees:
+            found.append((c, reason.replace(c.candidateEmail, "the address") if c.candidateEmail else reason))
+    return found
+
+
+def test_data_report() -> int:
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        found = _test_candidates(db)
+        say(f"{len(found)} test candidate(s)")
+        for c, reason in found:
+            name = f"{c.candidateFirstName or ''} {c.candidateLastName or ''}".strip() or "-"
+            created = f"{c.candidateCreatedAt:%Y-%m-%d}" if c.candidateCreatedAt else "-"
+            print(f"- {c.candidateID} | {name} | {_masked(c.candidateEmail)} | created {created} | "
+                  f"source {c.candidateSource or '-'} | {reason}", flush=True)
+        return 0
+    finally:
+        db.close()
+
+
+def test_data_delete(expected: int) -> int:
+    from app.core.database import SessionLocal
+    from app.services.candidate_delete_service import CandidateDeleteError, delete_candidate
+
+    db = SessionLocal()
+    try:
+        found = _test_candidates(db)
+        if len(found) != expected:
+            say(f"{len(found)} test candidate(s) now, {expected} approved: nothing deleted. Run the report again.")
+            return 1
+        failed = 0
+        for c, _ in found:
+            candidate_id = c.candidateID
+            try:
+                result = delete_candidate(db, c, deleted_by="prod-ops:test-data-delete")
+                say(f"deleted {candidate_id} ({result['records_removed']} attached record(s))")
+            except CandidateDeleteError as exc:
+                failed += 1
+                db.rollback()
+                say(f"NOT deleted {candidate_id}: {exc}")
+        say(f"{len(found) - failed} deleted, {failed} not deleted")
+        return 1 if failed else 0
+    finally:
+        db.close()
+
+
+def candidate_audit() -> int:
+    from collections import defaultdict
+
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate, CandidateEducationForm, CandidateExperienceForm
+    from app.models.candidate_resume_parsed import PARSER_VERSION, CandidateResumeParsed
+    from app.models.document import CandidateDocument
+    try:
+        from app.services import candidate_email_guard as guard
+        from app.services.candidate_resume_intake import unread_resumes
+        from app.services.resume_parser_slm import ResumeSLM
+        ResumeSLM.NOT_A_NAME  # noqa: B018 (present from the 2026-12-09 release)
+    except (ImportError, AttributeError):
+        say("candidate-audit needs the 2026-12-09 release (resume parser and candidate guard): deploy it first")
+        return 2
+
+    db = SessionLocal()
+    try:
+        found = defaultdict(list)
+        with_resume = {c for (c,) in db.query(CandidateDocument.candidate_id).filter(
+            CandidateDocument.document_type == "resume", CandidateDocument.is_deleted.isnot(True))}
+        with_jobs = {c for (c,) in db.query(CandidateExperienceForm.candidateID)}
+        with_schools = {c for (c,) in db.query(CandidateEducationForm.candidateID)}
+        candidates = db.query(Candidate).filter(Candidate.merged_into_id.is_(None)).all()
+        for c in candidates:
+            name = f"{c.candidateFirstName or ''} {c.candidateLastName or ''}".strip()
+            if not name:
+                found["no name"].append(c.candidateID)
+            elif ResumeSLM.NOT_A_NAME.search(name):
+                found["a resume heading as the name"].append(c.candidateID)
+            if guard.test_data_reason(c.candidateEmail, c.candidateFirstName, c.candidateLastName):
+                found["test or throwaway data"].append(c.candidateID)
+            if guard.client_reason(db, c.candidateEmail, c.tenant_id):
+                found["a client's email address"].append(c.candidateID)
+            if guard.own_domain_reason(db, c.candidateEmail, c.tenant_id):
+                found["our own company's email address"].append(c.candidateID)
+            if c.candidateID in with_resume and c.candidateID not in with_jobs:
+                found["resume on file, Experience empty"].append(c.candidateID)
+            if c.candidateID in with_resume and c.candidateID not in with_schools:
+                found["resume on file, Education empty"].append(c.candidateID)
+        found["resume never read"] = [d.candidate_id for d in unread_resumes(db)]
+        found["resume read by an older parser"] = [r for (r,) in db.query(CandidateResumeParsed.candidate_id).filter(
+            CandidateResumeParsed.parser_version != PARSER_VERSION, CandidateResumeParsed.raw_text.isnot(None))]
+        found["resume with no readable text (a scan)"] = [r for (r,) in db.query(CandidateResumeParsed.candidate_id)
+                                                          .filter(CandidateResumeParsed.raw_text.is_(None))]
+        say(f"{len(candidates)} candidate(s); {len(with_resume)} with a resume on file")
+        for problem, ids in found.items():
+            say(f"- {problem}: {len(ids)}")
+            for candidate_id in ids[:15]:
+                say(f"    {candidate_id}")
+        return 0
+    finally:
+        db.close()
+
+
+def thunder_why(candidate_id: str) -> int:
+    from sqlalchemy import String, cast
+
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate
+    from app.models.channel_queue import ChannelQueueItem
+    from app.models.thunder_email import ThunderCadenceState, ThunderEmailMessage
+    from app.services.candidate_contact_policy import is_contactable
+    from app.services.thunder_mail.cadence_service import email_consent_revoked
+    from app.services.thunder_mail.status_service import thunder_status
+
+    db = SessionLocal()
+    try:
+        candidate = db.get(Candidate, candidate_id)
+        if candidate is None:
+            say(f"{candidate_id} not found")
+            return 1
+        say(f"candidate {candidate_id}: created {candidate.candidateCreatedAt}, source {candidate.candidateSource or '-'}, "
+            f"timezone {candidate.timezone or '-'}, has email {bool(candidate.candidateEmail)}, "
+            f"thunder_enabled {candidate.thunder_enabled}")
+        contactable, reason = is_contactable(db, candidate)
+        say(f"contactable: {contactable} ({reason or 'no restriction'}); email consent revoked: "
+            f"{email_consent_revoked(db, candidate_id)}")
+        state = db.query(ThunderCadenceState).filter_by(candidate_id=candidate_id).first()
+        if state is None:
+            say("cadence: NONE - Thunder never enrolled this candidate (no cadence was started)")
+        else:
+            say(f"cadence: stage {state.stage}, next {state.next_step} at {state.next_action_at}, touches "
+                f"{state.touches_sent}, last out {state.last_outbound_at}, stop reason {state.stop_reason or '-'}")
+        status = thunder_status(db, candidate)
+        say(f"missing details ({len(status['missing_fields'])}): {', '.join(status['missing_fields']) or '-'}")
+        emails = (db.query(ThunderEmailMessage).filter(ThunderEmailMessage.candidate_id == candidate_id)
+                  .order_by(ThunderEmailMessage.created_at).all())
+        say(f"thunder emails: {len(emails)}")
+        for m in emails:
+            say(f"  {m.created_at} {m.direction} step {m.step or '-'} status {m.status} "
+                f"sent {m.sent_at or '-'} not sent: {m.not_sent_reason or '-'}")
+        items = (db.query(ChannelQueueItem).filter(cast(ChannelQueueItem.payload, String).contains(candidate_id))
+                 .order_by(ChannelQueueItem.created_at).all())
+        say(f"queue items mentioning the candidate: {len(items)}")
+        for q in items:
+            say(f"  {q.created_at} {q.type} {q.status} retries {q.retry_count} scheduled {q.scheduled_for or '-'} "
+                f"error: {(q.error or '-')[:300]}")
+        return 0
+    finally:
+        db.close()
+
+
+def open_issues() -> int:
+    from sqlalchemy import case
+
+    from app.core.database import SessionLocal
+    from app.models.reported_issue import CLOSED_STATUSES, ReportedIssue
+    from app.services import reported_issue_service as issues
+
+    db = SessionLocal()
+    try:
+        rank = case({"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}, value=ReportedIssue.severity, else_=4)
+        rows = (db.query(ReportedIssue).filter(ReportedIssue.status.notin_(CLOSED_STATUSES))
+                .order_by(rank, ReportedIssue.created_at).all())
+        say(f"{len(rows)} issues not closed")
+        for issue in rows:
+            say("=" * 100)
+            say(f"{issue.ticket} | {issue.status} | {issue.severity}{' blocking' if issue.blocking else ''} | "
+                f"{issue.issue_type} | screen {issue.screen} | reported {issue.created_at:%Y-%m-%d %H:%M} UTC by "
+                f"{issue.reporter_name or '-'} | updated {issue.updated_at:%Y-%m-%d %H:%M}")
+            say(f"Summary: {issue.summary}")
+            for line in (issue.description or "").splitlines()[:40]:
+                say(f"  | {line}")
+            say(f"Triage: {issue.triage_verdict or '-'} ({issue.triage_confidence or '-'}); root cause: "
+                f"{(issue.root_cause or '-')[:600]}")
+            if issue.resolution:
+                say(f"Resolution: {issue.resolution[:600]}")
+            for c in issues.comments(db, issue.id)[-8:]:
+                say(f"  > {c.created_at:%Y-%m-%d %H:%M} {c.author_name or '-'} [{c.kind}]: {(c.body or '')[:600]}")
+        return 0
+    finally:
+        db.close()
+
+
+def issue_note(reference: str, note: str) -> int:
+    from app.core.database import SessionLocal
+    from app.services import reported_issue_service as issues
+
+    if not re.fullmatch(r"#?[0-9]{1,9}", reference or ""):
+        say("OPS_REFERENCE must be a ticket number (#42)")
+        return 2
+    if not (note or "").strip():
+        say("OPS_NOTE is empty: nothing written")
+        return 2
+    db = SessionLocal()
+    try:
+        matches = issues.find_by_ticket(db, reference)
+        if len(matches) != 1:
+            say(f"{len(matches)} issues match {reference!r}")
+            return 2
+        issue = matches[0]
+        issues.comment(db, issue, None, f"Engineering update: {note.strip()}")
+        if issue.status == "OPEN":
+            issue.status = "IN_PROGRESS"
+            issues.comment(db, issue, None, "Status OPEN -> IN_PROGRESS", kind="CHANGE")
+        db.commit()
+        say(f"{issue.ticket}: note written; status {issue.status}")
+        return 0
+    finally:
+        db.close()
+
+
+def interview_repair(candidate_id: str) -> int:
+    from datetime import datetime
+
+    from app.core.database import SessionLocal
+    from app.models.pipeline_email import PipelineEmail
+    from app.models.user import Interview
+    from app.services import interview_scheduling_service as scheduling
+    from app.services.interview_meeting_service import needs_meeting, queue_meeting
+
+    db = SessionLocal()
+    try:
+        rows = (db.query(Interview).filter(Interview.candidate_id == candidate_id)
+                .order_by(Interview.start_time).all())
+        say(f"{candidate_id}: {len(rows)} interviews")
+        for iv in rows:
+            ref = f"{iv.id}:{iv.start_time:%Y%m%dT%H%M}" if iv.start_time else None
+            invited = bool(ref) and db.query(PipelineEmail.id).filter(PipelineEmail.kind == "INTERVIEW_INVITE",
+                                                                     PipelineEmail.ref == ref).first() is not None
+            say(f"  interview {iv.id}: {iv.status} {iv.start_time} UTC mode {getattr(iv, 'mode', '-')} "
+                f"teams event {'yes' if iv.outlook_event_id else 'NO'} link {'yes' if iv.meeting_link else 'NO'} "
+                f"invitation for this time {'queued/sent' if invited else 'NONE'}")
+            if iv.status != "Scheduled" or iv.start_time is None or iv.start_time <= datetime.utcnow():
+                continue
+            if iv.mode == "ONLINE" and not iv.outlook_event_id and iv.meeting_link:
+                # the old reschedule deleted the Teams event and then wrote the dead link back on the booking
+                say("    -> meeting link without a Teams event (deleted by the old reschedule): cleared, a new one follows")
+                iv.meeting_link = None
+                db.flush()
+            if needs_meeting(iv):
+                from app.models.candidate import Candidate
+                person = db.get(Candidate, iv.candidate_id)
+                db.commit()  # the meeting handler reads the row in its own session
+                say(f"    -> Teams meeting queued: {queue_meeting(iv, person.tenant_id if person else None)}")
+            if not invited:
+                say(f"    -> invitation queued: {scheduling.queue_invite(db, iv)}")
+        db.commit()
+        return 0
+    finally:
+        db.close()
+
+
+def delete_one_candidate(candidate_id: str) -> int:
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate
+    from app.services.candidate_delete_service import CandidateDeleteError, delete_candidate
+
+    db = SessionLocal()
+    try:
+        candidate = db.get(Candidate, candidate_id)
+        if candidate is None:
+            say(f"{candidate_id} not found: nothing deleted")
+            return 1
+        name = f"{candidate.candidateFirstName or ''} {candidate.candidateLastName or ''}".strip()
+        print(f"deleting {candidate_id} | {name} | {_masked(candidate.candidateEmail)}", flush=True)
+        try:
+            result = delete_candidate(db, candidate, deleted_by="prod-ops:delete-candidate")
+        except CandidateDeleteError as exc:
+            say(f"NOT deleted: {exc}")
+            return 1
+        say(f"deleted {candidate_id} ({result['records_removed']} attached record(s))")
+        return 0
+    finally:
+        db.close()
+
+
 def default_password_check() -> int:
     """Read-only. The docs once listed fixed passwords for the built-in accounts (removed 2026-12-01); this says, per
     account, whether its stored hash still matches one of them. Prints only yes/no, never a password or hash."""
@@ -409,6 +734,34 @@ def main() -> int:
         return teams_transcript_check()
     if command == "triage-issue":
         return triage_issue(os.getenv("OPS_REFERENCE", "").strip())
+    if command == "interview-repair":
+        reference = os.getenv("OPS_REFERENCE", "")
+        if not reference.startswith("CAN-"):
+            say("interview-repair needs OPS_REFERENCE = the candidate ID (CAN-...)")
+            return 2
+        return interview_repair(reference)
+    if command == "open-issues":
+        return open_issues()
+    if command == "issue-note":
+        return issue_note(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
+    if command == "thunder-why":
+        reference = os.getenv("OPS_REFERENCE", "")
+        if not reference.startswith("CAN-"):
+            say("thunder-why needs OPS_REFERENCE = the candidate ID (CAN-...)")
+            return 2
+        return thunder_why(reference)
+    if command == "candidate-audit":
+        return candidate_audit()
+    if command == "delete-candidate":
+        reference = os.getenv("OPS_REFERENCE", "")
+        if not reference.startswith("CAN-"):
+            say("delete-candidate needs OPS_REFERENCE = the candidate ID (CAN-...)")
+            return 2
+        return delete_one_candidate(reference)
+    if command == "test-data-report":
+        return test_data_report()
+    if command == "test-data-delete":
+        return test_data_delete(int(os.getenv("OPS_LIMIT") or "-1"))
     if command == "smoke-candidate":
         return smoke(os.getenv("OPS_EMAIL", "").strip(), os.getenv("OPS_TIMEZONE") or "America/Los_Angeles")
     say(f"unknown OPS_COMMAND {command!r}")

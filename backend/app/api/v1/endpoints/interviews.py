@@ -1320,9 +1320,27 @@ def get_all_interviews(
             feedback_status=interview.feedback_status,
             job_id=job_id,
             job_title=job_title,
+            candidate_timezone=getattr(candidate, "timezone", None),
+            mode=interview.mode,
         ))
     
     return results
+
+@router.post("/{interview_id}/resend-invite", dependencies=[Depends(require_resource_permission("interviews", "create"))])
+def resend_interview_invite(interview_id: int, db: Session = Depends(get_db),
+                            current_user=Depends(get_current_internal_user)):
+    """Send the meeting details again: a new Teams meeting if the booking lost its own, and the candidate's
+    invitation (CEO 2026-12-09)."""
+    from app.services import interview_scheduling_service as scheduling
+
+    interview = db.query(Interview).filter(Interview.id == interview_id).first()
+    if interview is None:
+        raise HTTPException(status_code=404, detail="Interview not found")
+    try:
+        return scheduling.resend_invite(db, interview, current_user.UserName or current_user.UserEmail)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 
 @router.put(
     "/{interview_id}",
@@ -1388,8 +1406,20 @@ def update_interview(
     if interview.status == "Cancelled" and previous_status != "Cancelled":
         queue_meeting_change(interview, tenant_id, "cancel")  # the candidate keeps no live Teams invite
     elif interview.start_time != previous_start:
-        queue_meeting_change(interview, tenant_id, "move")
+        # an interview whose Teams meeting was lost (the old reschedule cancelled it first) gets a new one
+        if not queue_meeting_change(interview, tenant_id, "move"):
+            from app.services.interview_meeting_service import queue_meeting
+            queue_meeting(interview, tenant_id)
     if interview.start_time != previous_start:
+        from app.models.candidate_history import CandidateHistory
+
+        moved_to = interview.start_time.strftime("%Y-%m-%d %H:%M UTC")
+        db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Rescheduled",
+                                note=f"Moved to {moved_to}." + (f" Reason: {request.reason.strip()}"
+                                                                 if (request.reason or "").strip() else ""),
+                                performed_by_id=user.UserID, performed_by_name=user.UserName or user.UserEmail,
+                                interview_id=interview.id))
+        db.commit()
         scheduling.queue_invite(db, interview)
     from app.services.action_emails.interviews import notify_interview_changed
 

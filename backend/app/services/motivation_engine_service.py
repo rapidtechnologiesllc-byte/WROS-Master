@@ -35,8 +35,9 @@ from app.models.candidate_desire_profile import CandidateDesireProfile
 from app.models.event_log import EventLog
 from app.models.motivation import MotivationContentLibrary, MotivationOutcome
 from app.models.offer_letter import OfferLetter
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 MAX_ONE_PER_HOURS = 48
 TRIGGER_PRIORITY = ("COMPETING_OFFER", "OFFER_PENDING_RESPONSE", "COOLING_ENGAGEMENT", "DESIRE_SHIFT", "SCHEDULED_NURTURE")
@@ -166,7 +167,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.5, "maxOutputTokens": 200}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     return result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
 
