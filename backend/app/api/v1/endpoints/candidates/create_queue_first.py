@@ -208,6 +208,11 @@ async def create_candidate(
             raise HTTPException(status_code=400, detail="First name is required")
         if not last_name:
             raise HTTPException(status_code=400, detail="Last name is required")
+        from app.services.candidate_email_guard import not_a_candidate_reason
+
+        refused = not_a_candidate_reason(db, email, tenant_id_of(current_user), first_name, last_name)
+        if refused:
+            raise HTTPException(status_code=400, detail=f"Not added: {refused}.")
         for i, record in enumerate(request.education_records or []):
             if len(record.percentage or "") > MAX_PERCENTAGE_LENGTH:
                 raise HTTPException(

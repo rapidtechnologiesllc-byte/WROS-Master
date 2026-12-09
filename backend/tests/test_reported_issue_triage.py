@@ -219,3 +219,14 @@ def test_the_middleware_records_failures_and_hands_back_the_same_response():
     assert [(c["path"], c["status_code"], c["user_id"]) for c in calls] == [("/refused", 422, "USR-42"),
                                                                            ("/broken", 500, "USR-42")]
     assert "Title is required" in calls[0]["message"] and isinstance(calls[1]["exc"], KeyError)
+
+
+def test_the_same_not_found_answer_behind_different_reports_does_not_merge_them(db):
+    # production 2026-12-08: "No logged transcript for this interview." was behind #2, #3 and #4 and merged them
+    reporter = f.user(db)
+    not_found = [{"at": datetime.utcnow().isoformat() + "Z", "method": "GET", "path": "/interviews/12/transcript",
+                  "status": 404, "message": '{"detail":"No logged transcript for this interview."}'}]
+    first = triage.triage(db, _report(db, reporter, description="No time zone when scheduling", failures=not_found))
+    second = triage.triage(db, _report(db, reporter, description="The brief comes too early", failures=not_found))
+    assert first.failure_signature and second.failure_signature == first.failure_signature
+    assert second.duplicate_of_id is None

@@ -46,6 +46,8 @@ VALID_EVENT_TYPES = {
     "Email Sent",
     "Email Received",
     "Custom",
+    # written by Thunder itself: why it held back or stopped, and each email it sent (held_notes)
+    "Thunder",
 }
 
 # ---------------------------------------------------------------------------

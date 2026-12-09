@@ -6,7 +6,6 @@ email is data, not instructions, and the model can only pick details that litera
 email: an address or phone number the text does not contain is discarded, never invented.
 """
 import base64
-import io
 import json
 import logging
 import os
@@ -18,13 +17,13 @@ from sqlalchemy.orm import Session
 
 from app.models.mailbox_intake import INTAKE_KINDS
 from app.services.document_service import DOCUMENT_TYPES
+from app.services.resume_text import extract_text  # noqa: F401  (one reader for every resume path)
 
 logger = logging.getLogger(__name__)
 
 RESUME_EXTENSIONS = tuple(DOCUMENT_TYPES["resume"]["extensions"])
 RESUME_MAX_BYTES = DOCUMENT_TYPES["resume"]["max_size"]
 READABLE_EXTENSIONS = (".pdf", ".docx", ".txt")
-MAX_TEXT_CHARS = 20000
 LLM_TEXT_CHARS = 6000
 LLM_MAX_TOKENS = 600
 MIN_LLM_CONFIDENCE = 0.6
@@ -86,6 +85,8 @@ class ForwardReading:
     unreadable_attachments: List[str] = field(default_factory=list)
     # one of our people wrote to exactly one outside person (not a forward): reaching out to them
     outreach: bool = False
+    # the email came from a client (a contact, or the client's domain): the client's business, never a new candidate
+    from_client: bool = False
 
 
 GREETING = re.compile(r"^\s*(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\s+([A-Za-z][A-Za-z'-]+)\b",
@@ -108,32 +109,6 @@ def name_from_address(email: Optional[str], greeting_name: Optional[str] = None)
 def _extension(name: str) -> str:
     match = re.search(r"\.[A-Za-z0-9]+$", name or "")
     return match.group(0).lower() if match else ""
-
-
-def extract_text(name: str, content: bytes) -> str:
-    """Text of a PDF, .docx or .txt file. Raises ValueError for a file that cannot be read
-    (the caller records it; the file itself is still attached to the candidate)."""
-    ext = _extension(name)
-    try:
-        if ext == ".pdf":
-            from pypdf import PdfReader
-
-            reader = PdfReader(io.BytesIO(content))
-            text = "\n".join(page.extract_text() or "" for page in reader.pages)
-        elif ext == ".docx":
-            from docx import Document
-
-            document = Document(io.BytesIO(content))
-            text = "\n".join(p.text for p in document.paragraphs)
-        elif ext == ".txt":
-            text = content.decode("utf-8", errors="replace")
-        else:
-            raise ValueError(f"{name}: {ext or 'this'} files cannot be read as text")
-    except ValueError:
-        raise
-    except Exception as exc:
-        raise ValueError(f"{name}: could not read the file ({exc})") from exc
-    return text[:MAX_TEXT_CHARS]
 
 
 def file_attachments(raw: List[Dict]) -> List[Attachment]:
@@ -228,7 +203,11 @@ def _phone_in_text(value: Optional[str], phones: List[str]) -> Optional[str]:
 def _leading_name(text: str) -> Optional[str]:
     """A resume usually opens with the name, sometimes on the same line as the contact details:
     the first two or three capitalised words of the first line."""
+    from app.services.resume_parser_slm import ResumeSLM
+
     first_line = next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
+    if ResumeSLM.NOT_A_NAME.search(first_line):  # "Professional Summary" opened the text layer, not the name
+        return None
     words = []
     for word in first_line.split():
         if not re.fullmatch(r"[A-Z][a-zA-Z'.-]+", word):
@@ -331,8 +310,17 @@ def read_forward(db: Session, tenant_id: int, subject: str, body: str, raw_attac
         if sender_email not in emails:
             emails.insert(0, sender_email)
 
+    from app.services import client_contact_guard
+    from app.services.candidate_email_guard import refuses_test_data, test_data_reason
     from app.services.resume_parser_slm import ResumeSLM
 
+    # a client's address is never the candidate's (CEO 2026-12-09: a client's submission became a candidate with the
+    # client's email); neither is a test or throwaway address
+    matched = client_contact_guard.match(db, [e for e in [sender_email, *emails] if e], tenant_id)
+    clients = {address for client_id, addresses in matched.items() if client_id for address in addresses}
+    from_client = bool(sender_email and sender_email in clients)
+    not_theirs = clients | {e for e in emails if refuses_test_data() and test_data_reason(e)}
+    person_emails = [e for e in emails if e not in not_theirs]
     parsed = ResumeSLM.parse_resume(resume_text) if resume_text else {}
     # the name: the resume's own, else a name the email's subject or the resume's file name gives that
     # the resume confirms, else the recipient's display name
@@ -346,7 +334,8 @@ def read_forward(db: Session, tenant_id: int, subject: str, body: str, raw_attac
             first, name_from_address(sender_email, first)[1])
     candidate = {
         "first_name": first, "last_name": last,
-        "email": (parsed.get("email") or "").lower() or sender_email or (emails[0] if emails else None),
+        "email": next((e for e in [(parsed.get("email") or "").lower(), sender_email] if e and e not in not_theirs), None)
+                 or (person_emails[0] if person_emails else None),
         "phone": _phone_in_text(parsed.get("phone"), phones) or (phones[0] if phones else None),
         "current_title": parsed.get("current_title"), "current_location": None,
         "total_experience_years": None, "skills": parsed.get("skills") or [],
@@ -356,6 +345,7 @@ def read_forward(db: Session, tenant_id: int, subject: str, body: str, raw_attac
         summary=(subject or "").strip()[:300], forwarder_note=_forwarder_note(body),
         original_sender_name=sender_name, original_sender_email=sender_email, candidate=candidate,
         emails=emails, phones=phones, resume=resume, unreadable_attachments=unreadable, outreach=outreach,
+        from_client=from_client,
     )
 
     from app.services.prompt_framework_service import call_llm
@@ -377,7 +367,7 @@ def read_forward(db: Session, tenant_id: int, subject: str, body: str, raw_attac
         if value:
             candidate[key] = value
     email = _in_text(found.get("email"), text)
-    if email and email.lower() not in internal:
+    if email and email.lower() not in internal and email.lower() not in not_theirs:
         candidate["email"] = email.lower()
     candidate["phone"] = _phone_in_text(found.get("phone"), phones) or candidate["phone"]
     if isinstance(found.get("total_experience_years"), (int, float)) and 0 <= found["total_experience_years"] < 60:

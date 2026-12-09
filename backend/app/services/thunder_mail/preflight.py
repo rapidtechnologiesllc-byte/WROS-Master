@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 CREATED_GRACE = timedelta(hours=2)
 SYSTEM_HISTORY_EVENTS = ("Candidate Added", "Thunder Message Sent", "Thunder Message Received", "Status Changed",
-                         "Thunder Check")
+                         "Thunder Check", "Thunder")  # "Thunder": its own hold/sent notes (held_notes), not a person
 COLD_STEPS = ("1", "2", "3", "4")
 
 

@@ -10,7 +10,7 @@ Compensation: none needed; an unsent draft is re-sent by the next attempt.
 """
 import html
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
@@ -58,48 +58,40 @@ def _interview_for(db: Session, row: PipelineEmail):
     return interview, (panel.round_name if panel and panel.round_name else "interview")
 
 
-def _local_time(candidate: Candidate, value: datetime) -> str:
-    """A stored (naive UTC) time in the candidate's time zone."""
-    from zoneinfo import ZoneInfo
-
-    tz_name = candidate.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE
-    local = value.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz_name))
-    return f"{local:%A %d %B %Y, %H:%M} ({tz_name})"
-
-
-def _meeting_line(interview) -> str:
-    if interview.meeting_link:
-        link = html.escape(interview.meeting_link, quote=True)
-        return f"<p>Join here: <a href=\"{link}\">{link}</a></p>"
-    return "<p>The meeting link will follow in a separate email.</p>"
-
-
 def _interview_invite_body(db: Session, candidate: Candidate, company: str, link: str, row: PipelineEmail) -> str:
-    interview, round_name = _interview_for(db, row)
-    return (f"<p>Hello {html.escape(candidate.candidateFirstName or 'there')},</p>"
-            f"<p>Your {html.escape(round_name)} with {html.escape(company)} is scheduled for "
-            f"<strong>{html.escape(_local_time(candidate, interview.start_time))}</strong>.</p>"
-            f"{_meeting_line(interview)}"
-            f"<p>If this time does not work for you, reply to this email and your recruiter will "
-            f"find another slot.</p>"
-            f"<p><a href=\"{html.escape(link, quote=True)}\">Open my portal</a></p>")
+    from app.services import interview_wording
+
+    interview, _ = _interview_for(db, row)
+    return interview_wording.invite_body(db, interview, candidate, portal_link=link)
 
 
 def _interview_reminder_body(db: Session, candidate: Candidate, company: str, link: str, row: PipelineEmail) -> str:
-    interview, round_name = _interview_for(db, row)
-    return (f"<p>Hello {html.escape(candidate.candidateFirstName or 'there')},</p>"
-            f"<p>A reminder that your {html.escape(round_name)} with {html.escape(company)} starts at "
-            f"<strong>{html.escape(_local_time(candidate, interview.start_time))}</strong>.</p>"
-            f"{_meeting_line(interview)}"
-            f"<p>Reply to this email if anything has changed.</p>")
+    from app.services import interview_wording
+
+    interview, _ = _interview_for(db, row)
+    return interview_wording.reminder_body(db, interview, candidate)
 
 
+def _invite_subject(db: Session, candidate: Candidate, row: PipelineEmail) -> str:
+    from app.services import interview_wording
+
+    return interview_wording.invite_subject(db, _interview_for(db, row)[0], candidate)
+
+
+def _reminder_subject(db: Session, candidate: Candidate, row: PipelineEmail) -> str:
+    from app.services import interview_wording
+
+    return interview_wording.reminder_subject(db, _interview_for(db, row)[0], candidate)
+
+
+# subject: a "{company}" template, or (db, candidate, row) -> str. A screening call reads as a conversation, an
+# interview as an interview (interview_wording, CEO 2026-12-09 #621)
 COPY = {
     "ONBOARDING_START": ("Welcome to {company} - your joining documents", _onboarding_body),
     # every interview, from the screens or Flash (CEO 2026-10-15); ref = "{interview id}:{start}"
-    "INTERVIEW_INVITE": ("Your interview with {company}", _interview_invite_body),
+    "INTERVIEW_INVITE": (_invite_subject, _interview_invite_body),
     # ref = "{interview id}:{start}:{minutes before}"
-    "INTERVIEW_REMINDER": ("Reminder: your interview with {company}", _interview_reminder_body),
+    "INTERVIEW_REMINDER": (_reminder_subject, _interview_reminder_body),
 }
 
 
@@ -158,7 +150,7 @@ class SendPipelineEmailHandler:
             try:
                 if row.kind in COPY:
                     subject, build = COPY[row.kind]
-                    subject = subject.format(company=company)
+                    subject = subject(db, candidate, row) if callable(subject) else subject.format(company=company)
                     body = build(db, candidate, company, generate_portal_link_url(db, candidate.candidateID), row)
                 else:  # a candidate notice: Thunder's consent, window, caps and the tenant's template
                     subject, body = candidate_notices.render(db, candidate, row, company)

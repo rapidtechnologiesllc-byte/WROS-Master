@@ -15,6 +15,7 @@
 // a 375px-wide screen since this is primarily opened via a WhatsApp
 // link tap on a phone.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { dateInZone, timeInZone } from "../utils/zonedTime";
 import { Calendar, ClipboardCheck, FileText, MessageSquare, User as UserIcon, Zap, Home as HomeIcon } from "lucide-react";
 import cx from "../utils/cx";
 import {
@@ -470,7 +471,7 @@ function InterviewsTab({ token }) {
       {interviews.map((i) => (
         <div key={i.id} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="text-sm font-semibold text-bx-navy">
-            {i.start_time ? new Date(i.start_time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "TBD"}
+            {i.start_time ? `${dateInZone(i.start_time)}, ${timeInZone(i.start_time)}` : "TBD"}
           </div>
           <div className="mt-1 text-xs text-gray-500">{i.format === "video" ? "Video call" : i.format}</div>
           <div className="mt-2 text-xs text-gray-600">{i.prep_tip}</div>

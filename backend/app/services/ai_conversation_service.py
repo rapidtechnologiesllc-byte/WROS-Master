@@ -32,6 +32,7 @@ from app.core.llm_prompt_safety import build_safe_prompt, flag_suspicious_patter
 from app.core.tenant_context import conversation_tenant_key, sole_tenant_id
 from app.models.candidate import Candidate, CandidateInfoForm
 from app.models.candidate_ai import CandidateAIAssignment, CandidateConversation, ConversationEvent
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ INFO_FORM_FIELDS: List[Tuple[str, str]] = [
     ("permanent_address", "Permanent Address (City, State, Country only -- no street address needed)"),
 ]
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 
 # ===========================================================================
@@ -560,7 +561,7 @@ def _default_llm_call(prompt: str) -> str:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": 1024},
     })
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     text = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()
 

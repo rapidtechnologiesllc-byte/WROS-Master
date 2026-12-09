@@ -24,6 +24,7 @@ from app.models.candidate import Candidate
 from app.models.thunder_email import ThunderCadenceState, ThunderEmailMessage, ThunderOutreachVariant
 from app.models.user import Jobs
 from app.services.candidate_contact_policy import is_contactable, rejection_cooldown_until
+from app.services.thunder_mail import held_notes
 from app.services.delivery_errors import DeliveryDeferred
 from app.services.mail_sender import connected_mailbox, mailbox_for_address
 from app.services.message_handlers.base_message_handler import time_bound
@@ -81,6 +82,7 @@ class ThunderSendEmailHandler:
         # (deferred, not dropped: the step goes out when Thunder is switched back on)
         from app.services.tenant_ai_config_service import is_thunder_enabled
         if not is_thunder_enabled(db, candidate.tenant_id):
+            held_notes.note(db, candidate_id, "Thunder is switched off for this organisation")
             raise DeliveryDeferred("Thunder is switched off for this organisation", now + timedelta(hours=1))
         if cadence.email_consent_revoked(db, candidate_id):
             if role_outreach is not None:
@@ -91,6 +93,7 @@ class ThunderSendEmailHandler:
         contactable, reason = is_contactable(db, candidate)
         if not contactable:
             until = rejection_cooldown_until(db, candidate_id)
+            held_notes.note(db, candidate_id, f"not contactable: {reason}")
             raise DeliveryDeferred(f"not contactable: {reason}", until or now + timedelta(days=1))
 
         # validation 3: timing and volume
@@ -103,6 +106,7 @@ class ThunderSendEmailHandler:
                                        state.last_outbound_at + timedelta(hours=settings.THUNDER_MIN_GAP_HOURS))
         cap_retry = cadence.send_cap_retry_at(db, now)
         if cap_retry:
+            held_notes.note(db, candidate_id, "the mailbox's daily send limit was reached; it goes out when it resets")
             raise DeliveryDeferred("mailbox send cap reached", cap_retry)
 
         job_id = state.job_id or candidate.job_id
@@ -224,6 +228,7 @@ class ThunderSendEmailHandler:
             mailbox.send(out.graph_message_id)
 
         out.status, out.sent_at = "SENT", now
+        held_notes.note_sent(db, candidate_id, out.subject)
         state.touches_sent += 1
         state.last_outbound_at = now
         if role_outreach is not None:

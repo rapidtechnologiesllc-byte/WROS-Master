@@ -13,7 +13,7 @@ import { getTaskEmail, resolveTaskEmail } from "../services/api/tasks";
 import { Button, Card, Input, Select, TextArea, LocationCascadeSelect, formatLocation } from "../components/ui";
 import RateField from "../components/ui/RateField";
 import { searchUsers, getHrMe } from "../services/api/users";
-import { listClients, getBusinessUnitAssignments } from "../services/api/clients";
+import { listClientsForJob, getBusinessUnitAssignments } from "../services/api/clients";
 import ScreenErrorDisplay from "../components/ScreenErrorDisplay";
 import {
   listBusinessUnits,
@@ -55,6 +55,7 @@ export default function JobCreate({
   const [businessUnitList, setBusinessUnitList] = useState([]);
   const [selectedBusinessUnit, setSelectedBusinessUnit] = useState("");
   const [clientList, setClientList] = useState([]);
+  const [clientLoadError, setClientLoadError] = useState("");
   // The BU head who approves this job (per company the client contracts with)
   const [resolvedBuHead, setResolvedBuHead] = useState(null);
   const [hiringManagers, setHiringManagers] = useState([]);
@@ -319,11 +320,15 @@ export default function JobCreate({
   useEffect(() => {
     const loadClients = async () => {
       try {
-        const result = await listClients();
-        setClientList(result?.clients || []);
+        const result = await listClientsForJob();
+        const clients = result?.clients || [];
+        setClientList(clients);
+        setClientLoadError(clients.length ? "" :
+          "No clients are open to you. Ask an admin to add the client or put you in its business unit.");
       } catch (err) {
-        console.error("Failed to load clients:", err);
+        console.error("[JobCreate] Failed to load clients:", err);
         setClientList([]);
+        setClientLoadError(`Clients could not be loaded: ${err?.message || "unknown error"}. Refresh to try again.`);
       }
     };
     loadClients();
@@ -736,6 +741,9 @@ export default function JobCreate({
                 }}
                 options={clientOptions}
               />
+              {clientLoadError && (
+                <p className="text-xs text-red-600 md:col-span-2" role="alert">{clientLoadError}</p>
+              )}
               <Select
                 label="Business Unit"
                 value={selectedBusinessUnit}

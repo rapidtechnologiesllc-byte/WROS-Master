@@ -257,7 +257,7 @@ def test_the_invitation_shows_the_candidates_local_time_and_link_status(db, worl
     assert result["status"] == "sent"
     to, subject, body = drafts[0]
     assert to == world.candidate.candidateEmail and "BlitzenX" in subject
-    assert "10:00 (America/New_York)" in body  # 15:00 UTC in New York, March
+    assert "10:00 AM (America/New_York)" in body  # 15:00 UTC in New York, March
     assert "link will follow" in body and "reply to this email" in body
 
 
@@ -414,3 +414,134 @@ def test_the_screens_teams_invite_uses_the_candidates_time_zone_and_marks_the_in
     assert kwargs["start_time_iso"] == "2030-03-04T10:00:00" and kwargs["timezone"] == "America/New_York"
     row = db.get(PipelineEmail, scheduling.invite_email_id(interview))
     assert row is not None and row.sent_at is not None
+
+
+def _booked(db, world, level):
+    from app.models.user import PanelMember
+
+    panel = _panel(db, world.candidate, level=level)
+    db.add(PanelMember(panel_id=panel.id, interviewer_id=world.users[0].UserID))
+    interview = Interview(panel_id=panel.id, candidate_id=world.candidate.candidateID, status="Scheduled",
+                          start_time=datetime(2030, 3, 4, 15, 0), end_time=datetime(2030, 3, 4, 15, 30),
+                          meeting_link="https://teams.example/join/1")
+    db.add(interview)
+    db.flush()
+    return interview
+
+
+def test_a_screening_call_invitation_reads_as_a_conversation_not_an_interview(db, world, queued):
+    """CEO 2026-12-09 (#621): a screening call is not an interview."""
+    interview = _booked(db, world, "SCREEN")
+    _, drafts = _send(db, scheduling.queue_invite(db, interview))
+    _, subject, body = drafts[0]
+    assert subject.startswith("Let's talk: your call with Interviewer 0 at BlitzenX")
+    assert "interview" not in subject.replace("Interviewer 0", "").lower()
+    assert "Hi Ana" in body and "Interviewer 0" in body and "about 30 minutes" in body
+    assert "This is a conversation, not an interview" in body and "nothing to prepare" in body
+    assert "10:00 AM (America/New_York)" in body and "Join the call" in body
+
+
+def test_an_interview_invitation_names_the_round(db, world, queued):
+    interview = _booked(db, world, "L1")
+    _, drafts = _send(db, scheduling.queue_invite(db, interview))
+    _, subject, body = drafts[0]
+    assert subject.startswith("Your L1 round with BlitzenX")
+    assert "Your L1 round with BlitzenX is booked" in body and "Join the interview" in body
+    assert "not an interview" not in body
+
+
+def test_the_teams_invite_the_candidate_sees_is_written_for_them(db, world):
+    from app.services.interview_meeting_service import _event_payload
+
+    payload = _event_payload(db, _booked(db, world, "SCREEN"), [world.candidate.candidateEmail])
+    assert payload["subject"] == "Introductory call: Ana Ruiz and BlitzenX"
+    content = payload["body"]["content"]
+    assert "This is a conversation, not an interview" in content and "recorded and transcribed" in content
+    assert "booked in HRMS" not in content
+
+
+# ---- production reported issues #2-#4 (2026-12-08) ------------------------------------------------------------
+
+def test_a_moved_interview_invites_with_a_new_time(db, world):
+    from app.models.pipeline_email import PipelineEmail
+    from app.services import interview_wording
+
+    interview = _booked(db, world, "SCREEN")
+    assert not interview_wording.was_moved(db, interview)
+    db.add(PipelineEmail(candidate_id=world.candidate.candidateID, kind="INTERVIEW_INVITE",
+                         ref=f"{interview.id}:19990101T0000", id=f"old-invite-{interview.id}"))
+    db.flush()
+    assert interview_wording.invite_subject(db, interview, world.candidate).startswith("New time: ")
+    assert "moved our time together" in interview_wording.invite_body(db, interview, world.candidate)
+
+
+def test_the_brief_says_what_we_know_and_what_to_ask(db, world):
+    from app.models.candidate_history import CandidateHistory
+    from app.services import interview_brief
+
+    interview = _booked(db, world, "SCREEN")
+    world.candidate.candidateJobTitle, world.candidate.candidateCurrentLocation = "Guidewire Developer", None
+    db.add(CandidateHistory(candidateID=world.candidate.candidateID, event_type="Call",
+                            note="Keen on PolicyCenter work", performed_by_name="Asha", event_at=datetime.utcnow()))
+    db.flush()
+    brief = interview_brief.panel_brief(db, interview, world.candidate, 60)
+    assert "Guidewire Developer" in brief and "Keen on PolicyCenter work" in brief and "screening call" in brief
+    assert "What to ask" in brief and "Open the full profile" in brief
+
+
+def test_the_earliest_reminder_carries_the_brief(db, world):
+    from types import SimpleNamespace
+
+    from app.services import interview_brief
+    from app.services.message_handlers.interview_notice_handler import InterviewNoticeHandler
+
+    interview = _booked(db, world, "INTERVIEW")
+    sent = []
+    message = SimpleNamespace(id="m1", payload={
+        "interview_id": interview.id, "user_id": world.users[0].UserID, "notice": "REMINDER",
+        "minutes": interview_brief.brief_minutes(), "start_key": f"{interview.start_time:%Y%m%dT%H%M}"})
+    InterviewNoticeHandler.process(message, db, send=lambda **kw: sent.append(kw) or {"status": "success"})
+    assert sent[0]["heading"].startswith("Brief: ") and "Who they are" in sent[0]["message"]
+
+
+def test_a_rescheduled_interview_without_a_teams_meeting_gets_a_new_one(db, world, queued):
+    """The old reschedule deleted the Teams event first: moving such an interview must create a new meeting."""
+    from datetime import timedelta
+
+    from app.services.interview_meeting_service import INTERVIEW_MEETING_TASK
+
+    interview = _booked(db, world, "SCREEN")
+    interview.mode, interview.meeting_link, interview.outlook_event_id = "ONLINE", None, None
+    db.commit()
+    api_user = world.users[0]
+    from tests.scope_fixtures import ApiClient
+    from unittest.mock import patch
+
+    api = ApiClient(db)
+    try:
+        with patch("app.core.dependencies.RoleTemplatePermissionService.has_permission", return_value=True):
+            response = api.put(api_user, f"/api/v1/interviews/{interview.id}", json={
+                "start_time": (interview.start_time + timedelta(days=1)).isoformat() + "Z",
+                "end_time": (interview.end_time + timedelta(days=1)).isoformat() + "Z", "reason": "candidate asked"})
+    finally:
+        api.close()
+    assert response.status_code == 200, response.text
+    assert INTERVIEW_MEETING_TASK in [c.task_name for c in queued]
+
+
+def test_resend_sends_the_invitation_again_and_remakes_a_lost_meeting(db, world, queued):
+    """CEO 2026-12-09: Resend invite. A second invitation at the same time does not read as "New time"."""
+    from app.services import interview_wording
+    from app.services.interview_meeting_service import INTERVIEW_MEETING_TASK
+
+    interview = _booked(db, world, "SCREEN")
+    interview.start_time = datetime.utcnow() + timedelta(days=2)
+    interview.end_time = interview.start_time + timedelta(minutes=30)
+    interview.mode, interview.outlook_event_id = "ONLINE", None  # a dead link left by the old reschedule
+    db.commit()
+    scheduling.queue_invite(db, interview)
+    done = scheduling.resend_invite(db, interview, "Asha")
+    assert done["meeting"] and done["invitation"]
+    assert interview.meeting_link is None
+    assert INTERVIEW_MEETING_TASK in [c.task_name for c in queued]
+    assert not interview_wording.was_moved(db, interview)

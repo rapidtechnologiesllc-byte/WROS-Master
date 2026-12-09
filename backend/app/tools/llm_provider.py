@@ -13,6 +13,7 @@ import logging
 from typing import Optional
 from enum import Enum
 from dotenv import load_dotenv
+from app.core.gemini_model import gemini_model
 
 load_dotenv()
 
@@ -68,7 +69,7 @@ class RoundRobinLLMProvider:
             if not api_key or api_key == "AIzaSyDummy_For_Local_Dev":
                 logger.warning("GEMINI_API_KEY not set or is dummy key, skipping Gemini")
                 return None
-            return ChatGoogleGenerativeAI(api_key=api_key, model="gemini-1.5-flash", max_retries=1)
+            return ChatGoogleGenerativeAI(api_key=api_key, model=gemini_model(), max_retries=1)
         return self._cached("gemini", build)
 
     def _get_claude(self):

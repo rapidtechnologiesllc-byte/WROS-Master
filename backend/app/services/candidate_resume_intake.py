@@ -18,6 +18,7 @@ from app.models.document import CandidateDocument
 logger = logging.getLogger(__name__)
 
 RESUME_DOCUMENT_TYPE = "resume"
+FIRST_READS_PER_RUN = 50  # resumes fetched from SharePoint per hourly run (the job has 300 s)
 
 
 def has_resume(db: Session, candidate_id: str) -> bool:
@@ -43,6 +44,8 @@ def save_parsed_resume(db: Session, candidate: Candidate, text: str,
         row = CandidateResumeParsed(candidate_id=candidate.candidateID, tenant_id=str(candidate.tenant_id))
         db.add(row)
     years = total_experience_years if isinstance(total_experience_years, (int, float)) else None
+    if years is None and isinstance(parsed.get("total_experience_years"), (int, float)):
+        years = parsed["total_experience_years"]  # "12+ years of experience" in the resume
     row.raw_text, row.full_name, row.email, row.phone = text, parsed["full_name"], parsed["email"], parsed["phone"]
     row.current_title, row.current_employer = parsed["current_title"], parsed["current_employer"]
     row.work_history, row.education, row.skills = parsed["work_history"], parsed["education"], parsed["skills"]
@@ -124,6 +127,74 @@ def fill_empty_sections(db: Session, candidate: Candidate, parsed: Dict[str, Any
     return filled
 
 
+def fix_profile(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> List[str]:
+    """What the resume settles on the profile itself (CEO 2026-12-09: "fix all the candidates"): a name that is a resume
+    heading ("Professional Summary") or empty becomes the resume's name; an empty location, title or experience is
+    filled. Never overwrites what a person typed. Flushes; returns what changed."""
+    from app.services.resume_parser_slm import ResumeSLM
+
+    changed: List[str] = []
+    current = f"{candidate.candidateFirstName or ''} {candidate.candidateLastName or ''}".strip()
+    name = (parsed.get("full_name") or "").strip()
+    if name and not ResumeSLM.NOT_A_NAME.search(name) and (not current or ResumeSLM.NOT_A_NAME.search(current)):
+        parts = name.split()
+        candidate.candidateFirstName, candidate.candidateLastName = parts[0], " ".join(parts[1:]) or None
+        changed.append("Name")
+    if not (candidate.candidateCurrentLocation or "").strip() and parsed.get("location"):
+        candidate.candidateCurrentLocation = str(parsed["location"])[:512]
+        changed.append("Location")
+    if not (candidate.candidateJobTitle or "").strip() and parsed.get("current_title"):
+        candidate.candidateJobTitle = str(parsed["current_title"])[:512]
+        changed.append("Title")
+    years = parsed.get("total_experience_years")
+    if not (candidate.candidateExperience or "").strip() and isinstance(years, (int, float)) and years > 0:
+        candidate.candidateExperience = f"{years:g} years"
+        changed.append("Experience years")
+    db.flush()
+    return changed
+
+
+def read_resume_file(db: Session, candidate: Candidate, name: str, content: bytes) -> List[str]:
+    """A resume file just stored for the candidate (a screen upload): kept as text, parsed, and used to fill what is
+    still empty, as for a resume that arrives by email. Raises ValueError for a file with no readable text. Flushes."""
+    from app.services.resume_text import extract_text
+
+    parsed = save_parsed_resume(db, candidate, extract_text(name, content))
+    return fill_empty_sections(db, candidate, parsed) + fix_profile(db, candidate, parsed)
+
+
+def _stored_resume_bytes(document: CandidateDocument) -> bytes:
+    import requests
+
+    from app.core.graph_auth import get_graph_token
+    from app.services import document_service
+
+    if not document.sharepoint_file_id:
+        raise ValueError(f"document {document.id} has no SharePoint file id")
+    response = requests.get(
+        f"https://graph.microsoft.com/v1.0/drives/{document_service.SHAREPOINT_DRIVE_ID}/items/"
+        f"{document.sharepoint_file_id}/content",
+        headers={"Authorization": f"Bearer {get_graph_token()}"}, timeout=60, allow_redirects=True)
+    if not response.ok:
+        raise RuntimeError(f"SharePoint answered HTTP {response.status_code} for document {document.id}")
+    return response.content
+
+
+def unread_resumes(db: Session):
+    """The newest resume of each candidate whose resume was never read (uploaded on a screen before 2026-12-09)."""
+    from app.models.candidate_resume_parsed import CandidateResumeParsed
+
+    read = db.query(CandidateResumeParsed.candidate_id)
+    rows = (db.query(CandidateDocument).filter(CandidateDocument.document_type == RESUME_DOCUMENT_TYPE,
+                                               CandidateDocument.is_deleted.isnot(True),
+                                               CandidateDocument.candidate_id.notin_(read))
+            .order_by(CandidateDocument.candidate_id, CandidateDocument.id.desc()).all())
+    newest = {}
+    for row in rows:
+        newest.setdefault(row.candidate_id, row)
+    return list(newest.values())
+
+
 def _same(a: Any, b: Any) -> bool:
     return str(a or "").strip().lower() == str(b or "").strip().lower()
 
@@ -192,6 +263,7 @@ def refresh_from_resume(db: Session, row) -> List[str]:
         if isinstance(certificate, dict) and certificate.get("name") and not any(_same(p.name, certificate["name"]) for p in present):
             db.add(CandidateCertification(candidate_id=cid, name=str(certificate["name"])[:255], organization=certificate.get("issuer")))
             added.append("Certifications")
+    added += fix_profile(db, candidate, parsed)
     db.flush()
     return sorted(set(added))
 
@@ -213,9 +285,36 @@ def run_resume_refresh_job(db: Session, limit: int = 200) -> Dict[str, int]:
             db.rollback()
             failed += 1
             logger.error(f"[ResumeIntake] resume row {row_id} could not be read again: {exc}", exc_info=True)
-    if refreshed or failed:
-        logger.info(f"[ResumeIntake] resumes read again: {refreshed} refreshed, {failed} failed")
-    return {"refreshed": refreshed, "failed": failed}
+    # resumes on file that were never read (screen uploads before 2026-12-09): read once, from SharePoint
+    first_read = unreadable = 0
+    for document in unread_resumes(db)[:max(min(limit - refreshed - failed, FIRST_READS_PER_RUN), 0)]:
+        candidate = None
+        try:
+            candidate = db.get(Candidate, document.candidate_id)
+            if candidate is None:
+                continue
+            read_resume_file(db, candidate, document.original_filename or document.stored_filename,
+                             _stored_resume_bytes(document))
+            db.commit()
+            first_read += 1
+        except ValueError as exc:  # no text layer (a scan) or an unsupported file: recorded as read, never fetched again
+            db.rollback()
+            from app.models.candidate_resume_parsed import CandidateResumeParsed
+
+            if candidate is not None:
+                db.add(CandidateResumeParsed(candidate_id=candidate.candidateID, tenant_id=str(candidate.tenant_id),
+                                             raw_text=None, parsed_at=datetime.utcnow()))
+                db.commit()
+            unreadable += 1
+            logger.warning(f"[ResumeIntake] resume document {document.id} has no readable text: {exc}")
+        except Exception as exc:
+            db.rollback()
+            failed += 1
+            logger.error(f"[ResumeIntake] resume document {document.id} could not be read: {exc}", exc_info=True)
+    if refreshed or failed or first_read or unreadable:
+        logger.info(f"[ResumeIntake] resumes read again: {refreshed} refreshed, {first_read} read for the first time, "
+                    f"{unreadable} without text, {failed} failed")
+    return {"refreshed": refreshed, "first_read": first_read, "unreadable": unreadable, "failed": failed}
 
 
 def store_resume_document(db: Session, candidate: Candidate, name: str, content: bytes, uploaded_by: str,

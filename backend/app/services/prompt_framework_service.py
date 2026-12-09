@@ -44,9 +44,10 @@ from sqlalchemy.orm import Session
 
 from app.constants.prompt_templates import PROMPT_TEMPLATES
 from app.models.prompt_execution_log import PromptExecutionLog
+from app.core.gemini_model import gemini_model, gemini_model_url
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
-GEMINI_MODEL_NAME = "gemini-2.0-flash"
+GEMINI_MODEL_URL = gemini_model_url()
+GEMINI_MODEL_NAME = gemini_model()
 RETRY_DELAY_SECONDS = 3
 
 logger = logging.getLogger(__name__)
@@ -139,7 +140,8 @@ def _default_llm_call(system_prompt: str, user_prompt: str, max_tokens: int, tem
         },
         timeout=30,
     )
-    resp.raise_for_status()
+    if not resp.ok:  # never raise requests' own error: its text holds the URL, and the URL holds the API key
+        raise RuntimeError(f"Gemini model {GEMINI_MODEL_NAME} answered HTTP {resp.status_code}: {resp.text[:200]}")
     result = resp.json()
     text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()

@@ -216,6 +216,8 @@ def accept_submission(db: Session, user: Users, submission: SubVendorSubmission,
                                          candidateFirstName=first, candidateLastName=last,
                                          candidateSource=f"Sub-vendor: {vendor.company_name}",
                                          recruitment_source="SUBVENDOR")
+    if is_new:  # the vendor's candidate: Thunder never contacts them directly (CEO 2026-12-09)
+        candidate.thunder_enabled = False
     db.flush()
     submission.status, submission.created_candidate_id = "ACCEPTED", candidate.candidateID
     db.add(CandidateHistory(candidateID=candidate.candidateID, event_type="Custom",

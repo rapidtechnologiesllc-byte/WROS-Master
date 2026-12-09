@@ -82,6 +82,12 @@ export const updateInterview = async (interviewId, payload) => {
   return {data,response};
 };
 
+export const resendInterviewInvite = async (interviewId) => {
+  const { data, response } = await apiRequest(`/interviews/${interviewId}/resend-invite`, { method: "POST" });
+  if (!response?.ok) throw new Error(data?.detail || `Not sent (${response?.status})`);
+  return data;
+};
+
 export const getAllInterviews = async () => {
   const { data } = await apiRequest("/interviews", {
     method: "GET",
