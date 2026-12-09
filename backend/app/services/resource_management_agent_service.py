@@ -61,13 +61,14 @@ from app.services.employee_allocation_service import allocate_employee_to_projec
 from app.services.notification_service import send_notification
 from app.services.resource_management_service import get_current_bench_pool, is_staffing_eligible
 from app.utils.agent_logger import log_agent_execution
+from app.core.gemini_model import gemini_model
 
 # Reuses the same Gemini pattern as every other LLM call in this codebase
 # (thunder_service.py, ai_conversation_service.py) rather than the story
 # doc's "claude-sonnet-4-6" -- no Claude API client is wired in this
 # codebase, same substitution already made and confirmed for Thunder.
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-RANKER_MODEL = "gemini-3-flash-preview"
+RANKER_MODEL = gemini_model()
 
 # No requirements doc specifies an exact skill-match threshold ("skill
 # match score exceeds threshold" is the doc's own phrasing) -- 0.5 (at

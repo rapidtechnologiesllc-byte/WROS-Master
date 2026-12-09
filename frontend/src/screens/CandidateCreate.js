@@ -19,8 +19,13 @@ import {
 } from "../components/ui";
 import RateField from "../components/ui/RateField";
 import {
-  extractResumeText,
-  inferFieldsFromResumeText,
+  certificationRowsFrom,
+  educationRowsFrom,
+  experienceRowsFrom,
+  experienceYearsFrom,
+  parseNotice,
+  parseResumeFile,
+  skillsFrom,
 } from "../utils/resumeAutofill";
 import { getAllJobs } from "../services/api/jobs";
 import { ScreenLevelBanner, useScreenBanner, ValidationSummary } from "../components/ScreenLevelBanner";
@@ -212,262 +217,6 @@ export default function CandidateCreate({ onBack, onSave }) {
     });
   };
 
-  const inferEducationRows = (resumeText) => {
-    if (!resumeText) return [];
-
-    const text = resumeText
-      .replace(/\r/g, "\n")
-      .replace(/[•|]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    const educationRegex = /(education|academic|academics|qualification)/i;
-    const educationMatch = text.match(educationRegex);
-    if (!educationMatch) return [];
-    let educationSection = text.slice(educationMatch.index);
-    const nextSectionRegex =
-      /(experience|work experience|projects|skills|certifications|summary|profile)/i;
-
-    const nextSectionMatch = educationSection.match(nextSectionRegex);
-
-    if (nextSectionMatch && nextSectionMatch.index > 50) {
-      educationSection = educationSection.slice(0, nextSectionMatch.index);
-    }
-    const degreeRegex =
-      /\b(B\.?\s?TECH|M\.?\s?TECH|B\.?\s?E|M\.?\s?E|BCA|MCA|BBA|MBA|BSC|MSC|SSC|HSC|10TH|12TH|PHD|DIPLOMA|BACHELOR OF TECHNOLOGY|MASTER OF TECHNOLOGY|BACHELOR OF COMPUTER APPLICATION|MASTER OF COMPUTER APPLICATION)\b/gi;
-
-    const degreeMatches = [...educationSection.matchAll(degreeRegex)];
-
-    if (!degreeMatches.length) return [];
-
-    const results = [];
-
-    for (let i = 0; i < degreeMatches.length; i++) {
-      const currentMatch = degreeMatches[i];
-      const start = currentMatch.index;
-      const end =
-        i + 1 < degreeMatches.length
-          ? degreeMatches[i + 1].index
-          : educationSection.length;
-      const block = educationSection.slice(start, end).trim();
-
-      if (!block) continue;
-      const degree = currentMatch[0].replace(/\s+/g, " ").toUpperCase();
-      let institute = "";
-      const instituteRegex =
-        /([A-Z][A-Za-z0-9,&().\- ]+(College|University|Institute|School)[A-Za-z0-9,&().\- ]*)/i;
-      const instituteMatch = block.match(instituteRegex);
-      if (instituteMatch) {
-        institute = instituteMatch[0].trim();
-      }
-      const yearMatches = block.match(/\b(19|20)\d{2}\b/g) || [];
-      let percentage = "";
-      const percentageRegex = /(\d+(\.\d+)?)\s*(%|CGPA|GPA|\/10)/i;
-      const percentageMatch = block.match(percentageRegex);
-      if (percentageMatch) {
-        percentage = percentageMatch[1];
-      }
-      let field_of_study = "";
-      const fieldRegex = /in\s([A-Za-z&\s]+)/i;
-      const fieldMatch = block.match(fieldRegex);
-      if (fieldMatch) {
-        field_of_study = fieldMatch[1].trim().replace(/\s+/g, " ");
-      }
-      results.push({
-        degree,
-        education_institute: institute,
-        starting_year: yearMatches[0] || "",
-        year_of_passing: yearMatches[1] || "",
-        field_of_study,
-        percentage,
-      });
-    }
-
-    const uniqueResults = results.filter(
-      (item, index, self) =>
-        index ===
-        self.findIndex(
-          (t) =>
-            t.degree === item.degree && t.starting_year === item.starting_year,
-        ),
-    );
-
-    return uniqueResults;
-  };
-
-  const inferExperienceRows = (resumeText) => {
-    if (!resumeText) return [];
-
-    const text = String(resumeText)
-      .replace(/\r/g, "\n")
-      .replace(/[•▪◦·]/g, " ")
-      .replace(/\t/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    const expRegex =
-      /(experience|work experience|professional experience|employment|career history)/i;
-    const expMatch = text.match(expRegex);
-
-    if (!expMatch) return [];
-    let experienceSection = text.slice(expMatch.index);
-    const stopRegex =
-      /(education|projects|skills|technical skills|certifications|achievements|summary)/i;
-    const stopMatch = experienceSection.match(stopRegex);
-
-    if (stopMatch && stopMatch.index > 100) {
-      experienceSection = experienceSection.slice(0, stopMatch.index);
-    }
-    const dateRangeRegex =
-      /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)?\s?\d{4}|\d{1,2}\/\d{4})\s*[-–to]+\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)?\s?\d{4}|\d{1,2}\/\d{4}|Present|Current)/gi;
-
-    const matches = [...experienceSection.matchAll(dateRangeRegex)];
-
-    if (!matches.length) return [];
-
-    const blocks = [];
-    for (let i = 0; i < matches.length; i++) {
-      const current = matches[i];
-
-      const start = Math.max(0, current.index - 150);
-
-      const end =
-        i + 1 < matches.length ? matches[i + 1].index : current.index + 300;
-
-      const block = experienceSection.slice(start, end);
-
-      blocks.push({
-        block,
-        dates: current[0],
-      });
-    }
-
-    const titleKeywords = [
-      "engineer",
-      "developer",
-      "intern",
-      "analyst",
-      "consultant",
-      "manager",
-      "designer",
-      "architect",
-      "scientist",
-      "lead",
-      "trainee",
-      "specialist",
-      "associate",
-      "executive",
-    ];
-
-    const results = [];
-
-    for (const item of blocks) {
-      const block = item.block;
-
-      const dates =
-        item.dates.match(
-          /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)?\s?\d{4}\b|\b\d{1,2}\/\d{4}\b/gi,
-        ) || [];
-
-      const start_date = normalizeDate(dates[0]);
-
-      const end_date = normalizeDate(dates[1]);
-
-      let company_name = "";
-      const beforeDate = block.split(item.dates)[0].trim();
-
-      const possibleLines = beforeDate
-        .split(/[-–|]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      if (possibleLines.length) {
-        company_name = possibleLines[possibleLines.length - 1];
-      }
-      company_name = company_name.replace(/\s+/g, " ").trim();
-      let job_title = "";
-
-      const sentences = block.split(/[.!]/);
-
-      for (const sentence of sentences) {
-        const lower = sentence.toLowerCase();
-
-        if (titleKeywords.some((k) => lower.includes(k))) {
-          job_title = sentence
-            .replace(company_name, "")
-            .replace(item.dates, "")
-            .trim();
-
-          break;
-        }
-      }
-
-      let score = 0;
-
-      if (company_name) score++;
-      if (job_title) score++;
-      if (start_date) score++;
-
-      if (score < 2) continue;
-
-      results.push({
-        company_name,
-        job_title,
-        start_date,
-        end_date,
-      });
-    }
-
-    return results.filter(
-      (item, index, self) =>
-        index ===
-        self.findIndex(
-          (t) =>
-            t.company_name === item.company_name &&
-            t.start_date === item.start_date,
-        ),
-    );
-  };
-
-  function normalizeDate(dateStr) {
-    if (!dateStr) return "";
-
-    const months = {
-      jan: "01",
-      feb: "02",
-      mar: "03",
-      apr: "04",
-      may: "05",
-      jun: "06",
-      jul: "07",
-      aug: "08",
-      sep: "09",
-      oct: "10",
-      nov: "11",
-      dec: "12",
-    };
-
-    dateStr = dateStr.trim();
-    if (/^\d{1,2}\/\d{4}$/.test(dateStr)) {
-      const [month, year] = dateStr.split("/");
-
-      return `${year}-${month.padStart(2, "0")}-01`;
-    }
-    const parts = dateStr.split(/\s+/);
-
-    if (parts.length >= 2) {
-      const month = months[parts[0].slice(0, 3).toLowerCase()] || "01";
-
-      const year = parts.find((p) => /\d{4}/.test(p)) || "0000";
-
-      return `${year}-${month}-01`;
-    }
-
-    if (/^\d{4}$/.test(dateStr)) {
-      return `${dateStr}-01-01`;
-    }
-
-    return "";
-  }
-
   const handleResumeFileChange = async (event) => {
     const file = event.target.files?.[0] || null;
     setResumeFile(file);
@@ -496,37 +245,38 @@ export default function CandidateCreate({ onBack, onSave }) {
         }
       }
 
-      const text = await extractResumeText(file);
-      const fields = inferFieldsFromResumeText(text);
-      if (fields.email) {
-        setEmail(fields.email);
+      const parsed = await parseResumeFile(file);
+      // only what the resume gives: a field the resume says nothing about keeps what was typed
+      if (parsed.email) {
+        setEmail(parsed.email);
         clearFieldError("email");
       }
-      if (fields.firstName) {
-        setFirstName(fields.firstName);
+      if (parsed.first_name) {
+        setFirstName(parsed.first_name);
         clearFieldError("firstName");
       }
-      if (fields.middleName) setMiddleName(fields.middleName);
-      if (fields.lastName) {
-        setLastName(fields.lastName);
+      if (parsed.middle_name) setMiddleName(parsed.middle_name);
+      if (parsed.last_name) {
+        setLastName(parsed.last_name);
         clearFieldError("lastName");
       }
-      if (fields.mobile) {
-        setMobile(fields.mobile);
+      if (parsed.phone) {
+        setMobile(parsed.phone);
         clearFieldError("mobile");
       }
-      if (fields.experience) setExperience(fields.experience);
-      if (fields.currentLocation) setLocationValue(parseLocation(fields.currentLocation));
-      const inferredEducation = inferEducationRows(text);
-      if (inferredEducation.length) setEducationRows(inferredEducation);
-      const inferredExperience = inferExperienceRows(text, fields._nameLine);
-      if (inferredExperience.length) setExperienceRows(inferredExperience);
-      const filled = Object.keys(fields).filter((k) => fields[k]).length;
-      setActionNotice(
-        filled
-          ? `Resume parsed: filled ${filled} field(s). Review and correct before saving.`
-          : "Resume attached. Could not infer details — fill the form manually.",
-      );
+      if (parsed.current_title) setCandidateJobTitle(parsed.current_title);
+      const years = experienceYearsFrom(parsed);
+      if (years) setExperience(years);
+      if (parsed.location) setLocationValue(parseLocation(parsed.location));
+      const education = educationRowsFrom(parsed);
+      if (education.length) setEducationRows(education);
+      const experienceRows = experienceRowsFrom(parsed);
+      if (experienceRows.length) setExperienceRows(experienceRows);
+      const certifications = certificationRowsFrom(parsed);
+      if (certifications.length) setCertificationRows(certifications);
+      const skills = skillsFrom(parsed);
+      if (skills.length) setSelectedSkills(skills);
+      setActionNotice(parseNotice(parsed));
     } catch (err) {
       setActionNotice(err.message || "Could not read resume for auto-fill.");
     } finally {

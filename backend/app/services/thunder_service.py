@@ -63,6 +63,7 @@ from app.services.whatsapp_routing_service import (  # noqa: F401 -- re-exported
 from app.services.delivery_factory import get_delivery_service
 from app.models.message_delivery import MessageDeliveryLog
 from app.services.thunder_learning_integration import ThunderLearningIntegration
+from app.core.gemini_model import gemini_model
 
 WHATSAPP_OUTREACH_CONSENT_TYPE = "whatsapp_outreach"
 # 2026-07-23 -- public web chat (see app.services.public_chat_service) is a
@@ -78,7 +79,7 @@ DEBOUNCE_SECONDS = 60
 # var, same model family) rather than standing up a second LLM client
 # for this codebase. See that module for the established convention.
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-THUNDER_REPLY_MODEL = "gemini-3-flash-preview"
+THUNDER_REPLY_MODEL = gemini_model()
 
 logger = logging.getLogger(__name__)
 

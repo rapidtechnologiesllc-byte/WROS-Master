@@ -166,6 +166,10 @@ def process_intake(db: Session, intake_id: str, mailbox=None, *, llm_call: Optio
     elif reading.kind == "OTHER" and reading.outreach and _outreach_to_a_new_person(db, row, reading):
         # CEO 2026-11-09: one of our people wrote to one outside person, copying HRMS: reaching out to a candidate
         reading.kind = "NEW_CANDIDATE"
+    if reading.from_client and reading.kind == "NEW_CANDIDATE":
+        # a client's email is the client's business (CEO 2026-12-09): an update when it is about a candidate we have,
+        # else filed on the client, never a new candidate and never Thunder outreach
+        reading.kind = "OTHER"
     row.kind, row.confidence, row.classifier_source = reading.kind, reading.confidence, reading.source
     row.extracted = {**_extracted(reading), **({"meeting": meeting} if meeting else {})}
     logger.info(f"[ForwardIntake] read intake={row.id} kind={reading.kind} source={reading.source} "
@@ -386,6 +390,18 @@ def _company_domains(db: Session, tenant_id) -> set:
 
 
 def _candidate_email(db: Session, row, forwarder: Users, reading: ForwardReading, mailbox) -> Dict:
+    from app.services.candidate_email_guard import client_reason, refuses_test_data, test_data_reason
+
+    details = reading.candidate or {}
+    refused = refuses_test_data() and test_data_reason(details.get("email"), details.get("first_name"), details.get("last_name"))
+    if refused:
+        row.status, row.review_reason, row.processed_at = "IGNORED", f"Test data: {refused}"[:500], datetime.utcnow()
+        db.commit()
+        logger.info(f"[ForwardIntake] intake={row.id} is test data: set aside")
+        return {"status": "ignored", "intake_id": row.id, "reason": refused}
+    if client_reason(db, details.get("email"), row.tenant_id) and _existing_candidate(db, row, reading) is None:
+        reading.kind = row.kind = "OTHER"
+        return _file_by_address(db, row, forwarder, reading, mailbox)  # filed on the client
     if _is_our_own_address((reading.candidate or {}).get("email"), _company_domains(db, row.tenant_id)):
         # an internal meeting or a mailing list (employees@...): nobody to recruit, and nothing for anyone to do
         row.status, row.review_reason, row.processed_at = "IGNORED", "Internal address: not a candidate", datetime.utcnow()

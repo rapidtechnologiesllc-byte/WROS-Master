@@ -71,6 +71,7 @@ from app.models.submission import Submission
 from app.models.user import Users
 from app.services.notification_service import send_notification
 from app.services.thunder_service import ConsentNotGiven, ConversationOwnedByHuman, DuplicateMessageSuppressed, ThunderPausedError, send_thunder_message
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
 # (document_type, document_label, india_only)
 REQUIRED_DOCUMENTS: List[Tuple[str, str, bool]] = [
@@ -87,7 +88,7 @@ REMINDER_INTERVAL_HOURS = 48  # Step 4
 MAX_REMINDERS = 3  # BR-03
 JOB_BATCH_SIZE = 100
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 def _infer_country_code(candidate: Candidate) -> str:
     """BR-02 -- see module docstring on the real fallback chain."""
@@ -167,7 +168,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.0, "maxOutputTokens": 20}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     return result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
 

@@ -4,8 +4,9 @@ import { Button, Card, Input, Select } from "../components/ui";
 import { uploadResume } from "../services/api/documents";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import {
-  extractResumeText,
-  inferFieldsFromResumeText,
+  experienceYearsFrom,
+  parseNotice,
+  parseResumeFile,
 } from "../utils/resumeAutofill";
 
 function splitFullName(full) {
@@ -115,25 +116,17 @@ export default function CandidateEditModal({
     setResumeParsing(true);
     setActionNotice("");
     try {
-      const text = await extractResumeText(file);
-      const fields = inferFieldsFromResumeText(text);
-      if (fields.email) setEmail(fields.email);
-      if (fields.firstName) setFirstName(fields.firstName);
-      if (fields.middleName) setMiddleName(fields.middleName);
-      if (fields.lastName) setLastName(fields.lastName);
-      if (fields.mobile) setMobile(fields.mobile);
-      if (fields.skills) setSkills(fields.skills);
-      if (fields.experience) setExperience(fields.experience);
-      // Best-effort only; resume parser does not infer gender reliably.
-      // If we can infer location, map it to current location.
-      if (fields.currentLocation) setCurrentLocation(fields.currentLocation);
-
-      const filled = Object.keys(fields).filter((k) => fields[k]).length;
-      setActionNotice(
-        filled
-          ? `Resume parsed: filled ${filled} field(s). Review and correct before saving.`
-          : "Resume attached. Could not infer details — fill the form manually.",
-      );
+      const parsed = await parseResumeFile(file);
+      if (parsed.email) setEmail(parsed.email);
+      if (parsed.first_name) setFirstName(parsed.first_name);
+      if (parsed.middle_name) setMiddleName(parsed.middle_name);
+      if (parsed.last_name) setLastName(parsed.last_name);
+      if (parsed.phone) setMobile(parsed.phone);
+      if ((parsed.skills || []).length) setSkills(parsed.skills.join(", "));
+      const years = experienceYearsFrom(parsed);
+      if (years) setExperience(years);
+      if (parsed.location) setCurrentLocation(parsed.location);
+      setActionNotice(parseNotice(parsed));
     } catch (err) {
       console.error("[CandidateEditModal] Failed to parse resume:", err);
       setActionNotice(err.message || "Could not read resume for auto-fill.");

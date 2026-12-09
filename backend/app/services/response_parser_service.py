@@ -50,6 +50,7 @@ from app.core.logging import logger
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
 from app.services.candidate_memory_service import upsert_fact
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
 CONFIDENCE_THRESHOLD = 0.6  # BR-01
 MAX_CLARIFICATIONS_PER_FIELD = 1  # BR-03
@@ -73,7 +74,7 @@ CLARIFICATION_MESSAGES = {
     "total_experience_years": "Could you share your total years of professional experience as a number, e.g. 5 years, or 3 years 6 months?",
 }
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 _NUMBER_RE = re.compile(r"[\d,]+(?:\.\d+)?")
 
@@ -161,7 +162,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 100}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()

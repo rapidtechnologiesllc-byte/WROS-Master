@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
 from app.models.candidate_field_skip import CandidateFieldSkip
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 from app.services.ai_conversation_service import (
     DEFAULT_THUNDER_PERSONA_TEXT,
     get_missing_fields,
@@ -76,7 +77,7 @@ QUALIFICATION_QUESTIONS: Dict[str, str] = {
     "permanent_address": "Could you share your permanent address (city, state, country)?",
 }
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "maxOutputTokens": 150}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()

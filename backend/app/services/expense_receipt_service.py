@@ -25,11 +25,12 @@ import requests
 from sqlalchemy.orm import Session
 
 from app.models.expense import ExpenseReceipt, ExpenseRecord
+from app.core.gemini_model import gemini_model_url
 
 logger = logging.getLogger(__name__)
 
 ALLOWED_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 READ_TIMEOUT_SECONDS = 25
 SYSTEM_APPROVER = None  # manager_approved_by stays empty; receipt_check_detail records the system decision
 

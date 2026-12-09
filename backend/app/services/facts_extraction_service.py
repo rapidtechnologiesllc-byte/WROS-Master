@@ -46,6 +46,7 @@ from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
 from app.models.candidate_memory import FACT_CATEGORIES
 from app.services.candidate_memory_service import get_memory, upsert_fact
+from app.core.gemini_model import gemini_model_url, raise_for_gemini
 
 PROFILE_UPDATE_CONFIDENCE_THRESHOLD = 0.5  # BR-03
 
@@ -56,7 +57,7 @@ PROFILE_FIELD_MAP = {
     "current_ctc": "candidateCurrentSalary",
 }
 
-GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+GEMINI_MODEL_URL = gemini_model_url()
 
 def _default_llm_call(prompt: str, api_key: str) -> str:
     resp = requests.post(
@@ -64,7 +65,7 @@ def _default_llm_call(prompt: str, api_key: str) -> str:
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512}},
         timeout=30,
     )
-    resp.raise_for_status()
+    raise_for_gemini(resp)
     result = resp.json()
     text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
     return re.sub(r"```(?:json)?", "", text).strip()
