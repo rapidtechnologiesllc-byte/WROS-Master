@@ -2149,6 +2149,9 @@ def _apply_schema_migrations(db: Session):
     _migration_step(db, "slm_decisions.message_id text",
                     "ALTER TABLE IF EXISTS app_schema.slm_decisions ALTER COLUMN message_id TYPE VARCHAR(512) "
                     "USING message_id::text")
+    # who wrote each Thunder email, the AI or the approved template (#629)
+    _migration_step(db, "thunder_email_messages.composed_by",
+                    "ALTER TABLE IF EXISTS app_schema.thunder_email_messages ADD COLUMN IF NOT EXISTS composed_by VARCHAR(16) NULL")
     # the search's credibility score sits beside the match score
     _migration_step(db, "job_search_matches.credibility",
                     "ALTER TABLE IF EXISTS app_schema.job_search_matches ADD COLUMN IF NOT EXISTS credibility INTEGER NULL")

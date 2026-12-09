@@ -230,3 +230,15 @@ def test_the_same_not_found_answer_behind_different_reports_does_not_merge_them(
     second = triage.triage(db, _report(db, reporter, description="The brief comes too early", failures=not_found))
     assert first.failure_signature and second.failure_signature == first.failure_signature
     assert second.duplicate_of_id is None
+
+
+
+def test_the_system_moves_a_live_fix_to_ready_for_retest_never_to_fixed():
+    """prod-ops issue-fixed (2026-12-09): the system is not the reporter, so the reporter still confirms."""
+    from types import SimpleNamespace
+
+    from app.services import reported_issue_service as issues
+
+    issue = SimpleNamespace(reported_by_user_id="U1")
+    assert issues.is_reporter(issue, None) is False
+    assert issues.is_reporter(issue, SimpleNamespace(UserID="U1")) is True

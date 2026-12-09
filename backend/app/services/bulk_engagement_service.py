@@ -1,19 +1,10 @@
 """
 S-074/HRMS-0474 -- Bulk Candidate Engagement Launch.
 
+Step 1 (import) is candidate_import_service (#632): .xlsx/.csv of any size, in the background, Thunder off.
+This module is step 2: launching Thunder for up to MAX_BULK_CANDIDATES chosen candidates.
+
 Real architecture adaptations:
-- No `bulk_import_batches` table -- see `app.models.bulk_engagement`'s
-  module docstring: the import response's candidate ID list IS the
-  "batch," passed straight into the launch call.
-- Dedup reuses R-07's real, only-sanctioned creation path,
-  `candidate_service.create_candidate()` (which itself raises
-  `DuplicateCandidateError` via `find_duplicate_candidate()`) -- not a
-  second, parallel dedup implementation.
-- Real schema constraint the spec's CSV shape doesn't account for:
-  `Candidate.candidateEmail` is `NOT NULL UNIQUE` in this codebase (the
-  spec's own CSV column list marks `email` optional). A row with no
-  email cannot be created at all -- reported as a real per-row error,
-  never silently defaulted to a fabricated placeholder address.
 - No `ConversationInitializationService` -- the real equivalent
   already built and shipped (earlier this session, before EPIC-04's
   sequential run) is `ai_conversation_service.
@@ -35,8 +26,6 @@ Real architecture adaptations:
   system_configuration need this session.
 """
 import logging
-import csv
-import io
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -46,105 +35,15 @@ from app.models.bulk_engagement import BulkEngagementError, BulkEngagementJob
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation
 from app.models.user import Users
-from app.services.candidate_creation_wrapper import queue_candidate_creation
 from app.services.notification_service import send_notification
 
-MAX_CSV_ROWS = 200  # Step 1
 MAX_BULK_CANDIDATES = 200  # Step 2
 BULK_RATE_PER_MINUTE = 20  # BR-01, module constant -- see docstring
-REQUIRED_CSV_COLUMN = "name"
-CSV_COLUMNS = ("name", "email", "phone", "location", "current_employer", "skills")
 
 logger = logging.getLogger(__name__)
 
-class CsvTooLarge(Exception):
-    pass
-
-class CsvMissingRequiredColumn(Exception):
-    pass
-
 class BulkTooLarge(Exception):
     pass
-
-def import_candidates_from_csv(db: Session, csv_text: str, recruiter_id: str, tenant_id: str) -> Dict:
-    """Step 1. Queue candidate creation from CSV (async via queue system).
-
-    Returns message_ids for polling, not immediate candidate_ids.
-    Candidates are created asynchronously by the message handler.
-
-    Never raises for per-row problems -- those go in `errors`.
-    Raises CsvTooLarge/CsvMissingRequiredColumn for the whole-file
-    validation failures this story's own AC treats as a hard 400.
-
-    Response includes:
-    - message_ids: List of queue message IDs for polling
-    - polling_endpoint_template: URL template for status polling
-    - polling_interval_seconds: Recommended polling interval"""
-    reader = csv.DictReader(io.StringIO(csv_text))
-    if reader.fieldnames is None or REQUIRED_CSV_COLUMN not in reader.fieldnames:
-        raise CsvMissingRequiredColumn(f"CSV must include a {REQUIRED_CSV_COLUMN!r} column.")
-
-    rows = list(reader)
-    if len(rows) > MAX_CSV_ROWS:
-        raise CsvTooLarge(f"CSV cannot exceed {MAX_CSV_ROWS} rows.")
-
-    imported_message_ids: List[str] = []  # Queue message IDs for polling
-    imported_candidate_ids: List[str] = []  # Will be populated from handler results
-    skipped_duplicates = 0
-    errors: List[Dict] = []
-
-    for index, row in enumerate(rows, start=1):
-        name = (row.get("name") or "").strip()
-        if not name:
-            errors.append({"row": index, "reason": "Missing required 'name' column."})
-            continue
-
-        email = (row.get("email") or "").strip()
-        if not email:
-            # See module docstring -- Candidate.candidateEmail is NOT
-            # NULL/UNIQUE in this codebase; a nameless placeholder email
-            # would risk real, silent collisions. A real, honest error.
-            errors.append({"row": index, "reason": "Missing email -- required by this codebase's candidate schema."})
-            continue
-
-        name_parts = name.split(" ", 1)
-        first_name = name_parts[0]
-        last_name = name_parts[1] if len(name_parts) > 1 else None
-
-        try:
-            # Queue candidate creation instead of direct create
-            queue_result = queue_candidate_creation(
-                db=db,
-                email=email,
-                first_name=first_name,
-                last_name=last_name,
-                tenant_id=int(tenant_id) if tenant_id else None,  # enqueue resolves a missing tenant
-                source='bulk_csv_import',
-                mobile=(row.get("phone") or "").strip() or None,
-                created_by_user_id=recruiter_id,
-            )
-            imported_message_ids.append(queue_result['message_id'])
-            logger.info(f"[BulkEngagement] Row {index} queued: {queue_result['message_id']}")
-        except ValueError as e:
-            # Queue validation error (missing required fields)
-            if "duplicate" in str(e).lower():
-                skipped_duplicates += 1
-            else:
-                logger.error(f"[BulkEngagement] Row {index} validation failed: {e}")
-                errors.append({"row": index, "reason": str(e)})
-        except Exception as exc:
-            logger.error(f"Error: {str(exc)}", exc_info=True)
-            logger.error(f"[BulkEngagement] Row {index} queueing failed: {exc}")
-            errors.append({"row": index, "reason": str(exc)})
-
-    return {
-        "imported": len(imported_message_ids),
-        "skipped_duplicates": skipped_duplicates,
-        "errors": errors,
-        "message_ids": imported_message_ids,  # For polling candidate creation status
-        "polling_endpoint_template": "/api/v1/message-queue/tasks/{message_id}/status",
-        "polling_interval_seconds": 2,
-    }
 
 def _already_engaged(db: Session, candidate_id: str) -> bool:
     """BR-02."""
@@ -237,26 +136,6 @@ def run_bulk_engagement_worker(db: Session, job_id: str, *, sleep_fn=None, batch
     _notify_recruiter(db, job.recruiter_id, job.tenant_id, f"Bulk engagement complete: {job.success_count} success, {job.failed_count} failed, {job.skipped_count} already engaged.")
 
     return {"outcome": "completed", "success_count": job.success_count, "failed_count": job.failed_count, "skipped_count": job.skipped_count}
-
-def list_bulk_jobs(db: Session, *, active_only: bool = False, limit: int = 50) -> List[Dict]:
-    """Recent bulk jobs (newest first), optionally only QUEUED/PROCESSING."""
-    query = db.query(BulkEngagementJob)
-    if active_only:
-        query = query.filter(BulkEngagementJob.status.in_(("QUEUED", "PROCESSING")))
-    return [get_bulk_job_status(db, job.id) for job in query.order_by(BulkEngagementJob.created_at.desc()).limit(limit).all()]
-
-
-def cancel_bulk_job(db: Session, job_id: str) -> Optional[Dict]:
-    """Stop a QUEUED/PROCESSING job; the worker exits before its next batch."""
-    job = db.query(BulkEngagementJob).filter(BulkEngagementJob.id == job_id).first()
-    if job is None:
-        return None
-    if job.status in ("QUEUED", "PROCESSING"):
-        job.status = "CANCELLED"
-        job.completed_at = datetime.utcnow()
-        db.commit()
-    return get_bulk_job_status(db, job_id)
-
 
 def get_bulk_job_status(db: Session, job_id: str) -> Optional[Dict]:
     job = db.query(BulkEngagementJob).filter(BulkEngagementJob.id == job_id).first()

@@ -4,7 +4,8 @@ S-074/HRMS-0474 -- Bulk Candidate Engagement Launch
 Prefix: /candidates
 Tag:    bulk-engagement
 
-POST /candidates/bulk-import       -- CSV upload, creates candidates (Step 1)
+POST /candidates/bulk-import       -- .xlsx/.csv upload, starts a background import (Step 1, #632)
+GET  /candidates/bulk-import/{id}  -- that import's progress
 POST /candidates/bulk-engage       -- queues + launches engagement (Step 2/3)
 GET  /candidates/bulk-jobs/{id}/status -- progress polling (Step 4)
 
@@ -18,13 +19,15 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal, get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission
 from app.models.user import Users
-from app.schemas.bulk_engagement import BulkEngageRequest, BulkEngageResponse, BulkImportResponse, BulkJobStatusResponse
-from app.services.ai_conversation_service import resolve_default_tenant_id
-from app.core.database import get_db
+from app.models.candidate_import import CandidateImportJob
+from app.schemas.bulk_engagement import BulkEngageRequest, BulkEngageResponse, BulkJobStatusResponse
+from app.services import candidate_import_service as imports
+from app.core.tenant_context import conversation_tenant_key
 from app.services.bulk_engagement_service import (
-    BulkTooLarge, CsvMissingRequiredColumn, CsvTooLarge, cancel_bulk_job, get_bulk_job_status, list_bulk_jobs,
-    import_candidates_from_csv, launch_bulk_engagement, run_bulk_engagement_worker,
+    BulkTooLarge, get_bulk_job_status, launch_bulk_engagement, run_bulk_engagement_worker,
 )
+
+MAX_UPLOAD_BYTES = 90 * 1024 * 1024  # nginx takes 100M
 
 router = APIRouter(tags=["bulk-engagement"])
 
@@ -40,22 +43,23 @@ def _run_worker_in_background(job_id: str) -> None:
     finally:
         db.close()
 
-@router.post("/candidates/bulk-import", response_model=BulkImportResponse, dependencies=[Depends(require_resource_permission("bulk-launch", "create"))])
-async def bulk_import(file: UploadFile, db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
-    if not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="File must be a .csv file.")
-    raw = (await file.read()).decode("utf-8-sig", errors="replace")
-    tenant_id = resolve_default_tenant_id(db)
+@router.post("/candidates/bulk-import", dependencies=[Depends(require_resource_permission("bulk-launch", "create"))])
+def bulk_import(file: UploadFile, db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    """Store the file and import it in the background: a 38k-row export never runs inside one request."""
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="The file is over 90 MB; split it into smaller files.")
     try:
-        return import_candidates_from_csv(db, raw, current_user.UserID, tenant_id)
-    except CsvMissingRequiredColumn as exc:
+        job = imports.start(db, file.filename or "upload", data, current_user, _tenant(current_user))
+    except imports.ImportRefused as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except CsvTooLarge as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    return imports.view(job)
+
 
 @router.post("/candidates/bulk-engage", response_model=BulkEngageResponse, dependencies=[Depends(require_resource_permission("bulk-launch", "edit"))])
 def bulk_engage(payload: BulkEngageRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
-    tenant_id = resolve_default_tenant_id(db)
+    # the user's own tenant, not "the only tenant" (which fails once there are two)
+    tenant_id = conversation_tenant_key(_tenant(current_user))
     try:
         result = launch_bulk_engagement(db, payload.candidate_ids, current_user.UserID, tenant_id)
     except BulkTooLarge as exc:
@@ -71,20 +75,35 @@ def bulk_job_status(job_id: str, db: Session = Depends(get_db)):
     return status
 
 
-# Bulk Launch screen: active jobs, history, cancel
-@router.get("/candidates/bulk-import/jobs/active", dependencies=[Depends(require_resource_permission("bulk-launch", "view"))])
-def active_bulk_jobs(db: Session = Depends(get_db)):
-    return list_bulk_jobs(db, active_only=True)
+# Bulk Launch screen: the imports, one import's progress, cancel
+def _tenant(user: Users) -> int:
+    if user.tenant_id is None:
+        raise HTTPException(status_code=400, detail="Your account has no company (tenant); ask an admin to set it.")
+    return int(user.tenant_id)
+
+
+def _import(db: Session, job_id: str, user: Users) -> CandidateImportJob:
+    job = db.query(CandidateImportJob).filter_by(id=job_id, tenant_id=_tenant(user)).first()
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Import {job_id} not found")
+    return job
 
 
 @router.get("/candidates/bulk-import/list", dependencies=[Depends(require_resource_permission("bulk-launch", "view"))])
-def bulk_job_history(db: Session = Depends(get_db)):
-    return list_bulk_jobs(db)
+def bulk_import_history(db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    tenant_id = _tenant(current_user)
+    imports.resume_stalled(db, tenant_id)
+    jobs = (db.query(CandidateImportJob).filter_by(tenant_id=tenant_id)
+            .order_by(CandidateImportJob.created_at.desc()).limit(20).all())
+    return [imports.view(job) for job in jobs]
+
+
+@router.get("/candidates/bulk-import/{job_id}", dependencies=[Depends(require_resource_permission("bulk-launch", "view"))])
+def bulk_import_status(job_id: str, db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    imports.resume_stalled(db, _tenant(current_user))
+    return imports.view(_import(db, job_id, current_user))
 
 
 @router.delete("/candidates/bulk-import/{job_id}/cancel", dependencies=[Depends(require_resource_permission("bulk-launch", "edit"))])
-def cancel_bulk_import(job_id: str, db: Session = Depends(get_db)):
-    status = cancel_bulk_job(db, job_id)
-    if status is None:
-        raise HTTPException(status_code=404, detail=f"Bulk job {job_id} not found")
-    return status
+def cancel_bulk_import(job_id: str, db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    return imports.view(imports.cancel(db, _import(db, job_id, current_user)))

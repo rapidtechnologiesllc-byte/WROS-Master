@@ -111,8 +111,9 @@ def list_mine(db: Session, user: Users) -> List[ReportedIssue]:
     return sorted(rows, key=lambda i: (order.get(i.status, 2), -((i.created_at or datetime.min).timestamp()), -i.id))
 
 
-def is_reporter(issue: ReportedIssue, user: Users) -> bool:
-    return bool(issue.reported_by_user_id) and issue.reported_by_user_id == user.UserID
+def is_reporter(issue: ReportedIssue, user: Optional[Users]) -> bool:
+    # the system (user None) is never the reporter: its fixes go to READY_FOR_RETEST
+    return user is not None and bool(issue.reported_by_user_id) and issue.reported_by_user_id == user.UserID
 
 
 def comment(db: Session, issue: ReportedIssue, user: Optional[Users], body: str, kind: str = "COMMENT"):

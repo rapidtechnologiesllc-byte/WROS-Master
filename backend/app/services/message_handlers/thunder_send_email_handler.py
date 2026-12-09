@@ -135,6 +135,11 @@ class ThunderSendEmailHandler:
         if out is not None and out.status == "SENT":
             return _done("already_sent", candidate_id, step, thunder_message_id=out.id)
 
+        if step == "1" and role_outreach is None:
+            # know who we write to: no resume and thin details -> LinkedIn, else the recruiter is asked (#631)
+            from app.services.thunder_mail import profile_research
+
+            profile_research.prepare(db, candidate)
         # validation 4: real content (nurture never sends an empty email)
         extra = {"source_note": cadence.source_note(db, candidate)}
         if step == "1":
@@ -184,6 +189,16 @@ class ThunderSendEmailHandler:
             if role_outreach is None:
                 variant = db.query(ThunderOutreachVariant).filter_by(id=out.variant_id).one()
                 subject, body = cadence.render(variant, candidate, job, extra)
+                out.composed_by = "template"
+                if not step.startswith("NURTURE"):  # a nurture email lists new jobs verbatim: the template stays
+                    from app.services.thunder_mail import ai_composer
+
+                    written = ai_composer.compose(
+                        db, candidate, step, cadence.step_family(step), subject, body, extra.get("fields_request", ""),
+                        (job.salaryRange or "") if job else "", job.jobTitle if job else "")
+                    if written:
+                        subject, body = written
+                        out.composed_by = "ai"
                 out.subject, out.body_text = subject, cadence.plain_text(body)
         except ValueError:
             db.rollback()

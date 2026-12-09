@@ -21,8 +21,8 @@ export const getBulkJobStatus = async (jobId) => {
   return data;
 };
 
-export const getActiveBulkJobs = async () => {
-  const { data } = await apiRequest("/candidates/bulk-import/jobs/active", { method: "GET" });
+export const getImportJob = async (jobId) => {
+  const { data } = await apiRequest(`/candidates/bulk-import/${jobId}`, { method: "GET" });
   return data;
 };
 
