@@ -4,6 +4,7 @@
 // this screen is where people supply the facts only they can: screen decision, a round
 // verdict when feedback is mixed, document checks, BGV, and the client's start date.
 import { useCallback, useEffect, useState } from "react";
+import { dateInZone, timeInZone } from "../utils/zonedTime";
 import { GitBranch, RefreshCw, X } from "lucide-react";
 import { Button, Card, Input, Table } from "../components/ui";
 import {
@@ -28,7 +29,7 @@ import { useSoftRefresh } from "../utils/softRefresh";
 const STAGES = ["SCREEN", "L1", "L2", "OFFER", "ONBOARDING", "BGV", "BENCH", "SUBMITTED", "CLIENT_SELECTED", "CLIENT_ONBOARDING"];
 const LEVELS = ["SCREEN", "L1", "L2", "OTHER"];
 const label = (stage) => (stage || "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
-const when = (value) => (value ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—");
+const when = (value) => (value ? `${dateInZone(value)}, ${timeInZone(value)}` : "—");
 
 function Section({ title, children }) {
   return (

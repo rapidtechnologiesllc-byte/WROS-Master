@@ -12,3 +12,10 @@ test("the zone list starts with the zones asked for, without repeats", () => {
   expect(list.slice(0, 2)).toEqual(["America/Chicago", "Asia/Kolkata"]);
   expect(new Set(list).size).toBe(list.length);
 });
+
+test("a time is shown with its zone named", () => {
+  const { timeInZone, dateInZone } = require("./zonedTime");
+  expect(timeInZone("2026-12-19T17:00:00Z", "America/Chicago")).toBe("11:00 AM CST");
+  expect(timeInZone("2026-12-19T17:00:00Z", "Asia/Kolkata")).toBe("10:30 PM GMT+5:30");
+  expect(dateInZone("2026-12-20T03:00:00Z", "America/Chicago")).toBe("19 Dec 2026");
+});

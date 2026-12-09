@@ -322,6 +322,47 @@ def queue_invite(db: Session, interview: Interview) -> Optional[str]:
     return email_id
 
 
+def resend_invite(db: Session, interview: Interview, by: str) -> dict:
+    """Send the meeting details again (CEO 2026-12-09): a Teams meeting is made when the booking has none (a dead
+    link left by the old reschedule is cleared first), and the candidate gets the invitation again. Commits."""
+    from datetime import datetime
+
+    from app.services.candidate_contact_policy import can_receive_transactional
+    from app.services.hiring_onboarding_service import PIPELINE_EMAIL_TASK, queue_candidate_email
+    from app.services.interview_meeting_service import needs_meeting, queue_meeting
+    from app.services.thunder_mail.cadence_service import enqueue_once
+
+    if interview.status != "Scheduled" or interview.start_time is None or interview.start_time <= datetime.utcnow():
+        raise ValueError("Only an upcoming scheduled interview can be resent")
+    candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
+    done = {"meeting": False, "invitation": False, "why_not": None}
+    if interview.mode == "ONLINE" and not interview.outlook_event_id and interview.meeting_link:
+        interview.meeting_link = None
+    db.commit()
+    if needs_meeting(interview):
+        done["meeting"] = queue_meeting(interview, candidate.tenant_id if candidate else None)
+    allowed, reason = can_receive_transactional(db, candidate) if candidate else (False, "no candidate")
+    if allowed:
+        email_id = queue_candidate_email(db, candidate, INVITE_KIND,
+                                         f"{invite_ref(interview)}:resend-{datetime.utcnow():%Y%m%dT%H%M%S}")
+        if email_id:
+            db.commit()
+            enqueue_once(PIPELINE_EMAIL_TASK, email_id, {"email_id": email_id, "candidate_id": candidate.candidateID},
+                         candidate.tenant_id)
+            done["invitation"] = True
+    else:
+        done["why_not"] = reason
+    from app.models.candidate_history import CandidateHistory
+
+    db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Rescheduled",
+                            performed_by_name=by, event_at=datetime.utcnow(),
+                            note="Meeting details sent again"
+                                 + (" with a new Teams meeting" if done["meeting"] else "")
+                                 + ("" if done["invitation"] else f"; the candidate was not emailed ({reason})")))
+    db.commit()
+    return done
+
+
 def mark_invite_sent(db: Session, interview: Interview) -> None:
     """An invitation sent from the screen (Teams invite) stands for the automatic one."""
     from app.models.pipeline_email import PipelineEmail

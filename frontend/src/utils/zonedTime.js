@@ -30,3 +30,21 @@ export const timeZoneOptions = (...wanted) => {
   const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
   return [...new Set([...wanted.filter(Boolean), ...all])];
 };
+
+// "11:00 AM CST": a stored time shown in a zone (this computer's by default), the zone named, so a person who
+// travels sees the right hour and knows which zone it is in (CEO 2026-12-09).
+export function timeInZone(value, timeZone, withZone = true) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  const options = { hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) };
+  if (withZone) options.timeZoneName = "short";
+  return date.toLocaleTimeString("en-US", options);
+}
+
+export function dateInZone(value, timeZone) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", ...(timeZone ? { timeZone } : {}) });
+}

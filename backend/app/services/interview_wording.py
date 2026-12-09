@@ -89,10 +89,10 @@ def was_moved(db: Session, interview: Interview) -> bool:
     """The candidate was already invited to this interview at another time (a reschedule): the new invitation says so."""
     from app.models.pipeline_email import PipelineEmail
 
-    current = f"{interview.id}:{interview.start_time:%Y%m%dT%H%M}"
-    return db.query(PipelineEmail.id).filter(PipelineEmail.kind == "INTERVIEW_INVITE",
-                                             PipelineEmail.ref.like(f"{interview.id}:%"),
-                                             PipelineEmail.ref != current).first() is not None
+    current = f"{interview.start_time:%Y%m%dT%H%M}"
+    refs = db.query(PipelineEmail.ref).filter(PipelineEmail.kind == "INTERVIEW_INVITE",
+                                              PipelineEmail.ref.like(f"{interview.id}:%")).all()
+    return any((ref or "").split(":")[1:2] != [current] for (ref,) in refs)
 
 
 def invite_subject(db: Session, interview: Interview, candidate: Optional[Candidate]) -> str:

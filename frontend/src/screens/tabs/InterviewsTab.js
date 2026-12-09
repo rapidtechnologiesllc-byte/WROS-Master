@@ -9,10 +9,11 @@
 // FeedbackTab.js is kept unchanged and still used standalone for the
 // Hiring-Manager limitedMode single-interview review card (a different,
 // narrower context this merge doesn't touch).
-import { browserTimeZone, timeZoneOptions, zonedToDate } from "../../utils/zonedTime";
+import { browserTimeZone, dateInZone, timeInZone, timeZoneOptions, zonedToDate } from "../../utils/zonedTime";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText, X, Loader, AlertCircle, CheckCircle } from "lucide-react";
 import { hasPermission } from "../../utils/permissionsRoleTemplate";
+import ZonePreview from "../../components/ZonePreview";
 import {
   createCandidateHistoryEvent,
   HISTORY_EVENT_TYPES,
@@ -25,6 +26,7 @@ import {
   markCandidateNoShow,
   getPanelMembers,
   updateInterview,
+  resendInterviewInvite,
   deleteInterview,
   getInterviewById,
   getMyInterviews,
@@ -1033,11 +1035,32 @@ function InterviewRoundCard({
 }) {
   const interviewId = getInterviewId(interview);
   const roundName = interview?.panel_round_name || interview?.round_name || "Interview Round";
-  const dateLabel = formatDate(interview?.start_time);
-  const startLabel = formatTime(interview?.start_time);
-  const endLabel = formatTime(interview?.end_time);
+  // this computer's zone, named, so the hour is right wherever the viewer is; the candidate's own time beside it
+  const dateLabel = dateInZone(interview?.start_time);
+  const startLabel = timeInZone(interview?.start_time, undefined, false);
+  const endLabel = timeInZone(interview?.end_time);
+  const candidateZone = interview?.candidate_timezone;
+  const candidateLabel =
+    candidateZone && candidateZone !== browserTimeZone()
+      ? `${dateInZone(interview?.start_time, candidateZone)}, ${timeInZone(interview?.start_time, candidateZone)}`
+      : "";
   const meetingLink = interview?.meeting_link || "";
-  const isOnline = Boolean(meetingLink);
+  const isOnline = Boolean(meetingLink) || interview?.mode === "ONLINE";
+  const isUpcoming =
+    interview?.status === "Scheduled" && new Date(interview?.start_time).getTime() > Date.now();
+  const [resend, setResend] = useState({ busy: false, note: "", error: false });
+  const onResend = async () => {
+    setResend({ busy: true, note: "", error: false });
+    try {
+      const done = await resendInterviewInvite(interviewId);
+      const parts = [done?.meeting ? "a new Teams meeting is being set up" : null,
+        done?.invitation ? "the candidate's invitation is on its way" : `the candidate was not emailed (${done?.why_not})`];
+      setResend({ busy: false, note: `Sent again: ${parts.filter(Boolean).join("; ")}.`, error: !done?.invitation });
+    } catch (err) {
+      console.error("[InterviewRoundCard] resend failed", err);
+      setResend({ busy: false, note: `Not sent: ${err.message}`, error: true });
+    }
+  };
 
   const { submittedInterviewerIds, skippedInterviewerIds, doneInterviewerIds, feedbackByInterviewerId } =
     getFeedbackBreakdown(feedbackList);
@@ -1071,8 +1094,13 @@ function InterviewRoundCard({
           <div className="grid gap-1 text-sm text-gray-600 sm:grid-cols-2">
             <div><span className="font-medium text-gray-800">Date:</span> {dateLabel}</div>
             <div><span className="font-medium text-gray-800">Time:</span> {startLabel} - {endLabel}</div>
+            {candidateLabel ? (
+              <div className="sm:col-span-2 text-xs text-gray-500">
+                Candidate's time: {candidateLabel}
+              </div>
+            ) : null}
             <div><span className="font-medium text-gray-800">Duration:</span> {calculateDuration(interview?.start_time, interview?.end_time)}</div>
-            <div><span className="font-medium text-gray-800">Mode:</span> {interview?.meeting_platform || (isOnline ? "Online Interview" : "Offline / TBD")}</div>
+            <div><span className="font-medium text-gray-800">Mode:</span> {interview?.meeting_platform || (meetingLink ? "Online (Teams)" : isOnline ? "Online (meeting being set up)" : "Offline / TBD")}</div>
           </div>
           <div className="text-sm text-gray-600">
             Feedback Progress: <span className="font-medium text-gray-800">{feedbackProgress.done} / {feedbackProgress.total || 0} done</span>
@@ -1092,6 +1120,11 @@ function InterviewRoundCard({
             </div>
           ) : null}
           {interview?.has_transcript ? <div className="text-xs text-gray-500">Transcript attached (View Details).</div> : null}
+          {resend.note ? (
+            <div className={`rounded-lg border px-3 py-2 text-xs ${resend.error ? "border-amber-200 bg-amber-50 text-amber-800" : "border-green-200 bg-green-50 text-green-800"}`}>
+              {resend.note}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1106,6 +1139,11 @@ function InterviewRoundCard({
           {onCancel && (
             <button type="button" onClick={onCancel} className="inline-flex items-center rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100">
               Cancel
+            </button>
+          )}
+          {onReschedule && isUpcoming && (
+            <button type="button" onClick={onResend} disabled={resend.busy} title="Send the calendar invite and the candidate's invitation again" className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60">
+              {resend.busy ? "Sending..." : "Resend invite"}
             </button>
           )}
           {meetingLink ? (
@@ -1389,10 +1427,12 @@ function RescheduleModal({ interview, form, errors, notice, noticeType, loading,
             </SelectField>
             <FormField label="Start Time" type="time" value={form.startTime} onChange={(e) => onChange("startTime", e.target.value)} error={errors.startTime} />
             <SelectField label="Time zone" value={form.timezone} onChange={(e) => onChange("timezone", e.target.value)} error={errors.timezone}>
-              {timeZoneOptions(form.timezone, browserTimeZone()).map((zone) => (
+              {timeZoneOptions(form.timezone, browserTimeZone(), interview?.candidate_timezone).map((zone) => (
                 <option key={zone} value={zone}>{zone}</option>
               ))}
             </SelectField>
+            <ZonePreview date={form.interviewDate} time={form.startTime} timeZone={form.timezone}
+              candidateTimeZone={interview?.candidate_timezone} />
             <FormField label="End Time" type="time" value={form.endTime} readOnly error={errors.endTime} />
             <FormField label="Add reason" type="textarea" value={form.reason} onChange={(e) => onChange("reason", e?.target?.value)} error={errors.reason} />
           </div>
@@ -1730,17 +1770,11 @@ function safeDate(value) {
 }
 
 function formatDate(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  return dateInZone(value);
 }
 
 function formatTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+  return timeInZone(value);
 }
 
 function formatDateInput(date) {
@@ -1808,7 +1842,7 @@ function LogInterviewModal({ candidateId, onClose, onLogged }) {
   const [options, setOptions] = useState(null);
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState({
-    interview_date: "", interview_time: "", duration_minutes: "60", interview_type: "", meeting_platform: "", timezone: "Asia/Kolkata",
+    interview_date: "", interview_time: "", duration_minutes: "60", interview_type: "", meeting_platform: "", timezone: browserTimeZone(),
     job_id: "", recommendation: "", summary: "", transcript_text: "", panel_member_ids: [],
   });
   const [file, setFile] = useState(null);
@@ -1924,7 +1958,7 @@ function LogInterviewModal({ candidateId, onClose, onLogged }) {
             <div>
               <label className={label}>Timezone</label>
               <select className={field} value={form.timezone} onChange={set("timezone")}>
-                {(options?.timezones || []).map((t) => <option key={t} value={t}>{t}</option>)}
+                {timeZoneOptions(form.timezone, browserTimeZone(), ...(options?.timezones || [])).map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
             </div>
             <div><label className={label}>Duration (minutes)</label><input type="number" min="1" className={field} value={form.duration_minutes} onChange={set("duration_minutes")} /></div>

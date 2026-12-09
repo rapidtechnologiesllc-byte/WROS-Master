@@ -1,4 +1,5 @@
 import { browserTimeZone, timeZoneOptions, zonedToDate } from "../utils/zonedTime";
+import ZonePreview from "../components/ZonePreview";
 import { apiFetch } from "../services/api/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
@@ -2118,6 +2119,8 @@ ${jobDescription}
                           </option>
                         ))}
                       </SelectField>
+                      <ZonePreview date={scheduleForm.interviewDate} time={scheduleForm.startTime}
+                        timeZone={scheduleForm.timezone} candidateTimeZone={candidate?.timezone} />
                       <SelectField
                         label="Duration"
                         value={scheduleForm.durationMinutes}

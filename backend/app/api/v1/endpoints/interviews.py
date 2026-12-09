@@ -1320,9 +1320,27 @@ def get_all_interviews(
             feedback_status=interview.feedback_status,
             job_id=job_id,
             job_title=job_title,
+            candidate_timezone=getattr(candidate, "timezone", None),
+            mode=interview.mode,
         ))
     
     return results
+
+@router.post("/{interview_id}/resend-invite", dependencies=[Depends(require_resource_permission("interviews", "create"))])
+def resend_interview_invite(interview_id: int, db: Session = Depends(get_db),
+                            current_user=Depends(get_current_internal_user)):
+    """Send the meeting details again: a new Teams meeting if the booking lost its own, and the candidate's
+    invitation (CEO 2026-12-09)."""
+    from app.services import interview_scheduling_service as scheduling
+
+    interview = db.query(Interview).filter(Interview.id == interview_id).first()
+    if interview is None:
+        raise HTTPException(status_code=404, detail="Interview not found")
+    try:
+        return scheduling.resend_invite(db, interview, current_user.UserName or current_user.UserEmail)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 
 @router.put(
     "/{interview_id}",

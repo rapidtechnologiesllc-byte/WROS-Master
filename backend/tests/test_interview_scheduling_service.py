@@ -527,3 +527,21 @@ def test_a_rescheduled_interview_without_a_teams_meeting_gets_a_new_one(db, worl
         api.close()
     assert response.status_code == 200, response.text
     assert INTERVIEW_MEETING_TASK in [c.task_name for c in queued]
+
+
+def test_resend_sends_the_invitation_again_and_remakes_a_lost_meeting(db, world, queued):
+    """CEO 2026-12-09: Resend invite. A second invitation at the same time does not read as "New time"."""
+    from app.services import interview_wording
+    from app.services.interview_meeting_service import INTERVIEW_MEETING_TASK
+
+    interview = _booked(db, world, "SCREEN")
+    interview.start_time = datetime.utcnow() + timedelta(days=2)
+    interview.end_time = interview.start_time + timedelta(minutes=30)
+    interview.mode, interview.outlook_event_id = "ONLINE", None  # a dead link left by the old reschedule
+    db.commit()
+    scheduling.queue_invite(db, interview)
+    done = scheduling.resend_invite(db, interview, "Asha")
+    assert done["meeting"] and done["invitation"]
+    assert interview.meeting_link is None
+    assert INTERVIEW_MEETING_TASK in [c.task_name for c in queued]
+    assert not interview_wording.was_moved(db, interview)

@@ -170,6 +170,8 @@ class InterviewDetailedResponse(BaseModel):
     has_transcript: bool = False
     experience_unverified: bool = False
     suggested_recommendation: Optional[str] = None
+    candidate_timezone: Optional[str] = None  # IANA, so the screen shows the candidate's own time too
+    mode: Optional[str] = None
 
 # ============================================
 # Interview Feedback Schemas
