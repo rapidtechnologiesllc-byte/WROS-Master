@@ -105,14 +105,12 @@ def _history(db: Session, interview: Interview, note: str) -> None:
 
 
 def _event_payload(db: Session, interview: Interview, invited: List[str]) -> Dict:
-    from app.services.interview_transcript_service import _job_and_candidate
+    from app.services import interview_wording
 
-    job, candidate = _job_and_candidate(db, interview)
-    name = " ".join(p for p in (getattr(candidate, "candidateFirstName", None), getattr(candidate, "candidateLastName", None)) if p)
-    role = job.jobTitle if job is not None else "Interview"
+    candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
     return {
-        "subject": f"Interview: {name or 'candidate'} | {role}",
-        "body": {"contentType": "HTML", "content": "<p>Interview booked in HRMS. It is recorded and transcribed.</p>"},
+        "subject": interview_wording.calendar_subject(db, interview, candidate),
+        "body": {"contentType": "HTML", "content": interview_wording.calendar_body(db, interview, candidate)},
         "start": {"dateTime": interview.start_time.isoformat(), "timeZone": "UTC"},
         "end": {"dateTime": interview.end_time.isoformat(), "timeZone": "UTC"},
         "attendees": [{"emailAddress": {"address": a}, "type": "required"} for a in invited],

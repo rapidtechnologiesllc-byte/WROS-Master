@@ -534,8 +534,12 @@ class EmailService:
         create_teams_event: bool = True,
         existing_join_url: Optional[str] = None,
         existing_event_id: Optional[str] = None,
+        subject: Optional[str] = None,
+        html_body: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
+        subject / html_body: the candidate's own wording (interview_wording: a screening call is a conversation),
+        used for the event and the email instead of the generic interview invitation.
         existing_join_url: the interview already has its recorded Teams meeting (interview_meeting_service), so no
         second event is created; the email carries that link.
 
@@ -556,10 +560,10 @@ class EmailService:
             ]
 
             event_payload: Dict[str, Any] = {
-                "subject": f"Interview - {round_name} | {candidate_name}",
+                "subject": subject or f"Interview - {round_name} | {candidate_name}",
                 "body": {
                     "contentType": "HTML",
-                    "content": cls._interview_invite_html(
+                    "content": html_body or cls._interview_invite_html(
                         candidate_name, round_name,
                         start_time_iso, end_time_iso,
                         join_url=None,
@@ -595,7 +599,7 @@ class EmailService:
                 )
 
             # Step 2: Send styled email to candidate
-            email_html = cls._interview_invite_html(
+            email_html = cls._base_html(subject or "Your call", html_body) if html_body else cls._interview_invite_html(
                 candidate_name, round_name,
                 start_time_iso, end_time_iso,
                 join_url=join_url,
@@ -603,7 +607,7 @@ class EmailService:
             )
             cls.send_email(
                 to_email=candidate_email,
-                subject=f"Interview Invitation - {round_name} | {candidate_name}",
+                subject=subject or f"Interview Invitation - {round_name} | {candidate_name}",
                 body_content=email_html,
                 is_html=True,
                 cc_emails=interviewer_emails,

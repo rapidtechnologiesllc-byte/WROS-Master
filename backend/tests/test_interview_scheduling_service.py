@@ -257,7 +257,7 @@ def test_the_invitation_shows_the_candidates_local_time_and_link_status(db, worl
     assert result["status"] == "sent"
     to, subject, body = drafts[0]
     assert to == world.candidate.candidateEmail and "BlitzenX" in subject
-    assert "10:00 (America/New_York)" in body  # 15:00 UTC in New York, March
+    assert "10:00 AM (America/New_York)" in body  # 15:00 UTC in New York, March
     assert "link will follow" in body and "reply to this email" in body
 
 
@@ -414,3 +414,47 @@ def test_the_screens_teams_invite_uses_the_candidates_time_zone_and_marks_the_in
     assert kwargs["start_time_iso"] == "2030-03-04T10:00:00" and kwargs["timezone"] == "America/New_York"
     row = db.get(PipelineEmail, scheduling.invite_email_id(interview))
     assert row is not None and row.sent_at is not None
+
+
+def _booked(db, world, level):
+    from app.models.user import PanelMember
+
+    panel = _panel(db, world.candidate, level=level)
+    db.add(PanelMember(panel_id=panel.id, interviewer_id=world.users[0].UserID))
+    interview = Interview(panel_id=panel.id, candidate_id=world.candidate.candidateID, status="Scheduled",
+                          start_time=datetime(2030, 3, 4, 15, 0), end_time=datetime(2030, 3, 4, 15, 30),
+                          meeting_link="https://teams.example/join/1")
+    db.add(interview)
+    db.flush()
+    return interview
+
+
+def test_a_screening_call_invitation_reads_as_a_conversation_not_an_interview(db, world, queued):
+    """CEO 2026-12-09 (#621): a screening call is not an interview."""
+    interview = _booked(db, world, "SCREEN")
+    _, drafts = _send(db, scheduling.queue_invite(db, interview))
+    _, subject, body = drafts[0]
+    assert subject.startswith("Let's talk: your call with Interviewer 0 at BlitzenX")
+    assert "interview" not in subject.replace("Interviewer 0", "").lower()
+    assert "Hi Ana" in body and "Interviewer 0" in body and "about 30 minutes" in body
+    assert "This is a conversation, not an interview" in body and "nothing to prepare" in body
+    assert "10:00 AM (America/New_York)" in body and "Join the call" in body
+
+
+def test_an_interview_invitation_names_the_round(db, world, queued):
+    interview = _booked(db, world, "L1")
+    _, drafts = _send(db, scheduling.queue_invite(db, interview))
+    _, subject, body = drafts[0]
+    assert subject.startswith("Your L1 round with BlitzenX")
+    assert "Your L1 round with BlitzenX is booked" in body and "Join the interview" in body
+    assert "not an interview" not in body
+
+
+def test_the_teams_invite_the_candidate_sees_is_written_for_them(db, world):
+    from app.services.interview_meeting_service import _event_payload
+
+    payload = _event_payload(db, _booked(db, world, "SCREEN"), [world.candidate.candidateEmail])
+    assert payload["subject"] == "Introductory call: Ana Ruiz and BlitzenX"
+    content = payload["body"]["content"]
+    assert "This is a conversation, not an interview" in content and "recorded and transcribed" in content
+    assert "booked in HRMS" not in content

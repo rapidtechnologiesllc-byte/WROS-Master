@@ -377,6 +377,8 @@ def send_interview_invite_by_id(
                 raise HTTPException(status_code=502, detail=f"The Teams meeting could not be created: {exc}")
             db.refresh(interview)
 
+    from app.services import interview_wording
+
     # â"€â"€ Send invite (creates Teams event + sends email) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     result = EmailService.send_interview_invite(
         candidate_email=candidate_email,
@@ -390,6 +392,8 @@ def send_interview_invite_by_id(
         create_teams_event=create_teams_event,
         existing_join_url=interview.meeting_link,  # the interview's recorded meeting: never a second one
         existing_event_id=interview.outlook_event_id,
+        subject=interview_wording.invite_subject(db, interview, candidate),
+        html_body=interview_wording.invite_body(db, interview, candidate, notes=extra_notes),
     )
 
     # â"€â"€ Persist event details back to the interview row â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€

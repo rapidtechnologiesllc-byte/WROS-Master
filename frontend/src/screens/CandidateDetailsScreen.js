@@ -29,7 +29,7 @@ import {
   createInterview,
   getInterviewLogOptions,
 } from "../services/api/interviews";
-import { sendPlainEmail, sendInterviewInvite } from "../services/api/email";
+import { sendPlainEmail } from "../services/api/email";
 import { getCandidateDocuments } from "../services/api/documents";
 import { getUserDirectory } from "../services/api/users";
 import { deleteCandidate, updateCandidate } from "../services/api/candidates";
@@ -45,8 +45,6 @@ import PreonboardingModal from "./PreonboardingModal";
 import { getCandidateNotes, createCandidateNote } from "../services/api/notes";
 import { getCandidateApplications, getActiveJobs } from "../services/api/jobs";
 import { getSubmissionReadiness } from "../services/api/submissions";
-import ReactMarkdown from "react-markdown";
-import { renderToStaticMarkup } from "react-dom/server";
 import { AcceptButton } from "../styles/CandidateSearchStyles";
 import { managerReviewApprove } from "../services/api/preOnboarding";
 import { getEmailBodyHTML } from "../utils/preboardingEmailTemplate";
@@ -910,176 +908,131 @@ ${jobDescription}
       showNotice("Candidate email is missing", "error");
       return;
     }
+    const what = isScreeningCall
+      ? "Screening call"
+      : scheduleType === "online"
+      ? "Online interview"
+      : "Face-to-face interview";
+    // 1. Book it: the only step the person waits for (#621)
+    let interviewId = null;
+    let selectedApplication = null;
+    const form = { ...scheduleForm };
+    const timing = { ...computedDateTime };
+    const type = scheduleType;
     try {
       setScheduling(true);
-      let selectedApplication = null;
       const candidateId =
         candidate?.candidate_id || candidate?.id || candidate?._id || null;
-      const applicationRes = await getCandidateApplications(candidateId);
-      const applications = applicationRes?.applications ?? [];
-      selectedApplication =
-        applications?.find?.(
-          (application) =>
-            String(application?.job_id) === String(selectedJobId),
-        ) ?? null;
+      if (selectedJobId) {
+        const applicationRes = await getCandidateApplications(candidateId);
+        selectedApplication =
+          (applicationRes?.applications ?? []).find?.(
+            (application) => String(application?.job_id) === String(selectedJobId),
+          ) ?? null;
+      }
       const panelRes = await createInterviewPanel({
         candidateId: candidate.id,
-        roundName: scheduleForm.roundName.trim(),
+        roundName: form.roundName.trim(),
         jobId: selectedApplication?.job_id,
       });
       const panelId = panelRes?.id;
       if (!panelId) {
-        throw new Error("Panel created but panel ID was not returned");
+        throw new Error("the round was not created (no panel ID returned)");
       }
       await Promise.all(
-        scheduleForm.interviewerIds.map((interviewerId) =>
-          assignPanelMember({
-            panelId,
-            interviewerId,
-          }),
+        form.interviewerIds.map((interviewerId) =>
+          assignPanelMember({ panelId, interviewerId }),
         ),
       );
-
       const interviewRes = await createInterview({
         panelId,
         candidateId: candidate.id,
-        startTime: computedDateTime.startDateTime,
-        endTime: computedDateTime.endDateTime,
+        startTime: timing.startDateTime,
+        endTime: timing.endDateTime,
         meetingLink: "",
         outlookEventId: "",
         status: "Scheduled",
-        mode: scheduleType === "faceToFace" ? "IN_PERSON" : "ONLINE",
+        mode: type === "faceToFace" ? "IN_PERSON" : "ONLINE",
       });
-
-      const interviewId = interviewRes?.id;
+      interviewId = interviewRes?.id;
       if (!interviewId) {
-        throw new Error("Interview created but interview ID was not returned");
+        throw new Error("the booking was not confirmed (no interview ID returned)");
       }
-      // The round is booked now: show it in the Interview tab before anything else can fail
-      setInterviewsVersion((n) => n + 1);
-      // a screening call is not an interview: it moves a new candidate to Screening, never someone
-      // already further along back
-      const currentStage = statusData?.pipeline_status || "";
+    } catch (err) {
+      console.error("[Schedule] not booked", err);
+      setScheduling(false);
+      showNotice(`${what} not booked: ${err?.message || "the server did not answer"}. Nothing was sent; try again.`,
+        "error", 8000);
+      return;
+    }
+
+    // 2. Booked. The person is not held: the Teams meeting and the candidate's invitation are queued by the backend
+    // for every booked call (retried; problems land on the candidate's history). The rest runs here without waiting.
+    setScheduling(false);
+    closeScheduleModal();
+    setActiveTab("interview");
+    setInterviewsVersion((n) => n + 1);
+    showNotice(
+      type === "online"
+        ? `${what} booked. The Teams invite and the candidate's email go out automatically.`
+        : `${what} booked.`,
+    );
+    const problems = [];
+    const attempt = async (label, step) => {
+      try {
+        await step();
+      } catch (err) {
+        console.error(`[Schedule] booked, but ${label} failed`, err);
+        problems.push(`${label} (${err?.message || "no answer"})`);
+      }
+    };
+    // a screening call is not an interview: it moves a new candidate to Screening, never someone further along back
+    const currentStage = statusData?.pipeline_status || "";
+    await attempt("the candidate's stage", async () => {
       if (!isScreeningCall) {
         await updateCandidateStatus(candidate.id, { pipeline_status: "Interview" });
       } else if (!currentStage || currentStage === "Applied") {
         await updateCandidateStatus(candidate.id, { pipeline_status: "Screening" });
       }
-      const updatedStatusRes = await getCandidateStatus(candidate.id);
-      setStatusData(updatedStatusRes);
-      const performedBy =
-        localStorage?.getItem?.("hrms_user_name") || "HR User";
-      await createCandidateHistoryEvent(candidate?.id, {
+      setStatusData(await getCandidateStatus(candidate.id));
+    });
+    await attempt("the history entry", () =>
+      createCandidateHistoryEvent(candidate?.id, {
         event_type: HISTORY_EVENT_TYPES.INTERVIEW_SCHEDULED,
-        note: `${scheduleForm?.roundName?.trim?.() || "Interview"} scheduled for ${scheduleForm?.interviewDate || "-"} from ${scheduleForm?.startTime || "-"} to ${scheduleForm?.endTime || "-"} (${scheduleType || "online"}).`,
+        note: `${form.roundName?.trim?.() || "Interview"} scheduled for ${form.interviewDate || "-"} from ${form.startTime || "-"} to ${form.endTime || "-"} (${type || "online"}).`,
         interview_id: interviewId,
-        performed_by_name: performedBy,
-        event_at: computedDateTime?.startDateTime,
+        performed_by_name: localStorage?.getItem?.("hrms_user_name") || "HR User",
+        event_at: timing.startDateTime,
+      }),
+    );
+    let jobDescription = "";
+    if (selectedApplication?.job_id) {
+      await attempt("the job description", async () => {
+        const activeJobsRes = await getActiveJobs();
+        const matchedJob = activeJobsRes?.jobs?.find?.(
+          (job) => String(job?.job_id) === String(selectedApplication?.job_id),
+        );
+        jobDescription = matchedJob?.job_description || matchedJob?.description || "";
       });
-      let jobDescription = "";
-      let formattedJD = "<p>Not Available</p>";
-      try {
-        const candidateId =
-          candidate?.candidate_id || candidate?.id || candidate?._id || null;
-        const applicationRes = await getCandidateApplications(candidateId);
-        const applications = applicationRes?.applications || [];
-        selectedApplication =
-          applications?.find?.(
-            (application) =>
-              String(application?.job_id) === String(selectedJobId),
-          ) ?? null;
-        if (selectedJobId && !selectedApplication) {
-          showNotice("No application found for candidate", "error");
-        }
-        if (selectedApplication?.job_id) {
-          const activeJobsRes = await getActiveJobs();
-          const matchedJob =
-            activeJobsRes?.jobs?.find?.(
-              (job) =>
-                String(job?.job_id) === String(selectedApplication?.job_id),
-            ) || null;
-          jobDescription =
-            matchedJob?.job_description || matchedJob?.description || "";
-          if (jobDescription?.trim()) {
-            formattedJD = renderToStaticMarkup(
-              <ReactMarkdown>{jobDescription}</ReactMarkdown>,
-            );
-          }
-        }
-      } catch (error) {
-        console.error("Failed to fetch candidate applications", error);
-      }
-      // The round is booked at this point. The invitations are sent next; if they fail, the round stays booked and
-      // the person is told exactly that, never shown a generic failure that invites a second (duplicate) booking.
-      let inviteProblem = "";
-      try {
-        const resumeLink = await getCandidateResumeLink();
-        if (scheduleType === "online") {
-          await sendInterviewInvite({
-            interviewId,
-            extraNotes: `
-  <p>${scheduleForm?.extraNotes?.trim?.() || ""}</p>
-  ${
-    selectedApplication?.job_id
-      ? `<hr />
-  <h3 style="margin-bottom: 12px;">
-    Job Description
-  </h3>
-
-  ${formattedJD}`
-      : ""
-  }
-  `,
-            timezone: scheduleForm.timezone,
-            createTeamsEvent: scheduleForm.meetingPlatform === "Microsoft Teams",
-          });
-          await sendPanelInterviewBriefEmail({
-            resumeLink,
-            selectedApplication,
-          });
-        } else {
-          const ccEmails =
-            scheduleForm?.ccEmails
-              ?.split(",")
-              ?.map((email) => email.trim())
-              ?.filter(Boolean) ?? [];
-
-          await sendPlainEmail({
-            toEmail: candidate.candidate_email,
-            subject: scheduleForm.emailSubject.trim(),
-            bodyContent: buildFaceToFaceEmailBody(jobDescription),
-            isHtml: false,
-            ccEmails,
-          });
-          await sendPanelInterviewBriefEmail({
-            resumeLink,
-            selectedApplication,
-          });
-        }
-      } catch (inviteErr) {
-        console.error("[Schedule] Interview booked but the invitation was not sent", inviteErr);
-        inviteProblem = inviteErr?.message || "the invitation could not be sent";
-      }
-
-      const booked = isScreeningCall
-        ? "Screening call scheduled"
-        : scheduleType === "online"
-        ? "Online interview scheduled"
-        : "Face-to-face interview scheduled";
-      if (inviteProblem) {
-        showNotice(`${booked}. The invitation email could not be sent (${inviteProblem}), so tell the candidate and the panel directly. Don't book it again.`,
-          "error", 8000);
-      } else {
-        showNotice(`${booked} successfully`);
-      }
-      await onRefreshCandidates?.();
-      setScheduling(false);
-      closeScheduleModal();
-      setActiveTab("interview");
-    } catch (err) {
-      console.error("Failed to complete interview scheduling flow", err);
-      showNotice(err?.message || "Failed to schedule interview", "error", 5000);
-      setScheduling(false);
+    }
+    if (type !== "online") {
+      // an in-person interview has no Teams meeting: its invitation is the email written on the form
+      await attempt("the candidate's email", () =>
+        sendPlainEmail({
+          toEmail: candidate.candidate_email,
+          subject: form.emailSubject.trim(),
+          bodyContent: buildFaceToFaceEmailBody(jobDescription),
+          isHtml: false,
+          ccEmails: form?.ccEmails?.split(",")?.map((email) => email.trim())?.filter(Boolean) ?? [],
+        }),
+      );
+    }
+    await attempt("the panel's brief", async () =>
+      sendPanelInterviewBriefEmail({ resumeLink: await getCandidateResumeLink(), selectedApplication, form }),
+    );
+    await onRefreshCandidates?.();
+    if (problems.length) {
+      showNotice(`${what} is booked; don't book it again. Not done: ${problems.join("; ")}.`, "error", 10000);
     }
   };
   const fullName =
@@ -1122,6 +1075,7 @@ ${jobDescription}
   const sendPanelInterviewBriefEmail = async ({
     resumeLink,
     selectedApplication,
+    form = scheduleForm,
   }) => {
     const panelEmails = getSelectedPanelEmails();
     if (!panelEmails.length) {
@@ -1132,28 +1086,28 @@ ${jobDescription}
       );
       return;
     }
-    const interviewTime = `${scheduleForm?.interviewDate || "-"} ${scheduleForm?.startTime || "-"} - ${scheduleForm?.endTime || "-"}`;
+    const interviewTime = `${form?.interviewDate || "-"} ${form?.startTime || "-"} - ${form?.endTime || "-"}`;
     const resumeSection = resumeLink
       ? `<p><strong>Resume:</strong> <a href="${resumeLink}" target="_blank" rel="noreferrer">View Resume</a></p>`
       : `<p><strong>Resume:</strong> Not uploaded / not available</p>`;
 
     const bodyContent = `
     <p>Hi Team,</p>
-    <p>Please find the candidate details for the upcoming interview.</p>
+    <p>Please find the candidate details for the upcoming ${isScreeningCall ? "screening call (a first conversation, not an interview round)" : "interview"}.</p>
 
     <p>
       <strong>Candidate Name:</strong> ${fullName}<br/>
   <strong>Role:</strong> ${
     selectedApplication?.job_title || candidate?.jobTitle || "-"
   }<br/>
-      <strong>Round:</strong> ${scheduleForm.roundName || "-"}<br/>
+      <strong>Round:</strong> ${form.roundName || "-"}<br/>
       <strong>Interview Time:</strong> ${interviewTime}<br/>
-      <strong>Timezone:</strong> ${scheduleForm.timezone || "-"}
+      <strong>Timezone:</strong> ${form.timezone || "-"}
     </p>
 
     ${
-      scheduleForm.extraNotes?.trim()
-        ? `<p><strong>Recruiter Notes:</strong><br/>${scheduleForm.extraNotes.trim()}</p>`
+      form.extraNotes?.trim()
+        ? `<p><strong>Recruiter Notes:</strong><br/>${form.extraNotes.trim()}</p>`
         : ""
     }
     ${resumeSection}
@@ -1162,7 +1116,7 @@ ${jobDescription}
   `;
     await sendPlainEmail({
       toEmail: panelEmails[0],
-      subject: `Interview Brief - ${fullName} - ${scheduleForm.roundName}`,
+      subject: `${isScreeningCall ? "Screening Call Brief" : "Interview Brief"} - ${fullName} - ${form.roundName}`,
       bodyContent,
       isHtml: true,
       ccEmails: panelEmails.slice(1),
@@ -2027,12 +1981,12 @@ ${jobDescription}
               <div className="grid grid-cols-1 gap-8">
                 <div className="space-y-8">
                   <CardBlock
-                    title="Interview Setup"
-                    subtitle="Select panel members and define interview timing."
+                    title={isScreeningCall ? "Call Setup" : "Interview Setup"}
+                    subtitle={isScreeningCall ? "Who the candidate will talk with, and when." : "Select panel members and define interview timing."}
                   >
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                       <SelectField
-                        label="Interview Type"
+                        label={isScreeningCall ? "Call Type" : "Interview Type"}
                         value={scheduleType}
                         onChange={(e) => {
                           // the invite email and the platform follow the type
@@ -2215,7 +2169,7 @@ ${jobDescription}
                         ) : null}
                       </div>
                       <FormField
-                        label="Interview Date"
+                        label={isScreeningCall ? "Call Date" : "Interview Date"}
                         type="date"
                         value={scheduleForm.interviewDate}
                         onChange={(e) =>
