@@ -85,14 +85,25 @@ def _join(interview: Interview, screening: bool) -> str:
     return "<p>Your Teams link will follow in a separate email.</p>"
 
 
+def was_moved(db: Session, interview: Interview) -> bool:
+    """The candidate was already invited to this interview at another time (a reschedule): the new invitation says so."""
+    from app.models.pipeline_email import PipelineEmail
+
+    current = f"{interview.id}:{interview.start_time:%Y%m%dT%H%M}"
+    return db.query(PipelineEmail.id).filter(PipelineEmail.kind == "INTERVIEW_INVITE",
+                                             PipelineEmail.ref.like(f"{interview.id}:%"),
+                                             PipelineEmail.ref != current).first() is not None
+
+
 def invite_subject(db: Session, interview: Interview, candidate: Optional[Candidate]) -> str:
     panel = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()
     company = company_name(db, candidate.tenant_id if candidate is not None else None)
     when = local_time(candidate, interview.start_time).split(",")[0]  # the day
+    moved = "New time: " if was_moved(db, interview) else ""
     if is_screening(db, panel):
-        return f"Let's talk: your call with {_people(panel_names(db, interview.panel_id))} at {company}, {when}"
+        return f"{moved}Let's talk: your call with {_people(panel_names(db, interview.panel_id))} at {company}, {when}"
     role = _role(panel)
-    return f"Your {panel.round_name if panel and panel.round_name else 'interview'} with {company}" + (
+    return moved + f"Your {panel.round_name if panel and panel.round_name else 'interview'} with {company}" + (
         f" for {role}" if role else "") + f", {when}"
 
 
@@ -124,6 +135,9 @@ def invite_body(db: Session, interview: Interview, candidate: Optional[Candidate
             + f" is booked for <strong>{when}</strong>{length}, with {people}.</p>",
             _join(interview, False),
         ]
+    if was_moved(db, interview):
+        parts.insert(1, "<p>We have moved our time together to the time below, sorry for the change. The calendar "
+                        "invitation you have is updated too.</p>")
     if notes and notes.strip():
         parts.append(f"<p>{notes.strip()}</p>")  # written by the recruiter on the screen (already HTML)
     parts.append("<p>If the time does not suit you, just reply to this email and we will find another one.</p>")

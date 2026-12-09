@@ -8,6 +8,12 @@ export const listClients = async ({ activeOnly = true } = {}) => {
   return data;
 };
 
+// The clients a job can be opened for (needs job-create permission, not client-view)
+export const listClientsForJob = async () => {
+  const { data } = await apiRequest("/clients/job-options", { method: "GET" });
+  return data;
+};
+
 // Account manager choices: active users from Users & Access Control
 export const listAccountManagerOptions = async () => {
   const { data } = await apiRequest("/clients/account-manager-options", { method: "GET" });

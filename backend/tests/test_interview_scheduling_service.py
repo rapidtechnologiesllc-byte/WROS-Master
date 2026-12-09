@@ -458,3 +458,47 @@ def test_the_teams_invite_the_candidate_sees_is_written_for_them(db, world):
     content = payload["body"]["content"]
     assert "This is a conversation, not an interview" in content and "recorded and transcribed" in content
     assert "booked in HRMS" not in content
+
+
+# ---- production reported issues #2-#4 (2026-12-08) ------------------------------------------------------------
+
+def test_a_moved_interview_invites_with_a_new_time(db, world):
+    from app.models.pipeline_email import PipelineEmail
+    from app.services import interview_wording
+
+    interview = _booked(db, world, "SCREEN")
+    assert not interview_wording.was_moved(db, interview)
+    db.add(PipelineEmail(candidate_id=world.candidate.candidateID, kind="INTERVIEW_INVITE",
+                         ref=f"{interview.id}:19990101T0000", id=f"old-invite-{interview.id}"))
+    db.flush()
+    assert interview_wording.invite_subject(db, interview, world.candidate).startswith("New time: ")
+    assert "moved our time together" in interview_wording.invite_body(db, interview, world.candidate)
+
+
+def test_the_brief_says_what_we_know_and_what_to_ask(db, world):
+    from app.models.candidate_history import CandidateHistory
+    from app.services import interview_brief
+
+    interview = _booked(db, world, "SCREEN")
+    world.candidate.candidateJobTitle, world.candidate.candidateCurrentLocation = "Guidewire Developer", None
+    db.add(CandidateHistory(candidateID=world.candidate.candidateID, event_type="Call",
+                            note="Keen on PolicyCenter work", performed_by_name="Asha", event_at=datetime.utcnow()))
+    db.flush()
+    brief = interview_brief.panel_brief(db, interview, world.candidate, 60)
+    assert "Guidewire Developer" in brief and "Keen on PolicyCenter work" in brief and "screening call" in brief
+    assert "What to ask" in brief and "Open the full profile" in brief
+
+
+def test_the_earliest_reminder_carries_the_brief(db, world):
+    from types import SimpleNamespace
+
+    from app.services import interview_brief
+    from app.services.message_handlers.interview_notice_handler import InterviewNoticeHandler
+
+    interview = _booked(db, world, "INTERVIEW")
+    sent = []
+    message = SimpleNamespace(id="m1", payload={
+        "interview_id": interview.id, "user_id": world.users[0].UserID, "notice": "REMINDER",
+        "minutes": interview_brief.brief_minutes(), "start_key": f"{interview.start_time:%Y%m%dT%H%M}"})
+    InterviewNoticeHandler.process(message, db, send=lambda **kw: sent.append(kw) or {"status": "success"})
+    assert sent[0]["heading"].startswith("Brief: ") and "Who they are" in sent[0]["message"]

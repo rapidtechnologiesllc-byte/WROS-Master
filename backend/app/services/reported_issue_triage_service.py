@@ -331,7 +331,10 @@ def triage(db: Session, issue: ReportedIssue) -> ReportedIssue:
     issue.triage_evidence = json.dumps({"primary": primary, "failures": failures[:15]}, default=str)
     issue.triaged_at = datetime.utcnow()
     issue.duplicate_of_id = None
-    if found["signature"]:
+    # Only a server error is the same defect for two reports. A 404 / 403 / 422 is an answer: the same answer
+    # (e.g. "No logged transcript for this interview.") behind different reports merged three unrelated
+    # issues into one in production (#2, #3, #4, 2026-12-08).
+    if found["signature"] and (primary or {}).get("status", 0) >= 500:
         earlier = (db.query(ReportedIssue)
                    .filter(ReportedIssue.failure_signature == found["signature"], ReportedIssue.id != issue.id,
                            ReportedIssue.status.notin_(CLOSED_STATUSES),

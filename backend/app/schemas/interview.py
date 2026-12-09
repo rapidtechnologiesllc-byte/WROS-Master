@@ -125,6 +125,7 @@ class InterviewUpdate(BaseModel):
     outlook_event_id: Optional[str] = None
     status: Optional[str] = None
     feedback_status: Optional[str] = None # pending, completed, cancelled
+    reason: Optional[str] = None  # why it was rescheduled: written in the candidate's History
 
 class InterviewResponse(BaseModel):
     """Schema for interview response"""

@@ -1,3 +1,4 @@
+import { browserTimeZone, timeZoneOptions, zonedToDate } from "../utils/zonedTime";
 import { apiFetch } from "../services/api/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
@@ -30,7 +31,6 @@ import {
   getInterviewLogOptions,
 } from "../services/api/interviews";
 import { sendPlainEmail } from "../services/api/email";
-import { getCandidateDocuments } from "../services/api/documents";
 import { getUserDirectory } from "../services/api/users";
 import { deleteCandidate, updateCandidate } from "../services/api/candidates";
 import {
@@ -62,7 +62,7 @@ const initialScheduleForm = {
   startTime: "",
   endTime: "",
   durationMinutes: "60",
-  timezone: "Asia/Kolkata",
+  timezone: browserTimeZone(),
   meetingPlatform: "Microsoft Teams",
   location: "",
   emailTemplate: "Online Interview",
@@ -72,14 +72,6 @@ const initialScheduleForm = {
   extraNotes: "",
 };
 
-const timezoneOptions = [
-  "Asia/Kolkata",
-  "UTC",
-  "America/New_York",
-  "Europe/London",
-  "Asia/Dubai",
-  "Asia/Singapore",
-];
 
 const meetingPlatformOptions = ["Microsoft Teams", "Other"];
 
@@ -740,19 +732,16 @@ export default function CandidateDetailsScreen({
     ) {
       return { startDateTime: "", endDateTime: "" };
     }
-    const start = new Date(
-      `${scheduleForm.interviewDate}T${scheduleForm.startTime}`,
-    );
-    const end = new Date(
-      `${scheduleForm.interviewDate}T${scheduleForm.endTime}`,
-    );
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    // read in the time zone picked on the form (it was ignored: the browser's own zone was used)
+    const start = zonedToDate(scheduleForm.interviewDate, scheduleForm.startTime, scheduleForm.timezone);
+    const end = zonedToDate(scheduleForm.interviewDate, scheduleForm.endTime, scheduleForm.timezone);
+    if (!start || !end) {
       return { startDateTime: "", endDateTime: "" };
     }
     if (end.getTime() <= start.getTime()) {
       end.setDate(end.getDate() + 1);
     }
-    // the form is in the scheduler's local time; the API stores UTC, so send ISO with the offset
+    // the API stores UTC
     return {
       startDateTime: start.toISOString(),
       endDateTime: end.toISOString(),
@@ -761,6 +750,7 @@ export default function CandidateDetailsScreen({
     scheduleForm.interviewDate,
     scheduleForm.startTime,
     scheduleForm.endTime,
+    scheduleForm.timezone,
   ]);
 
   const validateScheduleForm = () => {
@@ -1027,9 +1017,8 @@ ${jobDescription}
         }),
       );
     }
-    await attempt("the panel's brief", async () =>
-      sendPanelInterviewBriefEmail({ resumeLink: await getCandidateResumeLink(), selectedApplication, form }),
-    );
+    // The panel's brief goes with their reminder an hour before the call, built from everything known by then
+    // (reported issue #3: sent at booking it had no details).
     await onRefreshCandidates?.();
     if (problems.length) {
       showNotice(`${what} is booked; don't book it again. Not done: ${problems.join("; ")}.`, "error", 10000);
@@ -1039,89 +1028,7 @@ ${jobDescription}
     candidate?.name ||
     `${candidate?.first_name || ""} ${candidate?.last_name || ""}`.trim() ||
     "Candidate";
-  const getCandidateResumeLink = async () => {
-    if (!candidate?.id) return "";
 
-    try {
-      const docsRes = await getCandidateDocuments(candidate.id);
-      const documents = Array.isArray(docsRes?.documents)
-        ? docsRes?.documents
-        : [];
-
-      const resumeDoc = documents.find(
-        (doc) =>
-          String(doc?.document_type ?? "").toLowerCase() === "resume" &&
-          !doc?.is_deleted &&
-          doc?.sharepoint_url,
-      );
-      return resumeDoc?.sharepoint_url || "";
-    } catch (err) {
-      console.error("Failed to fetch candidate resume link", err);
-      return "";
-    }
-  };
-
-  const getSelectedPanelEmails = () => {
-    return selectedPanelMembers
-      .map((member) => {
-        const matchedUser = users?.find(
-          (user) => String(user?.user_id) === String(member?.value),
-        );
-        return matchedUser?.user_email || "";
-      })
-      .map((email) => email.trim())
-      .filter(Boolean);
-  };
-  const sendPanelInterviewBriefEmail = async ({
-    resumeLink,
-    selectedApplication,
-    form = scheduleForm,
-  }) => {
-    const panelEmails = getSelectedPanelEmails();
-    if (!panelEmails.length) {
-      showNotice(
-        "Panel email was skipped because panel member emails are missing.",
-        "error",
-        5000,
-      );
-      return;
-    }
-    const interviewTime = `${form?.interviewDate || "-"} ${form?.startTime || "-"} - ${form?.endTime || "-"}`;
-    const resumeSection = resumeLink
-      ? `<p><strong>Resume:</strong> <a href="${resumeLink}" target="_blank" rel="noreferrer">View Resume</a></p>`
-      : `<p><strong>Resume:</strong> Not uploaded / not available</p>`;
-
-    const bodyContent = `
-    <p>Hi Team,</p>
-    <p>Please find the candidate details for the upcoming ${isScreeningCall ? "screening call (a first conversation, not an interview round)" : "interview"}.</p>
-
-    <p>
-      <strong>Candidate Name:</strong> ${fullName}<br/>
-  <strong>Role:</strong> ${
-    selectedApplication?.job_title || candidate?.jobTitle || "-"
-  }<br/>
-      <strong>Round:</strong> ${form.roundName || "-"}<br/>
-      <strong>Interview Time:</strong> ${interviewTime}<br/>
-      <strong>Timezone:</strong> ${form.timezone || "-"}
-    </p>
-
-    ${
-      form.extraNotes?.trim()
-        ? `<p><strong>Recruiter Notes:</strong><br/>${form.extraNotes.trim()}</p>`
-        : ""
-    }
-    ${resumeSection}
-    <p>Please review the candidate details before the interview and submit feedback after completion.</p>
-    <p>Thanks,<br/>HR Team</p>
-  `;
-    await sendPlainEmail({
-      toEmail: panelEmails[0],
-      subject: `${isScreeningCall ? "Screening Call Brief" : "Interview Brief"} - ${fullName} - ${form.roundName}`,
-      bodyContent,
-      isHtml: true,
-      ccEmails: panelEmails.slice(1),
-    });
-  };
 
   const openOfferModal = () => {
     setPreonboardingModal(true);
@@ -2205,7 +2112,7 @@ ${jobDescription}
                         }
                         error={scheduleErrors.timezone}
                       >
-                        {timezoneOptions.map((option) => (
+                        {timeZoneOptions(scheduleForm.timezone, browserTimeZone(), candidate?.timezone).map((option) => (
                           <option key={option} value={option}>
                             {option}
                           </option>

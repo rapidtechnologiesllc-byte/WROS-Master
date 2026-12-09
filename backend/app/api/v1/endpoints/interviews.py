@@ -1390,6 +1390,15 @@ def update_interview(
     elif interview.start_time != previous_start:
         queue_meeting_change(interview, tenant_id, "move")
     if interview.start_time != previous_start:
+        from app.models.candidate_history import CandidateHistory
+
+        moved_to = interview.start_time.strftime("%Y-%m-%d %H:%M UTC")
+        db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Rescheduled",
+                                note=f"Moved to {moved_to}." + (f" Reason: {request.reason.strip()}"
+                                                                 if (request.reason or "").strip() else ""),
+                                performed_by_id=user.UserID, performed_by_name=user.UserName or user.UserEmail,
+                                interview_id=interview.id))
+        db.commit()
         scheduling.queue_invite(db, interview)
     from app.services.action_emails.interviews import notify_interview_changed
 

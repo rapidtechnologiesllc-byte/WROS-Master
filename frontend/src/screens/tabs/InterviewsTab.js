@@ -9,6 +9,7 @@
 // FeedbackTab.js is kept unchanged and still used standalone for the
 // Hiring-Manager limitedMode single-interview review card (a different,
 // narrower context this merge doesn't touch).
+import { browserTimeZone, timeZoneOptions, zonedToDate } from "../../utils/zonedTime";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText, X, Loader, AlertCircle, CheckCircle } from "lucide-react";
 import { hasPermission } from "../../utils/permissionsRoleTemplate";
@@ -38,7 +39,6 @@ import { listAccountManagerOptions } from "../../services/api/clients";
 import { getCandidateApplications } from "../../services/api/jobs";
 import {
   deleteInterviewMail,
-  sendInterviewInvite,
 } from "../../services/api/email";
 
 const SKIP_REASON_PREFIX = "[NOT_ATTENDED]";
@@ -518,6 +518,7 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       durationMinutes: getDurationMinutes(interview?.start_time, interview?.end_time),
       status: interview?.status || "Scheduled",
       reason: "",
+      timezone: browserTimeZone(),
     });
     setShowRescheduleModal(true);
   };
@@ -526,7 +527,8 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
     setShowRescheduleModal(false);
     setSelectedInterview(null);
     setSelectedInterviewIdForEdit(null);
-    setRescheduleForm({ interviewDate: "", startTime: "", endTime: "", durationMinutes: "60", status: "Scheduled", reason: "" });
+    setRescheduleForm({ interviewDate: "", startTime: "", endTime: "", durationMinutes: "60", status: "Scheduled", reason: "",
+      timezone: browserTimeZone() });
     setRescheduleErrors({});
     setRescheduleNotice("");
     setRescheduleNoticeType("success");
@@ -559,12 +561,10 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
     if (!rescheduleForm.startTime) errors.startTime = "Start time is required";
     if (!rescheduleForm.endTime) errors.endTime = "End time is required";
     if (!rescheduleForm.status) errors.status = "Status is required";
-    const start = new Date(`${rescheduleForm.interviewDate}T${rescheduleForm.startTime}`);
-    const end = new Date(`${rescheduleForm.interviewDate}T${rescheduleForm.endTime}`);
-    if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end.getTime() <= start.getTime()) {
-      end.setDate(end.getDate() + 1);
-    }
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    if (!rescheduleForm.timezone) errors.timezone = "Time zone is required";
+    const start = zonedToDate(rescheduleForm.interviewDate, rescheduleForm.startTime, rescheduleForm.timezone);
+    const end = zonedToDate(rescheduleForm.interviewDate, rescheduleForm.endTime, rescheduleForm.timezone);
+    if (!start || !end) {
       errors.startTime = "Please provide valid interview timing";
     }
     setRescheduleErrors(errors);
@@ -587,12 +587,13 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       setRescheduling(true);
       setRescheduleNotice("");
       setRescheduleNoticeType("success");
-      await deleteInterviewMail(selectedInterviewIdForEdit, rescheduleForm?.reason);
-
-      const end = new Date(`${rescheduleForm.interviewDate}T${rescheduleForm.endTime}`);
-      const start = new Date(`${rescheduleForm.interviewDate}T${rescheduleForm.startTime}`);
-      if (end.getTime() <= start.getTime()) end.setDate(end.getDate() + 1);
-      // the form is in the scheduler's local time; the API stores UTC, so send ISO with the offset
+      // Reported issue #4 (2026-12-08): rescheduling first cancelled the interview's Teams event (so there was no
+      // calendar invite left to move) and then mailed the old invitation with the panel in CC. Now the booking is
+      // just moved: the server moves the Teams event (Exchange updates every attendee) and sends the candidate a
+      // "New time" invitation in their own time zone.
+      const start = zonedToDate(rescheduleForm.interviewDate, rescheduleForm.startTime, rescheduleForm.timezone);
+      const end = zonedToDate(rescheduleForm.interviewDate, rescheduleForm.endTime, rescheduleForm.timezone);
+      if (end.getTime() <= start.getTime()) end.setTime(end.getTime() + 24 * 60 * 60 * 1000);
       const updatedStart = start.toISOString();
       const updatedEnd = end.toISOString();
 
@@ -604,20 +605,16 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
         meeting_link: selectedInterview.meeting_link || "",
         outlook_event_id: selectedInterview.outlook_event_id || "",
         status: rescheduleForm.status,
+        reason: rescheduleForm.reason || null,
       };
-      const updatedInterviewApi = await updateInterview(selectedInterviewIdForEdit, payload);
-      if (updatedInterviewApi?.response?.status === 200) {
-        const sendInvite = await sendInterviewInvite({ interviewId: selectedInterviewIdForEdit });
-        if (sendInvite?.status === "success") {
-          setActionSuccess("Interview rescheduled successfully");
-          await fetchData();
-        }
-      }
+      await updateInterview(selectedInterviewIdForEdit, payload);
+      setActionSuccess("Rescheduled. The calendar invite moves for everyone and the candidate gets the new time.");
       setRescheduling(false);
       closeRescheduleModal();
+      await fetchData();
     } catch (err) {
       console.error("Failed to reschedule interview", err);
-      setActionError("Failed to reschedule interview");
+      setActionError(`Not rescheduled: ${err?.message || "the server did not answer"}. Nothing was sent; try again.`);
       setRescheduleNoticeType("error");
       setRescheduling(false);
     }
@@ -1393,6 +1390,11 @@ function RescheduleModal({ interview, form, errors, notice, noticeType, loading,
               {[30, 45, 60, 90, 120].map((minutes) => <option key={minutes} value={String(minutes)}>{formatDurationLabel(minutes)}</option>)}
             </SelectField>
             <FormField label="Start Time" type="time" value={form.startTime} onChange={(e) => onChange("startTime", e.target.value)} error={errors.startTime} />
+            <SelectField label="Time zone" value={form.timezone} onChange={(e) => onChange("timezone", e.target.value)} error={errors.timezone}>
+              {timeZoneOptions(form.timezone, browserTimeZone()).map((zone) => (
+                <option key={zone} value={zone}>{zone}</option>
+              ))}
+            </SelectField>
             <FormField label="End Time" type="time" value={form.endTime} readOnly error={errors.endTime} />
             <FormField label="Add reason" type="textarea" value={form.reason} onChange={(e) => onChange("reason", e?.target?.value)} error={errors.reason} />
           </div>

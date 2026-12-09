@@ -96,6 +96,21 @@ def _get_client_or_404(db: Session, client_id: str, user) -> Client:
 
 
 @router.get(
+    "/job-options",
+    dependencies=[Depends(require_resource_permission("jobs", "create"))],
+)
+def client_options_for_a_job(db: Session = Depends(get_db), current_user=Depends(get_current_internal_user)):
+    """The clients a job can be opened for: everyone who may create a job may pick its client (reported issue #1,
+    2026-12-03: the job form loaded GET /clients, which needs clients.view, so a recruiter allowed to create jobs
+    got an empty, mandatory dropdown). Same scope as the client list: the caller's tenant and business units."""
+    rows = (db.query(Client).filter(Client.tenant_id == current_user.tenant_id, Client.status != "INACTIVE",
+                                    bu_filter(db, current_user, Client.business_unit_id))
+            .order_by(Client.company_name).all())
+    return {"clients": [{"id": c.id, "company_name": c.company_name, "website": c.website,
+                         "business_unit_id": c.business_unit_id, "status": c.status, "line_type": c.line_type} for c in rows]}
+
+
+@router.get(
     "",
     response_model=ClientListResponse,
     dependencies=[Depends(require_resource_permission("clients", "view"))]
