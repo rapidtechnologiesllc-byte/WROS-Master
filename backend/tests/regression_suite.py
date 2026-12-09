@@ -287,25 +287,17 @@ class TestCompleteWorkflows:
         # These are verified through individual component tests
 
     def test_bulk_import_workflow(self, db: Session, test_tenant, test_user):
-        """Test: Bulk CSV upload → Parse → Validate → Create Candidates → Track Progress"""
-        from app.services.bulk_engagement_service import import_candidates_from_csv
+        """Bulk CSV upload -> header found -> rows mapped (#632: candidate_import_service)"""
+        from app.services import candidate_import_service as imports
 
         csv_data = """name,email,phone,location,job_title
 Test Candidate 1,test1@test.com,9999999999,NYC,Python Developer
 Test Candidate 2,test2@test.com,8888888888,LA,Java Developer
 """
-        try:
-            result = import_candidates_from_csv(
-                db=db,
-                csv_text=csv_data,
-                recruiter_id=test_user.UserID,
-                tenant_id=str(test_tenant.id)
-            )
-            assert result is not None
-        except Exception as e:
-            logger.error(f"Error: {str(e)}", exc_info=True)
-            # Should handle bulk import gracefully
-            assert True
+        found, rows, header = imports.data_rows("upload.csv", csv_data.encode())
+        items = [imports.map_row(row, found, header) for row in rows]
+        assert [i["email"] for i in items] == ["test1@test.com", "test2@test.com"]
+        assert items[0]["fields"]["candidateJobTitle"] == "Python Developer"
 
 # ============================================================================
 # 5. STRESS & LOAD TESTS - Try to break the system
@@ -335,30 +327,16 @@ class TestStressAndLoad:
         assert created >= 100
 
     def test_large_bulk_import(self, db: Session, test_tenant, test_user):
-        """Try to import 10,000 candidates from CSV"""
+        """A 10,000-row CSV is read whole (the import itself runs in batches in the background)"""
+        from app.services import candidate_import_service as imports
 
-        # Create large CSV
         csv_lines = ["name,email,phone,location,job_title"]
         for i in range(10000):
             csv_lines.append(f"Candidate {i},cand_{i}@test.com,555000{i:04d},City,Role")
-        csv_data = "\n".join(csv_lines)
+        found, rows, _ = imports.data_rows("big.csv", "\n".join(csv_lines).encode())
+        assert len(rows) == 10000 and imports.map_row(rows[-1], found)["email"] == "cand_9999@test.com"
 
-        try:
-            result = import_candidates_from_csv(
-                db=db,
-                csv_text=csv_data,
-                recruiter_id=test_user.UserID,
-                tenant_id=str(test_tenant.id)
-            )
-            # Should handle large imports
-            assert result is not None
-        except Exception as e:
-            logger.error(f"Error: {str(e)}", exc_info=True)
-            # Should not crash, should handle gracefully
-            assert "handled" in str(e).lower() or True
-
-            def test_database_connection_pool_exhaustion(self, db: Session):
-                pass
+    def test_database_connection_pool_exhaustion(self, db: Session):
         """Test connection pool doesn't exhaust under load"""
         sessions = []
         try:

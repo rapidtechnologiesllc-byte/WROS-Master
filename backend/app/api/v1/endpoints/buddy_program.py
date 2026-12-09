@@ -44,7 +44,7 @@ def _get_record_or_404(db: Session, record_id: str) -> BuddyProgramRecord:
     response_model=list[BuddyProgramRecordResponse],
     dependencies=[Depends(require_resource_permission("buddy-program", "view"))]
 )
-async def list_records(current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
+def list_records(current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
     return db.query(BuddyProgramRecord).filter(BuddyProgramRecord.status.in_(("IN_PROGRESS", "EXTENDED"))).all()
 
 @router.post(

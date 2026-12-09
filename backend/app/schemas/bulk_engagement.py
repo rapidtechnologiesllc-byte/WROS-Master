@@ -6,12 +6,6 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-class BulkImportResponse(BaseModel):
-    imported: int
-    skipped_duplicates: int
-    errors: List[Dict]
-    candidate_ids: List[str]
-
 class BulkEngageRequest(BaseModel):
     candidate_ids: List[str]
 

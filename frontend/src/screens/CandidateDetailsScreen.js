@@ -96,11 +96,20 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
       try {
         setLoadingRecruiters(true);
         const users = await getUserDirectory();
-        // Recruitment department (or a recruiter job title); everyone if none
-        const isRecruiter = (u) =>
-          /recruit/i.test(u.department_name || "") || /recruit/i.test(u.job_title || "");
-        const recruitersList = users.some(isRecruiter) ? users.filter(isRecruiter) : users;
-        setRecruiters(recruitersList);
+        // Anyone can be the recruiter on a candidate: an assignment, not a title (CEO 2026-12-09: people who
+        // recruit without "recruit" in their title, the CEO included, were missing). The Recruitment department
+        // is listed first; the person assigned now is always there.
+        const inRecruitment = (u) => /recruit/i.test(u.department_name || "");
+        const byName = (a, b) => (a.user_name || "").localeCompare(b.user_name || "");
+        const everyone = [...(users || [])].sort(
+          (a, b) => Number(inRecruitment(b)) - Number(inRecruitment(a)) || byName(a, b),
+        );
+        const current = candidate?.assigned_recruiter_id;
+        if (current && !everyone.some((u) => u.user_id === current)) {
+          everyone.unshift({ user_id: current, user_name: candidate?.assigned_recruiter_name || "Assigned recruiter",
+            user_email: "" });
+        }
+        setRecruiters(everyone);
       } catch (error) {
         console.error("Failed to load recruiters:", error);
         setRecruiters([]);
@@ -110,7 +119,7 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
     };
 
     loadData();
-  }, [isEditing]);
+  }, [isEditing, candidate?.assigned_recruiter_id, candidate?.assigned_recruiter_name]);
 
   const handleSave = async () => {
     if (!selectedRecruiter) {

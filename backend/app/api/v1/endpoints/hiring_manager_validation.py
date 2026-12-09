@@ -40,7 +40,7 @@ hm_service = HiringManagerValidationService()
     response_model=List[HMValidationListResponse],
     dependencies=[Depends(require_resource_permission("jobs", "view"))]
 )
-async def list_validations(
+def list_validations(
     status: Optional[str] = Query(None),
     hiring_manager_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=100),

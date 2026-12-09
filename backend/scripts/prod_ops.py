@@ -38,6 +38,11 @@ OPS_COMMAND:
   interview-repair  for one candidate (OPS_REFERENCE = its ID): each upcoming Scheduled online interview without a
                    Teams meeting gets one (the calendar invite reaches the candidate and the panel), and the candidate's
                    invitation for its current time is queued if it was never sent. Prints the state before and after.
+  load-stats       read-only (#627): Postgres connection limit and use (by state, longest-running), the slowest
+                   statements when pg_stat_statements is on, table sizes, the backend processes (workers, threads,
+                   memory), CPU and memory of the host, and recent upstream timeouts in the nginx error log.
+  issue-fixed      a reported issue's fix is live: OPS_REFERENCE = ticket (#42), OPS_NOTE = what was done and where (PR).
+                   The ticket moves to READY_FOR_RETEST (the reporter confirms and closes it) with that resolution.
   delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
                    through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
@@ -517,6 +522,72 @@ def thunder_why(candidate_id: str) -> int:
         db.close()
 
 
+def load_stats() -> int:
+    import subprocess
+
+    from sqlalchemy import text
+
+    from app.core.database import SessionLocal, engine
+
+    def sh(cmd: str) -> str:
+        try:
+            return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=20).stdout.strip()
+        except Exception as exc:  # a read-only report: one missing tool must not hide the rest
+            return f"({cmd.split()[0]} unavailable: {exc})"
+
+    say("== host")
+    say(sh("nproc") + " CPUs; " + sh("uptime"))
+    say(sh("free -m"))
+    say("== backend processes (pid, threads, rss MB, cpu%, command)")
+    say(sh("ps -eo pid,nlwp,rss,pcpu,args --sort=-rss | grep -E 'gunicorn|uvicorn|celery|python' | grep -v grep "
+           "| awk '{printf \"%s %s %d %s \", $1, $2, $3/1024, $4; for (i=5;i<=NF && i<12;i++) printf \"%s \", $i; print \"\"}' | head -30"))
+    say("== systemd unit")
+    say(sh("systemctl cat wros-backend 2>/dev/null | grep -v '^#' | grep -v '^\\s*$' | head -40"))
+    say(sh("systemctl show wros-backend -p EnvironmentFiles -p User -p WorkingDirectory -p Restart 2>/dev/null"))
+    say("WEB_CONCURRENCY in the running backend: " + sh("for p in $(pgrep -f 'uvicorn app.main:app'); do "
+        "tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -E '^(WEB_CONCURRENCY|UVICORN_|DB_POOL|DB_CONNECTION)' "
+        "| sed 's/=.*/=set/'; done | sort -u"))
+    say("== engine pool in this process: " + str(engine.pool.status()))
+    db = SessionLocal()
+    try:
+        q = lambda sql: db.execute(text(sql)).fetchall()  # noqa: E731
+        say("== postgres")
+        say(f"max_connections {q('show max_connections')[0][0]}, shared_buffers {q('show shared_buffers')[0][0]}, "
+            f"work_mem {q('show work_mem')[0][0]}")
+        for row in q("select coalesce(application_name,''), coalesce(state,''), count(*) from pg_stat_activity "
+                     "where datname = current_database() group by 1, 2 order by 3 desc"):
+            say(f"  connections app={row[0]!r} state={row[1]!r}: {row[2]}")
+        say("longest running now:")
+        for row in q("select now() - query_start, state, left(regexp_replace(query, '\\s+', ' ', 'g'), 140) "
+                     "from pg_stat_activity where datname = current_database() and state <> 'idle' "
+                     "order by 1 desc nulls last limit 8"):
+            say(f"  {row[0]} {row[1]} | {row[2]}")
+        has_pss = q("select count(*) from pg_extension where extname = 'pg_stat_statements'")[0][0]
+        if has_pss:
+            say("slowest statements by total time:")
+            for row in q("select calls, round(total_exec_time)::bigint, round(mean_exec_time::numeric, 1), "
+                         "left(regexp_replace(query, '\\s+', ' ', 'g'), 160) from pg_stat_statements "
+                         "order by total_exec_time desc limit 15"):
+                say(f"  calls {row[0]} total {row[1]} ms mean {row[2]} ms | {row[3]}")
+        else:
+            say("pg_stat_statements is not installed: no per-statement timings")
+        say("largest tables (rows estimate, total size):")
+        for row in q("select relname, n_live_tup, pg_size_pretty(pg_total_relation_size(relid)), seq_scan, "
+                     "coalesce(idx_scan, 0) from pg_stat_user_tables order by pg_total_relation_size(relid) desc limit 15"):
+            say(f"  {row[0]}: {row[1]} rows, {row[2]}, seq scans {row[3]}, index scans {row[4]}")
+        say("tables read mostly by sequential scan (missing indexes):")
+        for row in q("select relname, seq_scan, seq_tup_read, coalesce(idx_scan, 0), n_live_tup from pg_stat_user_tables "
+                     "where n_live_tup > 1000 order by seq_tup_read desc limit 10"):
+            say(f"  {row[0]}: {row[1]} seq scans reading {row[2]} rows, {row[3]} index scans, {row[4]} rows")
+    finally:
+        db.close()
+    say("== nginx: upstream timeouts and errors in the last log")
+    say(sh("sudo -n tail -n 4000 /var/log/nginx/error.log 2>/dev/null | grep -E 'upstream timed out|connect\\(\\) failed|"
+           "no live upstreams|worker_connections' | tail -12 || echo '(no access to the nginx error log)'"))
+    say(sh("sudo -n tail -n 20000 /var/log/nginx/access.log 2>/dev/null | awk '{print $9}' | sort | uniq -c | sort -rn | head -8"))
+    return 0
+
+
 def open_issues() -> int:
     from sqlalchemy import case
 
@@ -572,6 +643,30 @@ def issue_note(reference: str, note: str) -> int:
             issues.comment(db, issue, None, "Status OPEN -> IN_PROGRESS", kind="CHANGE")
         db.commit()
         say(f"{issue.ticket}: note written; status {issue.status}")
+        return 0
+    finally:
+        db.close()
+
+
+def issue_fixed(reference: str, note: str) -> int:
+    from app.core.database import SessionLocal
+    from app.services import reported_issue_service as issues
+
+    if not re.fullmatch(r"#[0-9]{1,9}", reference or ""):
+        say("OPS_REFERENCE must be a ticket number with its # (#42)")
+        return 2
+    if not (note or "").strip():
+        say("OPS_NOTE must say what was done and where (the PR)")
+        return 2
+    db = SessionLocal()
+    try:
+        matches = issues.find_by_ticket(db, reference)
+        if len(matches) != 1:
+            say(f"{len(matches)} issues match {reference!r}")
+            return 2
+        issue = issues.update(db, matches[0], None, status="FIXED", resolution=note.strip())
+        db.commit()
+        say(f"{issue.ticket}: status {issue.status}")
         return 0
     finally:
         db.close()
@@ -740,6 +835,10 @@ def main() -> int:
             say("interview-repair needs OPS_REFERENCE = the candidate ID (CAN-...)")
             return 2
         return interview_repair(reference)
+    if command == "issue-fixed":
+        return issue_fixed(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
+    if command == "load-stats":
+        return load_stats()
     if command == "open-issues":
         return open_issues()
     if command == "issue-note":
