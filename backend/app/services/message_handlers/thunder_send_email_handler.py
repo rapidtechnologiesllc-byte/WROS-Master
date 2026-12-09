@@ -135,6 +135,11 @@ class ThunderSendEmailHandler:
         if out is not None and out.status == "SENT":
             return _done("already_sent", candidate_id, step, thunder_message_id=out.id)
 
+        if step == "1" and role_outreach is None:
+            # know who we write to: no resume and thin details -> LinkedIn, else the recruiter is asked (#631)
+            from app.services.thunder_mail import profile_research
+
+            profile_research.prepare(db, candidate)
         # validation 4: real content (nurture never sends an empty email)
         extra = {"source_note": cadence.source_note(db, candidate)}
         if step == "1":

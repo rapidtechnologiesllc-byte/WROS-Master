@@ -1,7 +1,11 @@
-// S-074/HRMS-0474 -- Bulk Candidate Engagement Launch.
+// S-074/HRMS-0474 -- Bulk Candidate Engagement Launch. Step 1 imports an .xlsx/.csv export of any size in
+// the background (#632): the screen follows its progress; imported candidates start with Thunder off.
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { bulkEngage, bulkImportCsv, getBulkJobStatus, getImportHistory, cancelBulkImportJob } from "../services/api/bulkEngagement";
+import { bulkEngage, bulkImportCsv, getBulkJobStatus, getImportHistory, getImportJob, cancelBulkImportJob } from "../services/api/bulkEngagement";
+
+const ACTIVE = ["QUEUED", "PROCESSING"];
+const isImportFile = (name) => /\.(xlsx|csv)$/i.test(name || "");
 
 export default function BulkLaunchScreen() {
   const [file, setFile] = useState(null);
@@ -20,6 +24,7 @@ export default function BulkLaunchScreen() {
       try {
         const jobs = await getImportHistory();
         setImportHistory(jobs || []);
+        setImportResult((current) => (current ? (jobs || []).find((j) => j.id === current.id) || current : current));
       } catch (err) {
         console.error("Failed to load import history:", err);
       }
@@ -39,8 +44,8 @@ export default function BulkLaunchScreen() {
 
   const handleFileSelect = (selected) => {
     if (!selected) return;
-    if (!selected.name.toLowerCase().endsWith(".csv")) {
-      setActionError("File must be a .csv file.");
+    if (!isImportFile(selected.name)) {
+      setActionError("The file must be .xlsx or .csv.");
       return;
     }
     setFile(selected);
@@ -67,12 +72,14 @@ export default function BulkLaunchScreen() {
 
     setImporting(true);
     try {
-      // The import runs in the request: the response is the final result
-      // (imported / duplicates / errors); history below refreshes on its own.
-      setImportResult(await bulkImportCsv(file));
+      // The server stores the file and imports it in the background; the history refresh (every 3 s)
+      // keeps this import's progress current.
+      const started = await bulkImportCsv(file);
+      setImportResult(started);
+      setImportResult(await getImportJob(started.id).catch(() => started));
       setActionError(null);
     } catch (err) {
-      setActionError(err?.message || "CSV cannot exceed 100K rows, or is missing required columns.");
+      setActionError(err?.message || "The import could not start.");
     } finally {
       setImporting(false);
     }
@@ -122,7 +129,11 @@ export default function BulkLaunchScreen() {
       )}
       {/* Step 1: Import */}
       <div className="rounded-2xl border bg-white p-5 shadow-sm">
-        <h3 className="mb-3 text-sm font-semibold text-gray-900">1. Import candidates (CSV)</h3>
+        <h3 className="mb-1 text-sm font-semibold text-gray-900">1. Import candidates (.xlsx or .csv)</h3>
+        <p className="mb-3 text-xs text-gray-500">
+          Any export with a name and an email column (title rows above the header are fine). Duplicates are skipped;
+          imported candidates start with Thunder off.
+        </p>
         <div
           onClick={() => fileInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
@@ -132,11 +143,11 @@ export default function BulkLaunchScreen() {
           }}
           className="cursor-pointer rounded-xl border-2 border-dashed border-gray-300 p-8 text-center text-sm text-gray-500 hover:border-blue-400"
         >
-          {file ? file.name : "Drop CSV here or click to upload"}
+          {file ? file.name : "Drop an .xlsx or .csv here, or click to upload"}
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv"
+            accept=".xlsx,.csv"
             className="hidden"
             onChange={(e) => handleFileSelect(e.target.files?.[0])}
           />
@@ -147,27 +158,14 @@ export default function BulkLaunchScreen() {
             disabled={!file || importing}
             className="rounded-lg bg-bx-navy px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {importing ? "Importing..." : "Import CSV"}
+            {importing ? "Uploading..." : "Import"}
           </button>
         </div>
 
-        {importResult && (
-          <div className="mt-4 space-y-2">
-            <div className="text-sm text-gray-700">
-              Imported: <span className="font-semibold">{importResult.imported}</span> · Duplicates skipped: <span className="font-semibold">{importResult.skipped_duplicates}</span> · Errors: <span className="font-semibold">{importResult.errors.length}</span>
-            </div>
-            {importResult.errors.length > 0 && (
-              <ul className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
-                {importResult.errors.map((e, i) => (
-                  <li key={i}>Row {e.row}: {e.reason}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        {importResult && <ImportProgress job={importResult} />}
       </div>
 
-      {importResult?.candidate_ids?.length > 0 && (
+      {importResult?.status === "COMPLETED" && importResult?.candidate_ids?.length > 0 && (
         <div className="rounded-2xl border bg-white p-5 shadow-sm">
           <h3 className="mb-3 text-sm font-semibold text-gray-900">2. Launch</h3>
           {!job ? (
@@ -202,66 +200,75 @@ export default function BulkLaunchScreen() {
         </div>
       )}
 
-      {/* NEW: Import History */}
       {importHistory.length > 0 && (
         <div className="rounded-2xl border bg-white p-5 shadow-sm">
-          <h3 className="mb-3 text-sm font-semibold text-gray-900">Import History</h3>
-          <div className="space-y-2 max-h-96 overflow-y-auto">
+          <h3 className="mb-3 text-sm font-semibold text-gray-900">Imports</h3>
+          <div className="max-h-96 space-y-2 overflow-y-auto">
             {importHistory.map((historyJob) => (
               <div key={historyJob.id} className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <div className="flex-1">
-                    <div className="font-semibold text-gray-900">
-                      {historyJob.imported} / {historyJob.total_rows} imported
-                      <span className={`ml-2 inline-block px-2 py-1 rounded ${
-                        historyJob.status === "PROCESSING" ? "bg-blue-100 text-blue-700" :
-                        historyJob.status === "QUEUED" ? "bg-yellow-100 text-yellow-700" :
-                        historyJob.status === "COMPLETED" ? "bg-green-100 text-green-700" :
-                        historyJob.status === "CANCELLED" ? "bg-gray-100 text-gray-700" :
-                        "bg-red-100 text-red-700"
-                      }`}>
-                        {historyJob.status}
-                      </span>
-                    </div>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold text-gray-900">{historyJob.file_name}</div>
                     <div className="mt-1 text-gray-600">
-                      {historyJob.status === "PROCESSING" ? "In Progress..." :
-                       historyJob.status === "QUEUED" ? "Waiting to start..." :
-                       historyJob.created_at ? new Date(historyJob.created_at).toLocaleString() : ""}
+                      {historyJob.created_by_name ? `${historyJob.created_by_name} · ` : ""}
+                      {historyJob.created_at ? new Date(historyJob.created_at).toLocaleString() : ""}
                     </div>
+                    <ImportProgress job={historyJob} compact />
                   </div>
-                  <div className="ml-4 flex flex-col items-end gap-2">
-                    <div className="text-right text-gray-600">
-                      <div>✓ {historyJob.imported}</div>
-                      <div>⊗ {historyJob.errors}</div>
-                    </div>
-                    {(historyJob.status === "PROCESSING" || historyJob.status === "QUEUED") && (
-                      <button
-                        onClick={() => handleCancelImport(historyJob.id)}
-                        className="rounded px-2 py-1 bg-red-100 text-red-700 hover:bg-red-200 font-semibold"
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </div>
+                  {ACTIVE.includes(historyJob.status) && (
+                    <button
+                      onClick={() => handleCancelImport(historyJob.id)}
+                      className="rounded bg-red-100 px-2 py-1 font-semibold text-red-700 hover:bg-red-200"
+                    >
+                      Cancel
+                    </button>
+                  )}
                 </div>
-
-                {/* Show error reasons for FAILED jobs */}
-                {historyJob.status === "FAILED" && historyJob.error_reasons?.length > 0 && (
-                  <div className="mt-2 text-xs border-t pt-2">
-                    <div className="font-semibold text-red-700 mb-1">Fix these issues in your CSV:</div>
-                    {historyJob.error_reasons.map((err, i) => (
-                      <div key={i} className="text-red-600 mb-1">
-                        • {err.reason}
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             ))}
           </div>
         </div>
       )}
+    </div>
+  );
+}
 
+const STATUS_STYLE = {
+  QUEUED: "bg-yellow-100 text-yellow-700",
+  PROCESSING: "bg-blue-100 text-blue-700",
+  COMPLETED: "bg-green-100 text-green-700",
+  CANCELLED: "bg-gray-100 text-gray-700",
+  FAILED: "bg-red-100 text-red-700",
+};
+
+// One import's progress: the bar, the counts, why rows (or the whole file) were not imported
+function ImportProgress({ job, compact = false }) {
+  const total = job.total_rows || 0;
+  const pct = total ? Math.round(((job.processed || 0) / total) * 100) : 0;
+  return (
+    <div className={compact ? "mt-2 space-y-1" : "mt-4 space-y-2"}>
+      <div className="flex items-center gap-2 text-xs text-gray-700">
+        <span className={`rounded px-2 py-0.5 font-semibold ${STATUS_STYLE[job.status] || ""}`}>{job.status}</span>
+        <span>
+          {total ? `${(job.processed || 0).toLocaleString()} of ${total.toLocaleString()} rows` : "Reading the file..."}
+          {" · "}New: <b>{(job.imported || 0).toLocaleString()}</b> · Duplicates skipped: <b>{(job.duplicates || 0).toLocaleString()}</b>
+          {" · "}Not imported: <b>{(job.errors_count || 0).toLocaleString()}</b>
+        </span>
+      </div>
+      {ACTIVE.includes(job.status) && (
+        <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100">
+          <div className="h-full bg-blue-500 transition-all" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      {job.failure && <div className="text-xs text-red-700">{job.failure}</div>}
+      {!compact && job.error_rows?.length > 0 && (
+        <ul className="max-h-48 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+          {job.error_rows.map((e, i) => (
+            <li key={i}>Row {e.row}{e.email ? ` (${e.email})` : ""}: {e.reason}</li>
+          ))}
+          {job.errors_count > job.error_rows.length && <li>…and {job.errors_count - job.error_rows.length} more</li>}
+        </ul>
+      )}
     </div>
   );
 }

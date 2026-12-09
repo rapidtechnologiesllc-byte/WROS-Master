@@ -185,6 +185,7 @@ def create_candidate(
     candidate_id: Optional[str] = None,
     plain_password: Optional[str] = None,
     tenant_id: Optional[int] = None,  # CRITICAL FIX #1: Accept integer, FK to tenants.id
+    password_hash: Optional[str] = None,
     **fields,
 ) -> Tuple[Candidate, bool]:
     """
@@ -210,7 +211,10 @@ def create_candidate(
     ensure_candidate_allowed(db, email, tenant_id, fields.get("candidateFirstName"), fields.get("candidateLastName"))
 
     candidate_id = candidate_id or candidate_id_generator()
-    plain_password = plain_password or generate_password()
+    # a bulk import passes one hash of a secret nobody knows (bcrypt per row would take hours); the candidate
+    # sets a password through the portal's reset, so no temporary password is kept
+    if password_hash is None:
+        plain_password = plain_password or generate_password()
 
     # CRITICAL FIX: Ensure tenant_id is set (defaults to 1 for BlitzenX)
     if tenant_id is None:
@@ -221,8 +225,8 @@ def create_candidate(
         candidateEmail=email,
         candidateMobile=mobile,
         linkedin_url=linkedin_url,
-        candidatePassword=get_password_hash(plain_password),
-        candidateTempPassword=plain_password,
+        candidatePassword=password_hash or get_password_hash(plain_password),
+        candidateTempPassword=None if password_hash else plain_password,
         candidateIsVerified=False,
         associated_bu_id=None,  # BU lifecycle: New candidates are org-wide (NULL)
         tenant_id=tenant_id,  # CRITICAL FIX: Explicitly set integer tenant_id
