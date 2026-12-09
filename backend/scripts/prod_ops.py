@@ -30,6 +30,11 @@ OPS_COMMAND:
                    switched on, contactable (consent, window, caps), closed or employee, cadence stage and next step,
                    every outbound email and why one was not sent, the candidate's queue items and their errors, and
                    the details still missing. Never prints an address or an email body.
+  open-issues      read-only: every reported issue not closed, most severe first: ticket, status, severity, screen,
+                   summary, description, triage verdict and root cause, and the thread
+  issue-note       write a progress note on one reported issue (OPS_REFERENCE = its ticket number, OPS_NOTE = the
+                   text); an OPEN issue moves to IN_PROGRESS. The status never moves past that here: a fix goes to
+                   READY_FOR_RETEST from the Reported issues screen, where the reporter confirms it
   delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
                    through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
@@ -509,6 +514,66 @@ def thunder_why(candidate_id: str) -> int:
         db.close()
 
 
+def open_issues() -> int:
+    from sqlalchemy import case
+
+    from app.core.database import SessionLocal
+    from app.models.reported_issue import CLOSED_STATUSES, ReportedIssue
+    from app.services import reported_issue_service as issues
+
+    db = SessionLocal()
+    try:
+        rank = case({"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}, value=ReportedIssue.severity, else_=4)
+        rows = (db.query(ReportedIssue).filter(ReportedIssue.status.notin_(CLOSED_STATUSES))
+                .order_by(rank, ReportedIssue.created_at).all())
+        say(f"{len(rows)} issues not closed")
+        for issue in rows:
+            say("=" * 100)
+            say(f"{issue.ticket} | {issue.status} | {issue.severity}{' blocking' if issue.blocking else ''} | "
+                f"{issue.issue_type} | screen {issue.screen} | reported {issue.created_at:%Y-%m-%d %H:%M} UTC by "
+                f"{issue.reporter_name or '-'} | updated {issue.updated_at:%Y-%m-%d %H:%M}")
+            say(f"Summary: {issue.summary}")
+            for line in (issue.description or "").splitlines()[:40]:
+                say(f"  | {line}")
+            say(f"Triage: {issue.triage_verdict or '-'} ({issue.triage_confidence or '-'}); root cause: "
+                f"{(issue.root_cause or '-')[:600]}")
+            if issue.resolution:
+                say(f"Resolution: {issue.resolution[:600]}")
+            for c in issues.comments(db, issue.id)[-8:]:
+                say(f"  > {c.created_at:%Y-%m-%d %H:%M} {c.author_name or '-'} [{c.kind}]: {(c.body or '')[:600]}")
+        return 0
+    finally:
+        db.close()
+
+
+def issue_note(reference: str, note: str) -> int:
+    from app.core.database import SessionLocal
+    from app.services import reported_issue_service as issues
+
+    if not re.fullmatch(r"#?[0-9]{1,9}", reference or ""):
+        say("OPS_REFERENCE must be a ticket number (#42)")
+        return 2
+    if not (note or "").strip():
+        say("OPS_NOTE is empty: nothing written")
+        return 2
+    db = SessionLocal()
+    try:
+        matches = issues.find_by_ticket(db, reference)
+        if len(matches) != 1:
+            say(f"{len(matches)} issues match {reference!r}")
+            return 2
+        issue = matches[0]
+        issues.comment(db, issue, None, f"Engineering update: {note.strip()}")
+        if issue.status == "OPEN":
+            issue.status = "IN_PROGRESS"
+            issues.comment(db, issue, None, "Status OPEN -> IN_PROGRESS", kind="CHANGE")
+        db.commit()
+        say(f"{issue.ticket}: note written; status {issue.status}")
+        return 0
+    finally:
+        db.close()
+
+
 def delete_one_candidate(candidate_id: str) -> int:
     from app.core.database import SessionLocal
     from app.models.candidate import Candidate
@@ -625,6 +690,10 @@ def main() -> int:
         return teams_transcript_check()
     if command == "triage-issue":
         return triage_issue(os.getenv("OPS_REFERENCE", "").strip())
+    if command == "open-issues":
+        return open_issues()
+    if command == "issue-note":
+        return issue_note(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
     if command == "thunder-why":
         reference = os.getenv("OPS_REFERENCE", "")
         if not reference.startswith("CAN-"):
