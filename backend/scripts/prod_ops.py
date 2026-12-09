@@ -17,6 +17,17 @@ OPS_COMMAND:
   triage-issue     run the automatic triage on one reported issue (OPS_REFERENCE: its ticket number, #42, or the
                    end of an old DEFECT-... reference, e.g. 6303) and print it: the report, its thread, the verdict, root
                    cause, fix steps and fix brief. Writes the triage on the ticket (the same as "Run triage again")
+  test-data-report  read-only: candidates whose details are test or throwaway data (reserved example domains such
+                   as example.com, disposable inboxes such as mailinator, pentest addresses, placeholder names), by
+                   the same rules that now refuse them at creation (candidate_email_guard)
+  test-data-delete  permanently delete exactly those candidates and everything attached (candidate_delete_service:
+                   never one who became an employee; the audit log keeps each one). OPS_LIMIT must equal the number
+                   the report found, so only the list that was reviewed is deleted
+  candidate-audit  read-only: what is wrong across all candidates (a resume heading as the name, a client's or our
+                   own address, test data, resumes never read or read by an older parser, a resume on file with empty
+                   Experience / Education), counts and up to 15 candidate IDs each. Needs the 2026-12-09 release.
+  delete-candidate  permanently delete one candidate, OPS_REFERENCE = its candidate ID (CEO-approved records only),
+                   through candidate_delete_service (never an employee; the audit log keeps it)
   teams-transcript-check          read-only: for each interview with a Teams link, which Microsoft Graph step
                    works (organizer lookup, meeting lookup, transcripts, the calendar event): status codes and
                    Graph error codes only, never addresses or content
@@ -317,6 +328,159 @@ def open_tasks_report() -> int:
         db.close()
 
 
+def _guard():
+    """candidate_email_guard's test_data_reason: from the deployed code, else from the source the workflow sent
+    (OPS_GUARD_SOURCE: the same file from this branch), so the rules are never copied."""
+    try:
+        from app.services.candidate_email_guard import test_data_reason
+        return test_data_reason
+    except ImportError:
+        namespace = {"__name__": "candidate_email_guard"}
+        exec(compile(os.environ["OPS_GUARD_SOURCE"], "candidate_email_guard.py", "exec"), namespace)
+        return namespace["test_data_reason"]
+
+
+def _masked(email: str) -> str:
+    local, _, domain = (email or "").partition("@")
+    return f"{local[:2]}***@{domain}" if domain else "(no email)"
+
+
+def _test_candidates(db):
+    from app.models.candidate import Candidate
+    from app.models.employee import Employee
+
+    reason_of = _guard()
+    employees = {c for (c,) in db.query(Employee.candidate_id).filter(Employee.candidate_id.isnot(None))}
+    found = []
+    for c in db.query(Candidate).order_by(Candidate.candidateCreatedAt).all():
+        reason = reason_of(c.candidateEmail, c.candidateFirstName, c.candidateLastName)
+        if reason and c.candidateID not in employees:
+            found.append((c, reason.replace(c.candidateEmail, "the address") if c.candidateEmail else reason))
+    return found
+
+
+def test_data_report() -> int:
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        found = _test_candidates(db)
+        say(f"{len(found)} test candidate(s)")
+        for c, reason in found:
+            name = f"{c.candidateFirstName or ''} {c.candidateLastName or ''}".strip() or "-"
+            created = f"{c.candidateCreatedAt:%Y-%m-%d}" if c.candidateCreatedAt else "-"
+            print(f"- {c.candidateID} | {name} | {_masked(c.candidateEmail)} | created {created} | "
+                  f"source {c.candidateSource or '-'} | {reason}", flush=True)
+        return 0
+    finally:
+        db.close()
+
+
+def test_data_delete(expected: int) -> int:
+    from app.core.database import SessionLocal
+    from app.services.candidate_delete_service import CandidateDeleteError, delete_candidate
+
+    db = SessionLocal()
+    try:
+        found = _test_candidates(db)
+        if len(found) != expected:
+            say(f"{len(found)} test candidate(s) now, {expected} approved: nothing deleted. Run the report again.")
+            return 1
+        failed = 0
+        for c, _ in found:
+            candidate_id = c.candidateID
+            try:
+                result = delete_candidate(db, c, deleted_by="prod-ops:test-data-delete")
+                say(f"deleted {candidate_id} ({result['records_removed']} attached record(s))")
+            except CandidateDeleteError as exc:
+                failed += 1
+                db.rollback()
+                say(f"NOT deleted {candidate_id}: {exc}")
+        say(f"{len(found) - failed} deleted, {failed} not deleted")
+        return 1 if failed else 0
+    finally:
+        db.close()
+
+
+def candidate_audit() -> int:
+    from collections import defaultdict
+
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate, CandidateEducationForm, CandidateExperienceForm
+    from app.models.candidate_resume_parsed import PARSER_VERSION, CandidateResumeParsed
+    from app.models.document import CandidateDocument
+    try:
+        from app.services import candidate_email_guard as guard
+        from app.services.candidate_resume_intake import unread_resumes
+        from app.services.resume_parser_slm import ResumeSLM
+        ResumeSLM.NOT_A_NAME  # noqa: B018 (present from the 2026-12-09 release)
+    except (ImportError, AttributeError):
+        say("candidate-audit needs the 2026-12-09 release (resume parser and candidate guard): deploy it first")
+        return 2
+
+    db = SessionLocal()
+    try:
+        found = defaultdict(list)
+        with_resume = {c for (c,) in db.query(CandidateDocument.candidate_id).filter(
+            CandidateDocument.document_type == "resume", CandidateDocument.is_deleted.isnot(True))}
+        with_jobs = {c for (c,) in db.query(CandidateExperienceForm.candidateID)}
+        with_schools = {c for (c,) in db.query(CandidateEducationForm.candidateID)}
+        candidates = db.query(Candidate).filter(Candidate.merged_into_id.is_(None)).all()
+        for c in candidates:
+            name = f"{c.candidateFirstName or ''} {c.candidateLastName or ''}".strip()
+            if not name:
+                found["no name"].append(c.candidateID)
+            elif ResumeSLM.NOT_A_NAME.search(name):
+                found["a resume heading as the name"].append(c.candidateID)
+            if guard.test_data_reason(c.candidateEmail, c.candidateFirstName, c.candidateLastName):
+                found["test or throwaway data"].append(c.candidateID)
+            if guard.client_reason(db, c.candidateEmail, c.tenant_id):
+                found["a client's email address"].append(c.candidateID)
+            if guard.own_domain_reason(db, c.candidateEmail, c.tenant_id):
+                found["our own company's email address"].append(c.candidateID)
+            if c.candidateID in with_resume and c.candidateID not in with_jobs:
+                found["resume on file, Experience empty"].append(c.candidateID)
+            if c.candidateID in with_resume and c.candidateID not in with_schools:
+                found["resume on file, Education empty"].append(c.candidateID)
+        found["resume never read"] = [d.candidate_id for d in unread_resumes(db)]
+        found["resume read by an older parser"] = [r for (r,) in db.query(CandidateResumeParsed.candidate_id).filter(
+            CandidateResumeParsed.parser_version != PARSER_VERSION, CandidateResumeParsed.raw_text.isnot(None))]
+        found["resume with no readable text (a scan)"] = [r for (r,) in db.query(CandidateResumeParsed.candidate_id)
+                                                          .filter(CandidateResumeParsed.raw_text.is_(None))]
+        say(f"{len(candidates)} candidate(s); {len(with_resume)} with a resume on file")
+        for problem, ids in found.items():
+            say(f"- {problem}: {len(ids)}")
+            for candidate_id in ids[:15]:
+                say(f"    {candidate_id}")
+        return 0
+    finally:
+        db.close()
+
+
+def delete_one_candidate(candidate_id: str) -> int:
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate
+    from app.services.candidate_delete_service import CandidateDeleteError, delete_candidate
+
+    db = SessionLocal()
+    try:
+        candidate = db.get(Candidate, candidate_id)
+        if candidate is None:
+            say(f"{candidate_id} not found: nothing deleted")
+            return 1
+        name = f"{candidate.candidateFirstName or ''} {candidate.candidateLastName or ''}".strip()
+        print(f"deleting {candidate_id} | {name} | {_masked(candidate.candidateEmail)}", flush=True)
+        try:
+            result = delete_candidate(db, candidate, deleted_by="prod-ops:delete-candidate")
+        except CandidateDeleteError as exc:
+            say(f"NOT deleted: {exc}")
+            return 1
+        say(f"deleted {candidate_id} ({result['records_removed']} attached record(s))")
+        return 0
+    finally:
+        db.close()
+
+
 def default_password_check() -> int:
     """Read-only. The docs once listed fixed passwords for the built-in accounts (removed 2026-12-01); this says, per
     account, whether its stored hash still matches one of them. Prints only yes/no, never a password or hash."""
@@ -409,6 +573,18 @@ def main() -> int:
         return teams_transcript_check()
     if command == "triage-issue":
         return triage_issue(os.getenv("OPS_REFERENCE", "").strip())
+    if command == "candidate-audit":
+        return candidate_audit()
+    if command == "delete-candidate":
+        reference = os.getenv("OPS_REFERENCE", "")
+        if not reference.startswith("CAN-"):
+            say("delete-candidate needs OPS_REFERENCE = the candidate ID (CAN-...)")
+            return 2
+        return delete_one_candidate(reference)
+    if command == "test-data-report":
+        return test_data_report()
+    if command == "test-data-delete":
+        return test_data_delete(int(os.getenv("OPS_LIMIT") or "-1"))
     if command == "smoke-candidate":
         return smoke(os.getenv("OPS_EMAIL", "").strip(), os.getenv("OPS_TIMEZONE") or "America/Los_Angeles")
     say(f"unknown OPS_COMMAND {command!r}")

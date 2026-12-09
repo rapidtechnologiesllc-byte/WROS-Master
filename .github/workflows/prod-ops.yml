@@ -19,7 +19,7 @@ on:
       command:
         description: "Operation"
         type: choice
-        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue]
+        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit]
         default: enroll-dry-run
       limit:
         description: "enroll: maximum candidates to enrol"
@@ -31,7 +31,7 @@ on:
         description: "smoke-candidate: timezone for the test candidate's send window"
         default: "America/Los_Angeles"
       reference:
-        description: "triage-issue: the ticket number (#42) or the end of an old DEFECT- reference (e.g. 6303)"
+        description: "triage-issue: the ticket number (#42) or the end of an old DEFECT- reference (e.g. 6303); delete-candidate: the candidate ID (CAN-...)"
         default: ""
 
 env:
@@ -68,11 +68,11 @@ jobs:
           # inside the script on stdin, never on a command line
           PUBLISHED: ${{ secrets.OPS_PUBLISHED_PASSWORDS }}
         run: |
-          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue) ;; *) echo "bad command"; exit 2;; esac
+          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue|test-data-report|test-data-delete|delete-candidate|candidate-audit) ;; *) echo "bad command"; exit 2;; esac
           [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "limit must be a number"; exit 2; }
           [[ -z "$EMAIL" || "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "bad email"; exit 2; }
           [[ "$TZ_NAME" =~ ^[A-Za-z_]+(/[A-Za-z_+-]+)*$ ]] || { echo "bad timezone"; exit 2; }
           [[ -z "$REFERENCE" || "$REFERENCE" =~ ^#?[A-Za-z0-9-]{1,64}$ ]] || { echo "bad reference"; exit 2; }
           ssh -o StrictHostKeyChecking=no -p 22587 ${{ env.PROD_USER }}@${{ env.PROD_SERVER }} \
             "cd ${{ env.PROD_PATH }}/backend && OPS_COMMAND='$COMMAND' OPS_LIMIT='$LIMIT' OPS_EMAIL='$EMAIL' OPS_TIMEZONE='$TZ_NAME' OPS_REFERENCE='$REFERENCE' timeout 300 ${{ env.PROD_PATH }}/venv/bin/python -" \
-            < <(python3 -c 'import json, os; print("import os; os.environ[\"OPS_PUBLISHED_PASSWORDS\"] = " + json.dumps(os.environ.get("PUBLISHED", "")))'; cat backend/scripts/prod_ops.py)
+            < <(python3 -c 'import json, os; print("import os; os.environ[\"OPS_PUBLISHED_PASSWORDS\"] = " + json.dumps(os.environ.get("PUBLISHED", "")) + "; os.environ[\"OPS_GUARD_SOURCE\"] = " + json.dumps(open("backend/app/services/candidate_email_guard.py").read()))'; cat backend/scripts/prod_ops.py)

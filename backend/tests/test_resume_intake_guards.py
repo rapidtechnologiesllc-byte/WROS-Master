@@ -175,3 +175,66 @@ def test_a_clients_email_with_a_resume_is_filed_on_the_client_not_made_a_candida
     assert db.query(Candidate).filter(Candidate.candidateEmail.like(f"%@{domain}")).count() == 0
     assert (row.extracted.get("candidate") or {}).get("email") is None, "the client's address is not the candidate's"
     assert db.query(MailboxIntakeMessage).filter_by(id=row.id).one().status == "PROCESSED"
+
+
+# ---- repairing the candidates already on file (CEO 2026-12-09: "fix all the candidates") ----------
+
+def _candidate(db, **fields):
+    candidate = Candidate(candidateID=f"CAN-{uid()}", candidateEmail=f"c{uid()}@gmail.com", candidatePassword="x",
+                          tenant_id=1, **fields)
+    db.add(candidate)
+    db.commit()
+    return candidate
+
+
+def test_a_screen_upload_is_read_and_repairs_a_heading_name_without_overwriting_typed_fields(db, ceo):
+    from app.models.candidate import CandidateEducationForm, CandidateExperienceForm
+    from app.models.candidate_resume_parsed import CandidateResumeParsed
+    from app.services.candidate_resume_intake import read_resume_file
+
+    candidate = _candidate(db, candidateFirstName="Professional", candidateLastName="Summary",
+                           candidateJobTitle="Recruiter (typed)")
+    filled = read_resume_file(db, candidate, "Parbeen_Kumar.pdf", _pdf(PARBEEN))
+    db.commit()
+    db.refresh(candidate)
+    assert (candidate.candidateFirstName, candidate.candidateLastName) == ("Parbeen", "Kumar")
+    assert candidate.candidateJobTitle == "Recruiter (typed)", "what a person typed stays"
+    assert candidate.candidateCurrentLocation == "Gurgaon, Haryana" and candidate.candidateExperience == "12 years"
+    assert {"Experience", "Education", "Certifications", "Skills", "Name", "Location"} <= set(filled)
+    assert db.query(CandidateExperienceForm).filter_by(candidateID=candidate.candidateID).count() == 2
+    assert db.query(CandidateEducationForm).filter_by(candidateID=candidate.candidateID).count() == 2
+    assert db.query(CandidateResumeParsed).filter_by(candidate_id=candidate.candidateID).one().raw_text
+
+
+def test_the_hourly_job_reads_resumes_never_read_and_records_a_scan_once(db, ceo):
+    from reportlab.pdfgen import canvas
+
+    from app.models.candidate import CandidateExperienceForm
+    from app.models.candidate_resume_parsed import CandidateResumeParsed
+    from app.models.document import CandidateDocument
+    from app.services import candidate_resume_intake as intake
+
+    good = _candidate(db, candidateFirstName="Resume", candidateLastName="")
+    scan = _candidate(db, candidateFirstName="Asha", candidateLastName="Rao")
+    blank = io.BytesIO()
+    canvas.Canvas(blank).save()
+    files = {}
+    for candidate, name, content in ((good, "cv.pdf", _pdf(PARBEEN)), (scan, "scan.pdf", blank.getvalue())):
+        document = CandidateDocument(candidate_id=candidate.candidateID, document_type="resume", original_filename=name,
+                                     stored_filename=name, file_size=len(content), file_extension=".pdf",
+                                     sharepoint_file_id=f"sp-{uid()}", uploaded_by=candidate.candidateID)
+        db.add(document)
+        db.flush()
+        files[document.id] = content
+    db.commit()
+    with patch.object(intake, "_stored_resume_bytes", side_effect=lambda d: files[d.id]):
+        first = intake.run_resume_refresh_job(db)
+        again = intake.run_resume_refresh_job(db)
+    assert first["first_read"] >= 1 and first["unreadable"] >= 1 and first["failed"] == 0
+    assert again["first_read"] == 0 and again["unreadable"] == 0, "a resume is fetched once"
+    db.refresh(good)
+    assert (good.candidateFirstName, good.candidateLastName) == ("Parbeen", "Kumar")
+    assert db.query(CandidateExperienceForm).filter_by(candidateID=good.candidateID).count() == 2
+    assert db.query(CandidateResumeParsed).filter_by(candidate_id=scan.candidateID).one().raw_text is None
+    db.refresh(scan)
+    assert (scan.candidateFirstName, scan.candidateLastName) == ("Asha", "Rao")

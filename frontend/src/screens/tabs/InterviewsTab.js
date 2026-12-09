@@ -254,9 +254,32 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
   // time; ordered by each job's earliest round so the most recent job
   // pipeline surfaces first, rounds within a job chronological (start_time
   // isn't a reliable ordinal across differently-named rounds).
+  // A summary count opens the rounds it counts (CEO 2026-12-09: a number you can't click is a dead end)
+  const [roundFilter, setRoundFilter] = useState(null);
+  const roundMatches = useMemo(() => {
+    const hasFeedback = (interview) => (feedbackMap[getInterviewId(interview)] || []).length > 0;
+    const status = (interview) => String(interview?.status || "").toLowerCase();
+    return {
+      all: () => true,
+      scheduled: (interview) => status(interview) === "scheduled",
+      cancelled: (interview) => status(interview).includes("cancel"),
+      completed: (interview) => {
+        const panelMembers = panelMembersMap[interview?.panel_id] || [];
+        const { doneInterviewerIds } = getFeedbackBreakdown(feedbackMap[getInterviewId(interview)] || []);
+        return panelMembers.length > 0 && doneInterviewerIds.size >= panelMembers.length;
+      },
+      withFeedback: hasFeedback,
+      withoutFeedback: (interview) => !hasFeedback(interview),
+    };
+  }, [feedbackMap, panelMembersMap]);
+  const shownInterviews = useMemo(
+    () => interviews.filter(roundMatches[roundFilter || "all"]),
+    [interviews, roundMatches, roundFilter],
+  );
+
   const jobGroups = useMemo(() => {
     const byJob = new Map();
-    interviews.forEach((interview) => {
+    shownInterviews.forEach((interview) => {
       const key = interview?.job_id || "unassigned";
       if (!byJob.has(key)) {
         byJob.set(key, {
@@ -276,33 +299,17 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       group.rounds.sort((a, b) => new Date(a?.start_time || 0) - new Date(b?.start_time || 0));
     });
     return [...byJob.values()].sort((a, b) => new Date(b.earliest || 0) - new Date(a.earliest || 0));
-  }, [interviews]);
+  }, [shownInterviews]);
 
+  // the counts and the filters use the same rules, so a count always opens exactly what it counts
   const summary = useMemo(() => {
-    const totalInterviews = interviews.length;
-    const scheduled = interviews.filter((i) => String(i?.status || "").toLowerCase() === "scheduled").length;
-    const cancelled = interviews.filter((i) => String(i?.status || "").toLowerCase().includes("cancel")).length;
-
-    const completedInterviews = interviews.filter((interview) => {
-      const interviewId = getInterviewId(interview);
-      const feedbackList = feedbackMap[interviewId] || [];
-      const panelMembers = panelMembersMap[interview?.panel_id] || [];
-      const { doneInterviewerIds } = getFeedbackBreakdown(feedbackList);
-      return panelMembers.length > 0 && doneInterviewerIds.size >= panelMembers.length;
-    }).length;
-
-    let interviewsWithFeedback = 0;
-    interviews.forEach((interview) => {
-      const interviewId = getInterviewId(interview);
-      if ((feedbackMap[interviewId] || []).length > 0) interviewsWithFeedback += 1;
-    });
-
+    const count = (key) => interviews.filter(roundMatches[key]).length;
     return {
-      totalInterviews, scheduled, cancelled, completedInterviews,
-      interviewsWithFeedback,
-      interviewsWithoutFeedback: Math.max(totalInterviews - interviewsWithFeedback, 0),
+      totalInterviews: interviews.length, scheduled: count("scheduled"), cancelled: count("cancelled"),
+      completedInterviews: count("completed"), interviewsWithFeedback: count("withFeedback"),
+      interviewsWithoutFeedback: count("withoutFeedback"),
     };
-  }, [interviews, feedbackMap, panelMembersMap]);
+  }, [interviews, roundMatches]);
 
   // -- Feedback actions --------------------------------------------------
   const openSubmitModal = (interview) => {
@@ -748,12 +755,22 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       <div className="space-y-6">
         <SectionCard title="Summary">
           <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
-            <Stat label="Total Interviews" value={summary.totalInterviews} />
-            <Stat label="Scheduled" value={summary.scheduled} />
-            <Stat label="Completed" value={summary.completedInterviews} />
-            <Stat label="Cancelled" value={summary.cancelled} />
-            <Stat label="With Feedback" value={summary.interviewsWithFeedback} />
-            <Stat label="Without Feedback" value={summary.interviewsWithoutFeedback} />
+            {[
+              ["all", "Total Interviews", summary.totalInterviews],
+              ["scheduled", "Scheduled", summary.scheduled],
+              ["completed", "Completed", summary.completedInterviews],
+              ["cancelled", "Cancelled", summary.cancelled],
+              ["withFeedback", "With Feedback", summary.interviewsWithFeedback],
+              ["withoutFeedback", "Without Feedback", summary.interviewsWithoutFeedback],
+            ].map(([key, label, value]) => (
+              <Stat
+                key={key}
+                label={label}
+                value={value}
+                active={(roundFilter || "all") === key}
+                onClick={() => setRoundFilter(key === "all" || roundFilter === key ? null : key)}
+              />
+            ))}
           </div>
         </SectionCard>
 
@@ -776,6 +793,14 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
         </SectionCard>
 
         <SectionCard title="Interview Rounds">
+          {roundFilter && (
+            <div className="mb-3 flex items-center gap-2 text-sm text-gray-600">
+              Showing {shownInterviews.length} of {interviews.length} round{interviews.length === 1 ? "" : "s"}
+              <button type="button" onClick={() => setRoundFilter(null)} className="font-medium text-blue-600 hover:underline">
+                Show all
+              </button>
+            </div>
+          )}
           {!interviews.length ? (
             <EmptyState
               title="No interviews scheduled"
@@ -1555,12 +1580,20 @@ function SkipFeedbackModal({ reason, error, loading, onReasonChange, onClose, on
   );
 }
 
-function Stat({ label, value }) {
+function Stat({ label, value, active = false, onClick }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-4 text-center">
-      <div className="text-2xl font-semibold text-gray-900">{value ?? 0}</div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      title={`Show ${label.toLowerCase()}`}
+      className={`rounded-xl border px-4 py-4 text-center transition hover:border-blue-400 hover:bg-blue-50 ${
+        active ? "border-blue-500 bg-blue-50" : "border-gray-200 bg-gray-50"
+      }`}
+    >
+      <div className="text-2xl font-semibold text-gray-900 underline-offset-4 hover:underline">{value ?? 0}</div>
       <div className="mt-1 text-xs text-gray-500">{label}</div>
-    </div>
+    </button>
   );
 }
 
