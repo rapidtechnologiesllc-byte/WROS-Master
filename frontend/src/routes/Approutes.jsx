@@ -20,7 +20,6 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import Shell from "../layout/Shell";
 import { adminRoutes } from "./AdminRoutes";
 import { hasPermission, homeDashboard, isCandidateUser } from "../utils/permissionsRoleTemplate";
-import { getMyEmployeeId } from "../services/api/employees";
 import WorkforceOverviewScreen from "../screens/WorkforceOverviewScreen";
 import { useNavigate } from "react-router-dom";
 import { ROUTES } from "../utils/Routes";
@@ -32,6 +31,7 @@ import { confirmDialog, alertDialog } from "../utils/dialogs";
 
 // Screens load when first opened (one chunk each), not all in the bundle every page downloads
 const Dashboard = lazy(() => import("../screens/Dashboard"));
+const HomeScreen = lazy(() => import("../screens/HomeScreen"));
 const HiringAnalyticsScreen = lazy(() => import("../screens/HiringAnalyticsScreen"));
 const JobCreate = lazy(() => import("../screens/JobCreate"));
 const JobsOverview = lazy(() => import("../screens/JobsOverview"));
@@ -128,22 +128,8 @@ const DashboardRouter = ({ candidates, jobs, interviews, offers }) => {
       />
     );
   }
-  // Everyone else: their own employee profile
-  return <MyProfileRedirect />;
-};
-
-// Their own profile; a login with no employee record goes to My Tasks
-const MyProfileRedirect = () => {
-  const [target, setTarget] = useState(null);
-  useEffect(() => {
-    getMyEmployeeId()
-      .then((id) => setTarget(id ? `/employees/${id}` : "/my-tasks"))
-      .catch((err) => {
-        console.error("[Home] Could not find your employee record:", err);
-        setTarget("/my-tasks");
-      });
-  }, []);
-  return target ? <Navigate to={target} replace /> : null;
+  // Everyone else: the employee home (#643)
+  return <Navigate to={ROUTES.HOME} replace />;
 };
 
 const mapCandidateFromApi = (c) => {
@@ -664,6 +650,7 @@ function AuthenticatedApp() {
           <Route path="recruiter/thunder-analytics" element={<Navigate to="/recruitment-dashboard?view=thunder" replace />} />
           <Route path="recruiter/bulk-launch" element={<BulkLaunchScreen />} />
           <Route path="admin/ai-config" element={<Navigate to="/admin/system?view=ai" replace />} />
+          <Route path="home" element={<HomeScreen />} />
           <Route path="my-tasks" element={<MyTasksScreen />} />
           <Route path="my-timesheet" element={<MyTimesheetScreen />} />
           <Route path="timesheet-approvals" element={<TimesheetApprovalScreen />} />

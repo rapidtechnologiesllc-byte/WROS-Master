@@ -17,10 +17,11 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_internal_user, require_resource_permission
 from app.models.user import Users
-from app.schemas.hiring_analytics import HiringAnalyticsResponse
+from app.schemas.hiring_analytics import HiringAnalyticsResponse, InterviewLeadersResponse
 from app.schemas.thunder_analytics import ThunderAnalyticsResponse
 from app.services.ai_conversation_service import resolve_default_tenant_id
 from app.services.hiring_analytics_service import HiringAnalyticsError, hiring_analytics
+from app.services.interviewer_points_service import leaders_of_the_month
 from app.services.thunder_analytics_service import get_thunder_analytics
 
 router = APIRouter(prefix="/analytics", tags=["thunder-analytics"])
@@ -48,3 +49,11 @@ def hiring_analytics_report(
         return hiring_analytics(db, user, date_from=date_from, date_to=date_to)
     except HiringAnalyticsError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/interview-leaders", response_model=InterviewLeadersResponse,
+            summary="This month's top interviewers (a point per interview taken), for every employee's home screen",
+            dependencies=[Depends(require_resource_permission("my-tasks", "view"))])
+def interview_leaders(db: Session = Depends(get_db), user: Users = Depends(get_current_internal_user)):
+    # recognition is company-wide: the whole tenant, whoever looks (#643)
+    return leaders_of_the_month(db, user.tenant_id)

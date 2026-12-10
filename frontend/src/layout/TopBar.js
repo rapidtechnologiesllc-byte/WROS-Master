@@ -8,6 +8,7 @@ import { getNotifications, markNotificationRead } from "../services/api/notifica
 import { searchEverything } from "../services/api/search";
 import { useNavigate } from "react-router-dom";
 import cx from "../utils/cx";
+import { ROUTES } from "../utils/Routes";
 import ThunderActivityFeedPanel from "../components/activity/ThunderActivityFeedPanel";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import BUSwitcher from "../components/BUSwitcher";
@@ -279,7 +280,7 @@ export default function TopBar({
             <div className="ml-auto flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => navigate("/")}
+                onClick={() => navigate(ROUTES.HOME)}
                 className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                 aria-label="Home"
                 title="Home"

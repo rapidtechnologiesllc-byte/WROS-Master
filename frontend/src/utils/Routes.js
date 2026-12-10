@@ -1,5 +1,6 @@
 export const ROUTES = {
   DASHBOARD: "/",
+  HOME: "/home",
   MY_TASKS: "/my-tasks",
   MY_TIMESHEET: "/my-timesheet",
   MY_EXPENSES: "/my-expenses",
