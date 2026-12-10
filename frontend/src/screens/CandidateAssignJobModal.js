@@ -15,6 +15,7 @@ import {
   StyledSelect,
 } from "../styles/CandidateAssignJobModalStyles";
 import { mapJobFromApi } from "../utils/jobMappers";
+import CandidatePicker from "../components/CandidatePicker";
 
 const getTodayDate = () => {
   const today = new Date();
@@ -84,7 +85,6 @@ const CandidateAssignJobModalBody = ({
   onClose,
   candidateDetails,
   selectedJob: preSelectedJob,
-  allCandidates = [],
   onAssignSuccess,
 }) => {
   const isJobWorkspaceFlow = Boolean(preSelectedJob?.id);
@@ -94,12 +94,6 @@ const CandidateAssignJobModalBody = ({
   const candidateId = isJobWorkspaceFlow
     ? selectedCandidateId
     : candidateDetails?.id;
-  const candidateOptions = useMemo(() => {
-    return allCandidates?.map((candidate) => ({
-      label: candidate?.name || "Unknown Candidate",
-      value: candidate?.id,
-    }));
-  }, [allCandidates]);
   useEffect(() => {
     if (preSelectedJob?.id) {
       setSelectedJobId(preSelectedJob.id);
@@ -560,12 +554,10 @@ const CandidateAssignJobModalBody = ({
                 {isJobWorkspaceFlow && (
                   <SelectWrapper>
                     <Label>Select Candidate</Label>
-                    <StyledSelect
-                      showSearch={{ optionFilterProp: "label" }}
+                    <CandidatePicker
                       value={selectedCandidateId}
-                      placeholder="Select a Candidate"
-                      onChange={setSelectedCandidateId}
-                      options={candidateOptions}
+                      placeholder="Type a candidate's name or email"
+                      onChange={(id) => setSelectedCandidateId(id)}
                     />
                   </SelectWrapper>
                 )}
