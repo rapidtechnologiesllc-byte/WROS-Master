@@ -6,7 +6,7 @@ Reports: queue depth, processing rate, stalled messages, health status.
 """
 import logging
 from datetime import datetime, timedelta
-from typing import Dict, Any
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -21,6 +21,30 @@ from app.utils.agent_logger import log_agent_execution as record_agent_run
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/flash", tags=["Flash Queue Metrics"])
+
+STUCK_MINUTES = 60  # a task still PENDING this long after it was due is reported (#676)
+
+
+def waiting_too_long(db: Session) -> List[Dict[str, Any]]:
+    """Every task type with tasks still waiting STUCK_MINUTES after they were due, with the latest reason. Catches a
+    handler deferring forever (the Teams meetings waited a day on a wrong setting, #675) for every task type, not one.
+    Thunder's tasks are left out while Thunder is deliberately paused."""
+    from sqlalchemy import func, or_
+
+    from app.models.channel_queue import ChannelQueueItem
+    from app.services.thunder_pause_service import is_thunder_paused
+
+    since = datetime.utcnow() - timedelta(minutes=STUCK_MINUTES)
+    rows = (db.query(ChannelQueueItem.type, func.count(ChannelQueueItem.id), func.min(ChannelQueueItem.created_at),
+                     func.max(ChannelQueueItem.error))
+            .filter(ChannelQueueItem.status == "PENDING", ChannelQueueItem.created_at < since,
+                    or_(ChannelQueueItem.scheduled_for.is_(None), ChannelQueueItem.scheduled_for < since),
+                    # a task deliberately held until later (send window, cadence, gap) is waiting, not stuck
+                    or_(ChannelQueueItem.next_retry_at.is_(None), ChannelQueueItem.next_retry_at < since))
+            .group_by(ChannelQueueItem.type).all())
+    paused = is_thunder_paused(db)
+    return [{"type": kind, "count": count, "oldest": oldest.isoformat() if oldest else None, "reason": reason}
+            for kind, count, oldest, reason in rows if not (paused and kind.startswith("thunder_"))]
 
 
 @router.get(
@@ -67,6 +91,8 @@ def get_queue_health_pulse(db: Session = Depends(get_db)) -> Dict[str, Any]:
             ChannelQueueItem.status == "PENDING"
         ).count()
 
+        stuck = waiting_too_long(db)
+
         # Compile health report
         report = {
             "timestamp": datetime.utcnow().isoformat(),
@@ -80,7 +106,8 @@ def get_queue_health_pulse(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "avg_processing_ms": health["avg_processing_ms"],
             "processing_rate_per_min": round(processing_rate_per_min, 2),
             "queue_paused": health["queue_paused"],
-            "status": "healthy" if health["success_rate"] > 90 and len(stalled) == 0 else "degraded",
+            "stuck_waiting": stuck,
+            "status": "healthy" if health["success_rate"] > 90 and len(stalled) == 0 and not stuck else "degraded",
         }
 
         # Write to performance store for Flash tracking

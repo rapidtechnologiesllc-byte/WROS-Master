@@ -45,6 +45,7 @@ import FlashWidget from "../components/FlashWidget";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Outlet } from "react-router-dom";
 import InterviewAlerts from "../components/InterviewAlerts";
+import PageRequestErrors from "../components/PageRequestErrors";
 import { installClickRefresh } from "../utils/softRefresh";
 
 // Constants
@@ -669,6 +670,7 @@ export default function Shell({
             setSelectedCandidateData={setSelectedCandidateData}
             setSelectedJobId={setSelectedJobId}
           />
+          <PageRequestErrors />
           <div className="mt-4">
             <OutlookGate>
               <ScreenErrorBoundary resetKey={location.pathname}>

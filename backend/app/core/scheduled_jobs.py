@@ -98,6 +98,12 @@ _JOBS = (
     ScheduledJob("interview_reminders", "app.services.interview_reminder_job:run",
                  timedelta(minutes=5), timeout_s=120, sends_external=True,
                  backlog_guard="app.services.interview_reminder_job:backlog_guard"),
+    # candidate- and interviewer-facing: every upcoming interview against its Teams event and invitation (#676) --
+    # a missing or wrong-time meeting, a cancelled interview's live invite, a missing invitation are repaired by
+    # queueing the same idempotent tasks the screens use; what it cannot repair is listed in the run's result
+    ScheduledJob("interview_consistency", "app.services.interview_consistency_service:run",
+                 timedelta(minutes=15), timeout_s=300, sends_external=True,
+                 backlog_guard="app.services.interview_consistency_service:backlog_guard"),
     # candidate- and interviewer-facing: Flash missions (jobs created in the Flash chat) -- bench
     # first, sourcing, interview scheduling as the requester, feedback chasing, until positions are
     # filled by candidates who joined (flash_mission_service); off unless FLASH_MISSIONS_ENABLED

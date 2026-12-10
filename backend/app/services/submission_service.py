@@ -79,7 +79,8 @@ def check_experience_eligibility(candidate: Candidate) -> dict:
         return {
             "is_eligible": False, "status": "INELIGIBLE",
             "error": "EXPERIENCE_INELIGIBLE",
-            "message": "Candidate experience has not been verified yet.",
+            "message": ("The candidate's profile has no total experience yet: enter it in the profile's Experience "
+                        "field so the 5-year rule can be checked."),
         }
     if months >= MIN_EXPERIENCE_MONTHS:
         return {"is_eligible": True, "status": "ELIGIBLE", "experience_months": months}
