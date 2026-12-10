@@ -272,6 +272,24 @@ def test_an_invitation_for_a_moved_interview_is_not_sent(db, world, queued):
     db.flush()
     result, drafts = _send(db, email_id)
     assert result["status"] == "superseded" and drafts == []
+    from app.models.candidate_history import CandidateHistory
+
+    note = db.query(CandidateHistory).filter_by(candidateID=world.candidate.candidateID,
+                                                interview_id=interview.id).one().note
+    assert note.startswith("Interview invitation not emailed: interview")  # #671: the timeline says why
+
+
+def test_a_sent_invitation_is_written_to_the_history(db, world, queued):
+    from app.models.candidate_history import CandidateHistory
+
+    panel = _panel(db, world.candidate)
+    interview = Interview(panel_id=panel.id, candidate_id=world.candidate.candidateID, status="Scheduled",
+                          start_time=datetime(2030, 3, 4, 15, 0), end_time=datetime(2030, 3, 4, 16, 0))
+    db.add(interview)
+    db.flush()
+    _send(db, scheduling.queue_invite(db, interview))
+    entry = db.query(CandidateHistory).filter_by(candidateID=world.candidate.candidateID, interview_id=interview.id).one()
+    assert (entry.event_type, entry.note) == ("Email Sent", f"Interview invitation: emailed to {world.candidate.candidateEmail}.")
 
 
 def test_an_invitation_sent_from_the_screen_stands_for_the_automatic_one(db, world, queued):
