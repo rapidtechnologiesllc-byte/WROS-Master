@@ -115,3 +115,25 @@ def test_an_unscreened_candidate_still_gets_the_call(db, world, monkeypatch):
     monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))
     candidate = _candidate(db, stage="SCREEN", screen_required=True)
     assert autonomy.book_call(db, candidate, world.org_user) is not None
+
+
+def test_a_cancelled_round_does_not_block_the_next_booking(db):
+    """#673 (CEO 2026-12-10): after cancelling a screening, no new meeting could be booked for the candidate."""
+    from datetime import datetime, timedelta
+
+    from app.models.user import Interview
+
+    candidate = _candidate(db)
+    cancelled = _round(db, candidate, "Screening", "SCREEN")
+    start = datetime.utcnow() + timedelta(days=1)
+    db.add(Interview(panel_id=cancelled.id, candidate_id=candidate.candidateID, start_time=start,
+                     end_time=start + timedelta(hours=1), status="Cancelled", cancel_reason="moved"))
+    db.flush()
+    enforce_interview_sequencing_gate(db, candidate.candidateID, level="SCREEN")  # a new screening may be booked
+
+    held = _round(db, candidate, "Screening", "SCREEN")
+    db.add(Interview(panel_id=held.id, candidate_id=candidate.candidateID, start_time=start,
+                     end_time=start + timedelta(hours=1), status="Scheduled"))
+    db.flush()
+    with pytest.raises(PriorRoundNotPassed):  # a round that is on still has to pass first
+        enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")
