@@ -991,7 +991,7 @@ def main() -> int:
     if command == "ai-check":
         return ai_check()
     if command == "ai-log-scrub":
-        return ai_log_scrub(apply=reference == "apply")
+        return ai_log_scrub(apply=os.getenv("OPS_REFERENCE", "").strip() == "apply")
     if command == "import-status":
         return import_status()
     if command == "interview-history-repair":
