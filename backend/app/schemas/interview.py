@@ -125,7 +125,7 @@ class InterviewUpdate(BaseModel):
     outlook_event_id: Optional[str] = None
     status: Optional[str] = None
     feedback_status: Optional[str] = None # pending, completed, cancelled
-    reason: Optional[str] = None  # why it was rescheduled: written in the candidate's History
+    reason: Optional[str] = None  # why it was rescheduled or cancelled (required to cancel): written in History
 
 class InterviewResponse(BaseModel):
     """Schema for interview response"""
@@ -172,6 +172,8 @@ class InterviewDetailedResponse(BaseModel):
     suggested_recommendation: Optional[str] = None
     candidate_timezone: Optional[str] = None  # IANA, so the screen shows the candidate's own time too
     mode: Optional[str] = None
+    number: Optional[int] = None  # the candidate's interviews numbered in the order they were booked (#642)
+    cancel_reason: Optional[str] = None
 
 # ============================================
 # Interview Feedback Schemas

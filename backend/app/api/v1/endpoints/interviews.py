@@ -33,6 +33,7 @@ from app.services.interview_feedback_task_service import (
     close_pending_feedback_task,
 )
 from app.core.logging import logger
+from app.models.candidate import Candidate  # module-wide: a branch-local import left it unbound elsewhere
 from app.models.user import average_feedback_score
 from app.schemas.interview import (
     # Panel schemas
@@ -171,7 +172,6 @@ def _check_and_auto_submit_for_hire(interview: Interview, db: Session) -> None:
     verdict = verdict_for_panel(db, panel)
     if verdict.verdict == "FAIL":
         cs.piplineStatus = "Rejected"
-        from app.models.candidate import Candidate
         from app.services.candidate_contact_policy import record_rejection
         record_rejection(db, db.query(Candidate).filter(Candidate.candidateID == candidate_id).first(),
                          f"Interview: {verdict.level} round '{panel.round_name}' verdict No Hire",
@@ -1373,6 +1373,11 @@ def update_interview(
 
     previous_status = interview.status
     previous_start = interview.start_time
+    cancelling = request.status == "Cancelled" and previous_status != "Cancelled"
+    cancel_reason = (request.reason or "").strip()
+    if cancelling and not cancel_reason:
+        # #642: a cancel keeps the interview and says why
+        raise HTTPException(status_code=400, detail="Say why the interview is cancelled")
 
     # Update only provided fields (stored as naive UTC)
     if request.start_time is not None:
@@ -1385,6 +1390,10 @@ def update_interview(
         interview.outlook_event_id = request.outlook_event_id
     if request.status is not None:
         interview.status = request.status
+    if cancelling:
+        interview.cancel_reason = cancel_reason[:2000]
+    elif interview.status == "Scheduled" and previous_status == "Cancelled":
+        interview.cancel_reason = None  # on again
     if previous_status == "No Show" and interview.start_time != previous_start and interview.status == "No Show":
         interview.status, interview.feedback_status = "Scheduled", "Pending"  # a new time: it is on again
     
@@ -1405,6 +1414,16 @@ def update_interview(
     tenant_id = getattr(user, "tenant_id", None)
     if interview.status == "Cancelled" and previous_status != "Cancelled":
         queue_meeting_change(interview, tenant_id, "cancel")  # the candidate keeps no live Teams invite
+        from app.models.candidate_history import CandidateHistory
+
+        panel_row = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()
+        when = interview.start_time.strftime("%Y-%m-%d %H:%M UTC") if interview.start_time else "unscheduled"
+        db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Cancelled",
+                                note=f"{(panel_row.round_name if panel_row else None) or 'Interview'} on {when} "
+                                     f"cancelled. Reason: {interview.cancel_reason or 'not given'}",
+                                performed_by_id=user.UserID, performed_by_name=user.UserName or user.UserEmail,
+                                interview_id=interview.id))
+        db.commit()
     elif interview.start_time != previous_start:
         # an interview whose Teams meeting was lost (the old reschedule cancelled it first) gets a new one
         if not queue_meeting_change(interview, tenant_id, "move"):
@@ -1487,6 +1506,16 @@ def delete_interview(
     was_scheduled, start_time = interview.status == "Scheduled", interview.start_time
     panel_row = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()
     round_name = panel_row.round_name if panel_row else None
+
+    # #642: a removed interview never vanishes from the candidate's history
+    from app.models.candidate_history import CandidateHistory
+
+    when = start_time.strftime("%Y-%m-%d %H:%M UTC") if start_time else "unscheduled"
+    db.add(CandidateHistory(candidateID=candidate_id, event_type="Interview Cancelled",
+                            note=f"{round_name or 'Interview'} on {when} deleted"
+                                 + (f" (it was {interview.status})" if interview.status else "") + ".",
+                            performed_by_id=user.UserID, performed_by_name=user.UserName or user.UserEmail,
+                            interview_id=interview_id))
 
     # Delete all associated feedback
     db.query(InterviewFeedback).filter(InterviewFeedback.interview_id == interview_id).delete()
@@ -1970,7 +1999,8 @@ def get_candidate_interview_history(
     
     # Get all interviews (only rounds for jobs in the caller's business-unit scope)
     interviews = db.query(Interview).filter(Interview.candidate_id == candidate_id,
-                                            _interview_scope(db, user)).all()
+                                            _interview_scope(db, user)).order_by(Interview.id).all()
+    numbers = scheduling.interview_numbers(db, candidate_id)
     
     total_interviews = len(interviews)
     scheduled_interviews = sum(1 for i in interviews if i.status == "Scheduled")
@@ -2011,6 +2041,8 @@ def get_candidate_interview_history(
             status=interview.status,
             feedback_count=feedback_count,
             feedback_status=interview.feedback_status,
+            number=numbers.get(interview.id),
+            cancel_reason=interview.cancel_reason,
             **_log_fields(db, interview.id),
         ))
     

@@ -114,6 +114,7 @@ class CandidateHistoryResponse(BaseModel):
     performed_by_name: Optional[str] = None
     job_id: Optional[str] = None
     interview_id: Optional[int] = None
+    interview_number: Optional[int] = None  # the candidate's interviews counted in booking order (#642)
     offer_letter_id: Optional[int] = None
     event_at: datetime
     created_at: datetime

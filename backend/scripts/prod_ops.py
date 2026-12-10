@@ -704,6 +704,44 @@ def import_status() -> int:
         db.close()
 
 
+def interview_history_repair(apply: bool) -> int:
+    """#642: the old cancel deleted the interview row and wrote nothing, so the history still says 'scheduled'. Each
+    scheduled entry whose interview no longer exists, and that has no cancellation entry, gets one. Dry run unless
+    OPS_REFERENCE=apply."""
+    from app.core.database import SessionLocal
+    from app.models.candidate_history import CandidateHistory
+    from app.models.user import Interview
+
+    db = SessionLocal()
+    try:
+        scheduled = (db.query(CandidateHistory).filter(CandidateHistory.event_type == "Interview Scheduled",
+                                                       CandidateHistory.interview_id.isnot(None))
+                     .order_by(CandidateHistory.event_at).all())
+        existing = {i for (i,) in db.query(Interview.id).filter(
+            Interview.id.in_({h.interview_id for h in scheduled}))} if scheduled else set()
+        noted = {i for (i,) in db.query(CandidateHistory.interview_id).filter(
+            CandidateHistory.event_type == "Interview Cancelled", CandidateHistory.interview_id.isnot(None))}
+        done = set()
+        for h in scheduled:
+            if h.interview_id in existing or h.interview_id in noted or h.interview_id in done:
+                continue
+            done.add(h.interview_id)
+            say(f"{h.candidateID}: interview {h.interview_id} ({(h.note or '')[:70]!r}) was deleted; "
+                f"{'cancellation written' if apply else 'would write the cancellation'}")
+            if apply:
+                db.add(CandidateHistory(
+                    candidateID=h.candidateID, event_type="Interview Cancelled", interview_id=h.interview_id,
+                    performed_by_name="System (repair)",
+                    note="Cancelled. The interview record was removed when it was cancelled (before 2026-12-10), "
+                         "and no reason was recorded."))
+        if apply:
+            db.commit()
+        say(f"{len(done)} deleted interviews {'repaired' if apply else 'found (dry run; OPS_REFERENCE=apply writes)'}")
+        return 0
+    finally:
+        db.close()
+
+
 def interview_repair(candidate_id: str) -> int:
     from datetime import datetime
 
@@ -873,6 +911,8 @@ def main() -> int:
         return load_stats()
     if command == "import-status":
         return import_status()
+    if command == "interview-history-repair":
+        return interview_history_repair(os.getenv("OPS_REFERENCE", "").strip() == "apply")
     if command == "open-issues":
         return open_issues()
     if command == "issue-note":

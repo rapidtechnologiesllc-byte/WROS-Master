@@ -27,7 +27,6 @@ import {
   getPanelMembers,
   updateInterview,
   resendInterviewInvite,
-  deleteInterview,
   getInterviewById,
   getMyInterviews,
   getFlashAnalysisForInterview,
@@ -39,9 +38,6 @@ import {
 import { useSoftRefresh } from "../../utils/softRefresh";
 import { listAccountManagerOptions } from "../../services/api/clients";
 import { getCandidateApplications } from "../../services/api/jobs";
-import {
-  deleteInterviewMail,
-} from "../../services/api/email";
 
 const SKIP_REASON_PREFIX = "[NOT_ATTENDED]";
 
@@ -139,6 +135,7 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
 
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [selectedInterviewForCancel, setSelectedInterviewForCancel] = useState(null);
+  const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [cancelNotice, setCancelNotice] = useState("");
   const [cancelNoticeType, setCancelNoticeType] = useState("success");
@@ -630,6 +627,7 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
     if (cancelling) return;
     setShowCancelModal(false);
     setSelectedInterviewForCancel(null);
+    setCancelReason("");
     setCancelNotice("");
     setCancelNoticeType("success");
   };
@@ -643,10 +641,16 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       setCancelling(true);
       setCancelNotice("");
       setCancelNoticeType("success");
-      const deleteMail = await deleteInterviewMail(selectedInterviewForCancel.id, rescheduleForm?.reason);
-      if (deleteMail?.status === "success") {
-        await deleteInterview(selectedInterviewForCancel.id);
+      // #642: a cancel keeps the interview (status Cancelled, with its reason); the backend cancels the Teams
+      // meeting, writes the history and tells the candidate and the team
+      const reason = cancelReason.trim();
+      if (!reason) {
+        setCancelNotice("Say why the interview is cancelled");
+        setCancelNoticeType("error");
+        setCancelling(false);
+        return;
       }
+      await updateInterview(selectedInterviewForCancel.id, { status: "Cancelled", reason });
       await fetchData();
       setActionSuccess("Interview cancelled successfully");
       setCancelNoticeType("success");
@@ -654,7 +658,8 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
       closeCancelModal();
     } catch (err) {
       console.error("Failed to cancel interview", err);
-      setActionError("Failed to cancel interview");
+      setCancelNotice(`Not cancelled: ${err?.message || "the server did not answer"}`);
+      setCancelNoticeType("error");
       setCancelling(false);
     }
   };
@@ -921,6 +926,8 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
           notice={cancelNotice}
           noticeType={cancelNoticeType}
           loading={cancelling}
+          reason={cancelReason}
+          onReasonChange={setCancelReason}
           onClose={closeCancelModal}
           onConfirm={handleCancelInterview}
         />
@@ -1073,9 +1080,11 @@ function InterviewRoundCard({
   };
 
   const derivedStatus =
-    feedbackProgress.total > 0 && feedbackProgress.done >= feedbackProgress.total
-      ? "Completed"
-      : interview?.status || "Scheduled";
+    interview?.status === "Cancelled"
+      ? "Cancelled"
+      : feedbackProgress.total > 0 && feedbackProgress.done >= feedbackProgress.total
+        ? "Completed"
+        : interview?.status || "Scheduled";
 
   const currentUserAlreadyDone =
     Boolean(myPanelInterview?.feedback_submitted) ||
@@ -1088,9 +1097,16 @@ function InterviewRoundCard({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="text-base font-semibold text-gray-900">{roundName}</div>
+            <div className="text-base font-semibold text-gray-900">
+              {interview?.number ? `Interview ${interview.number} · ` : ""}{roundName}
+            </div>
             <StatusBadge status={derivedStatus} />
           </div>
+          {interview?.status === "Cancelled" ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              Cancelled. Reason: {interview?.cancel_reason || "not recorded"}
+            </div>
+          ) : null}
           <div className="grid gap-1 text-sm text-gray-600 sm:grid-cols-2">
             <div><span className="font-medium text-gray-800">Date:</span> {dateLabel}</div>
             <div><span className="font-medium text-gray-800">Time:</span> {startLabel} - {endLabel}</div>
@@ -1448,14 +1464,14 @@ function RescheduleModal({ interview, form, errors, notice, noticeType, loading,
   );
 }
 
-function CancelInterviewModal({ interview, notice, noticeType, loading, onClose, onConfirm }) {
+function CancelInterviewModal({ interview, notice, noticeType, loading, reason, onReasonChange, onClose, onConfirm }) {
   return (
     <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center px-4 py-6">
       <div className="w-full max-w-lg rounded-3xl border border-gray-200 bg-white shadow-2xl overflow-hidden">
         <div className="border-b px-6 py-5 flex items-start justify-between">
           <div>
             <h3 className="text-xl font-semibold text-gray-900">Cancel Interview</h3>
-            <p className="mt-1 text-sm text-gray-500">This will remove the interview from the current interview flow.</p>
+            <p className="mt-1 text-sm text-gray-500">The interview stays on record as Cancelled, with your reason; the Teams meeting is cancelled and the candidate is told.</p>
           </div>
           <button type="button" onClick={onClose} disabled={loading} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
         </div>
@@ -1472,10 +1488,21 @@ function CancelInterviewModal({ interview, notice, noticeType, loading, onClose,
               <DetailRow label="Time" value={`${formatTime(interview?.start_time)} - ${formatTime(interview?.end_time)}`} />
             </div>
           </div>
+          <label className="block text-sm font-medium text-gray-700">
+            Reason for cancelling <span className="text-red-600">*</span>
+            <textarea
+              value={reason}
+              onChange={(e) => onReasonChange(e.target.value)}
+              rows={3}
+              maxLength={2000}
+              placeholder="e.g. Booked by mistake; candidate withdrew; panel unavailable"
+              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:border-red-300 focus:outline-none"
+            />
+          </label>
         </div>
         <div className="border-t bg-white px-6 py-4 flex justify-end gap-3">
           <button type="button" onClick={onClose} disabled={loading} className="inline-flex items-center rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50">Close</button>
-          <button type="button" onClick={onConfirm} disabled={loading} className="inline-flex items-center rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-60">
+          <button type="button" onClick={onConfirm} disabled={loading || !reason.trim()} className="inline-flex items-center rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-60">
             {loading ? "Cancelling..." : "Confirm Cancel"}
           </button>
         </div>

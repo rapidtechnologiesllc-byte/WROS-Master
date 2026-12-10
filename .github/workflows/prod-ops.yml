@@ -19,7 +19,7 @@ on:
       command:
         description: "Operation"
         type: choice
-        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit, thunder-why, open-issues, issue-note, interview-repair, load-stats, issue-fixed, import-status]
+        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit, thunder-why, open-issues, issue-note, interview-repair, load-stats, issue-fixed, import-status, interview-history-repair]
         default: enroll-dry-run
       limit:
         description: "enroll: maximum candidates to enrol"
