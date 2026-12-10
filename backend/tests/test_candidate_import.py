@@ -128,3 +128,64 @@ def test_a_cancelled_import_stops(db, test_tenant):
     imports.run(job.id, session_factory=lambda: db)
     db.refresh(job)
     assert job.imported == 0 and job.status == "CANCELLED"
+
+
+def _job(db, tenant_id, rows):
+    job = CandidateImportJob(id=str(uuid.uuid4()), tenant_id=tenant_id, file_name="report.xlsx",
+                             file_blob=gzip.compress(_xlsx(rows)), status="QUEUED", next_row=0, imported=0,
+                             duplicates=0, errors_count=0, error_rows=[], candidate_ids=[])
+    db.add(job)
+    db.commit()
+    return job
+
+
+def test_a_second_runner_of_the_same_import_stops_while_the_first_holds_it(db, test_tenant):
+    """#641: with 3 server processes, two ran the same import; one added each row, the other counted it a duplicate."""
+    tag = uuid.uuid4().hex[:8]
+    job = _job(db, test_tenant.id, [_row("Ana Rao", f"ana.{tag}@gmail.com")])
+    db.close = lambda: None
+    first = imports._own(db, job.id)
+    assert first not in (None, False)
+    try:
+        imports.run(job.id, session_factory=lambda: db)  # another process's runner
+        db.refresh(job)
+        assert (job.status, job.next_row, job.imported) == ("QUEUED", 0, 0)
+    finally:
+        imports._release(first, job.id)
+    imports.run(job.id, session_factory=lambda: db)  # the lock is free again (a dead process frees it too)
+    db.refresh(job)
+    assert (job.status, job.imported, job.duplicates) == ("COMPLETED", 1, 0)
+    again = imports._own(db, job.id)  # and the runner gave it back: not left on a pooled connection
+    assert again not in (None, False)
+    imports._release(again, job.id)
+
+
+def test_a_fresh_import_is_not_taken_for_stalled(db, test_tenant, monkeypatch):
+    launched = []
+    monkeypatch.setattr(imports, "launch", lambda job_id, session_factory=None: launched.append(job_id))
+    job = imports.start(db, "report.xlsx", _xlsx([_row("Ana Rao", f"a.{uuid.uuid4().hex[:8]}@gmail.com")]),
+                        None, test_tenant.id)
+    assert launched == [job.id] and job.heartbeat_at is not None
+    imports.resume_stalled(db, test_tenant.id)  # a status read answered by another server process
+    assert launched == [job.id]
+    imports.cancel(db, job)
+
+
+def test_a_row_added_by_someone_else_mid_insert_is_a_duplicate_not_an_error(db, test_tenant, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    tag = uuid.uuid4().hex[:8]
+    job = _job(db, test_tenant.id, [_row("Ana Rao", f"ana.{tag}@gmail.com"), _row("Ana Rao", f"ana.{tag}@gmail.com")])
+    db.close = lambda: None
+    real, calls = imports._one, []
+
+    def racing(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:  # the duplicate check passed, then the insert met the unique email index
+            raise IntegrityError("INSERT", {}, Exception("duplicate key value violates unique constraint"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(imports, "_one", racing)
+    imports.run(job.id, session_factory=lambda: db)
+    db.refresh(job)
+    assert (job.status, job.imported, job.duplicates, job.errors_count) == ("COMPLETED", 1, 1, 0)
