@@ -16,6 +16,26 @@ export const getAllCandidates = async () => {
   return data;
 };
 
+// #650: one page of the candidate list, newest first, searched on the server (every word must match)
+export const getCandidatePage = async ({ page = 1, pageSize = 50, q = "", archived = false } = {}) => {
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), archived: String(archived) });
+  if (q.trim()) params.set("q", q.trim());
+  const { data } = await apiRequest(`/candidates/page?${params.toString()}`, { method: "GET" });
+  if (!data || !Array.isArray(data.candidates)) {
+    throw new Error("Unexpected response: no candidate page.");
+  }
+  return data;
+};
+
+// #650: counts for the dashboards (total, archived, in_pipeline)
+export const getCandidateSummary = async () => {
+  const { data } = await apiRequest("/candidates/summary", { method: "GET" });
+  if (!data || typeof data.in_pipeline !== "number") {
+    throw new Error("Unexpected response: no candidate counts.");
+  }
+  return data;
+};
+
 export const updateCandidateThunderEnabled = async (candidateId, enabled) => {
   const { data } = await apiRequest(`/candidates/${candidateId}/thunder-config`, {
     method: "PATCH",

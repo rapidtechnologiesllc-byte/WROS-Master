@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Check, X } from "lucide-react";
 import { Card, Button, Input, Select } from "../components/ui";
 import { apiRequest } from "../services/api/client";
-import { getAllCandidates } from "../services/api/candidates";
+import CandidatePicker from "../components/CandidatePicker";
 import { listBusinessUnits } from "../services/api/rbac";
 import { listRoleTemplates } from "../services/api/role_templates";
 import { getHrMe } from "../services/api/users";
@@ -13,7 +13,6 @@ import { useSoftRefresh } from "../utils/softRefresh";
 const canPickSupervisor = () => hasPermission("admin-settings", "view");
 
 export default function EmployeeConversionScreen() {
-  const [candidates, setCandidates] = useState([]);
   const [businessUnits, setBusinessUnits] = useState([]);
   const [roles, setRoles] = useState([]);
   // Job Titles (org roles) and the seats the new hire may report to
@@ -46,22 +45,6 @@ export default function EmployeeConversionScreen() {
   const loadInitialData = async () => {
     setLoading(true);
     try {
-      // Load candidates
-      const candidatesRes = await getAllCandidates();
-      const candidatesList = Array.isArray(candidatesRes)
-        ? candidatesRes
-        : candidatesRes?.candidates || [];
-
-      // Filter to only OFFER status candidates who are ready for conversion
-      // (/candidates/all spells the pipeline key "pipline_status")
-      const offerCandidates = candidatesList.filter(
-        (c) =>
-          c.status?.toUpperCase() === "OFFER" ||
-          (c.pipeline_status || c.pipline_status)?.toUpperCase() === "OFFER" ||
-          c.candidate_is_verified
-      );
-      setCandidates(offerCandidates);
-
       // Business units from the same source as Users & Access Control > Business Units
       const bus = await listBusinessUnits();
       setBusinessUnits(bus);
@@ -112,10 +95,7 @@ export default function EmployeeConversionScreen() {
       });
   }, [orgRoleLevel, formData.business_unit_id]);
 
-  const handleCandidateSelect = (candidateId) => {
-    const candidate = candidates.find(
-      (c) => String(c.candidate_id || c.id) === String(candidateId)
-    );
+  const handleCandidateSelect = (candidateId, candidate) => {
     if (candidate) {
       setSelectedCandidate(candidate);
       setFormData((prev) => ({
@@ -273,18 +253,13 @@ export default function EmployeeConversionScreen() {
           {/* Candidate Selection */}
           <div className="border-b pb-6">
             <h2 className="text-lg font-semibold mb-4">1. Select Candidate</h2>
-            <Select
-              label="Candidate"
+            {/* Ready for conversion: an open hiring pipeline from offer to BGV (#650: searched on the server) */}
+            <div className="mb-1 text-xs font-semibold text-gray-700">Candidate (offer made, onboarding or BGV; no employee record yet)</div>
+            <CandidatePicker
               value={formData.candidate_id}
-              onChange={(value) => handleCandidateSelect(value)}
+              onChange={(value, row) => handleCandidateSelect(value, row)}
+              stage="OFFER,ACCEPTED,ONBOARDING,BGV"
               disabled={submitting}
-              options={[
-                { value: "", label: "Select a candidate" },
-                ...candidates.map((c) => ({
-                  value: String(c.candidate_id || c.id),
-                  label: `${c.candidate_name || c.name} (${c.candidate_email || c.email})`,
-                })),
-              ]}
             />
             {selectedCandidate && (
               <div className="mt-4 p-4 bg-blue-50 rounded-lg border border-blue-200">

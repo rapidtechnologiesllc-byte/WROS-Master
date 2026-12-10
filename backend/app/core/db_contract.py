@@ -2152,6 +2152,35 @@ def _apply_schema_migrations(db: Session):
     # a cancelled interview keeps its row and says why (#642)
     _migration_step(db, "interviews.cancel_reason",
                     "ALTER TABLE IF EXISTS app_schema.interviews ADD COLUMN IF NOT EXISTS cancel_reason TEXT NULL")
+    # the candidate list at 38K candidates (#650): status by candidate, newest first per tenant
+    _migration_step(db, "candidate_status.ix_candidate_status_candidate_id",
+                    'CREATE INDEX IF NOT EXISTS ix_candidate_status_candidate_id '
+                    'ON app_schema.candidate_status ("candidateID", id)')
+    _migration_step(db, "candidate_forms.candidateID index",
+                    'CREATE INDEX IF NOT EXISTS "ix_app_schema_candidate_forms_candidateID" '
+                    'ON app_schema.candidate_forms ("candidateID")')
+    _migration_step(db, "candidate_education_forms.candidateID index",
+                    'CREATE INDEX IF NOT EXISTS "ix_app_schema_candidate_education_forms_candidateID" '
+                    'ON app_schema.candidate_education_forms ("candidateID")')
+    _migration_step(db, "candidate_experience_forms.candidateID index",
+                    'CREATE INDEX IF NOT EXISTS "ix_app_schema_candidate_experience_forms_candidateID" '
+                    'ON app_schema.candidate_experience_forms ("candidateID")')
+    _migration_step(db, "candidate_aadhar_forms.candidateID index",
+                    'CREATE INDEX IF NOT EXISTS "ix_app_schema_candidate_aadhar_forms_candidateID" '
+                    'ON app_schema.candidate_aadhar_forms ("candidateID")')
+    _migration_step(db, "candidate_pan_forms.candidateID index",
+                    'CREATE INDEX IF NOT EXISTS "ix_app_schema_candidate_pan_forms_candidateID" '
+                    'ON app_schema.candidate_pan_forms ("candidateID")')
+    _migration_step(db, "candidates.ix_candidates_email_lower",
+                    'CREATE INDEX IF NOT EXISTS ix_candidates_email_lower ON app_schema.candidates (lower("candidateEmail"))')
+    _migration_step(db, "candidates.ix_candidates_secondary_email_lower",
+                    'CREATE INDEX IF NOT EXISTS ix_candidates_secondary_email_lower '
+                    'ON app_schema.candidates (lower("candidateSecondaryEmail"))')
+    _migration_step(db, "candidates.ix_candidates_mobile",
+                    'CREATE INDEX IF NOT EXISTS ix_candidates_mobile ON app_schema.candidates ("candidateMobile")')
+    _migration_step(db, "candidates.ix_candidates_tenant_created",
+                    'CREATE INDEX IF NOT EXISTS ix_candidates_tenant_created '
+                    'ON app_schema.candidates (tenant_id, "candidateCreatedAt")')
     # who wrote each Thunder email, the AI or the approved template (#629)
     _migration_step(db, "thunder_email_messages.composed_by",
                     "ALTER TABLE IF EXISTS app_schema.thunder_email_messages ADD COLUMN IF NOT EXISTS composed_by VARCHAR(16) NULL")

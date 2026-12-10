@@ -1,7 +1,6 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { getAllInterviews } from "../services/api/interviews";
 import {
-  getAllCandidates,
   getCandidateById,
   updateCandidate,
 } from "../services/api/candidates";
@@ -13,7 +12,6 @@ import {
 } from "../services/api/jobs";
 import { getAllOffers } from "../services/api/offerLetters";
 import { getUserDirectory } from "../services/api/users";
-import { getAllCandidateStatuses } from "../services/api/candidateStatus";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
@@ -94,7 +92,7 @@ const DocumentUploadScreen = lazy(() => import("../screens/DocumentUploadScreen"
 
 // Wrapper component that renders the appropriate dashboard based on user permissions
 // RBAC-driven: Uses permissions from role templates, not hardcoded job titles
-const DashboardRouter = ({ candidates, jobs, interviews, offers }) => {
+const DashboardRouter = ({ jobs, interviews, offers }) => {
   // Home dashboard by position, decided server-side (authority.home_dashboard): CEO level ->
   // CEO, C-level finance -> CFO, partner level -> Partner, BU head level -> BU Head. Holding a
   // dashboard's permission (as an admin role does) never makes it home.
@@ -121,7 +119,6 @@ const DashboardRouter = ({ candidates, jobs, interviews, offers }) => {
   if (home === "recruitment") {
     return (
       <Dashboard
-        candidates={candidates}
         jobs={jobs}
         interviews={interviews}
         offers={offers}
@@ -172,20 +169,6 @@ const mapCandidateFromApi = (c) => {
     assigned_recruiter_id: c.assigned_recruiter_id || "",
     assigned_recruiter_name: c.assigned_recruiter_name || "",
   };
-};
-
-const mergeCandidateStatuses = (candidates, statusRes) => {
-  const rows = statusRes?.candidates || [];
-  const byId = new Map(rows.map((r) => [r.candidate_id, r]));
-  return candidates.map((c) => {
-    const s = byId.get(c.id);
-    if (!s) return c;
-    return {
-      ...c,
-      pipelineStatus: s.pipeline_status || c.pipelineStatus || "",
-      accountStatus: s.status || c.accountStatus || "",
-    };
-  });
 };
 
 export const mapJobFromApi = (j, users = []) => {
@@ -243,19 +226,6 @@ export const mapJobFromApi = (j, users = []) => {
 // Candidate pipeline statuses are an optional enrichment of the candidate list:
 // on failure the list still renders with its own status fields, and the error
 // is logged rather than swallowed.
-const loadCandidateStatusesOptional = async () => {
-  try {
-    return await getAllCandidateStatuses();
-  } catch (err) {
-    console.error("[AppRoutes] Failed to load candidate statuses:", err);
-    return null;
-  }
-};
-
-// NOTE: normalizeRole() REMOVED - role checking is now entirely permission-based
-// Role names from role templates are not hardcoded in frontend
-// Instead, check user's permissions (which come from role template assignments)
-
 const logout = () => {
   localStorage.removeItem("hrms_token");
   localStorage.removeItem("hrms_role");
@@ -423,7 +393,6 @@ function AuthenticatedApp() {
     if (needs) setDataWanted(true);
   }, [location.pathname]);
 
-  const [candidates, setCandidates] = useState([]);
 
   const [jobs, setJobs] = useState([]);
   const [interviews, setInterviews] = useState([]);
@@ -457,36 +426,18 @@ function AuthenticatedApp() {
     }));
   }, []);
 
-  const refreshCandidates = useCallback(async () => {
-    try {
-      const [res, statusRes] = await Promise.all([
-        getAllCandidates(),
-        loadCandidateStatusesOptional(),
-      ]);
-      let mapped = (res?.candidates || []).map(mapCandidateFromApi);
-      if (statusRes) {
-        mapped = mergeCandidateStatuses(mapped, statusRes);
-      }
-      setCandidates(mapped);
-    } catch (err) {
-      notify("Candidates", err.message || "Failed to refresh candidates.");
-    }
-  }, [notify]);
-
   useEffect(() => {
     if (!dataWanted) return undefined;
     let isMounted = true;
     const loadData = async () => {
       try {
+        // #650: candidates are no longer loaded here (38K of them); each screen pages or counts on the server
         const [
-          candidateRes,
           jobRes,
           interviewRes,
           offersRes,
           usersRes,
-          statusRes,
         ] = await Promise.all([
-          getAllCandidates(),
           getAllJobs(),
           getAllInterviews(),
           getAllOffers(),
@@ -499,22 +450,11 @@ function AuthenticatedApp() {
                 return [];
               })
             : Promise.resolve([]),
-          loadCandidateStatusesOptional(),
         ]);
         if (!isMounted) return;
 
         setOffers(offersRes?.offers || []);
         setUsers(usersRes || []);
-
-        let mappedCandidates = (candidateRes?.candidates || []).map(
-          mapCandidateFromApi,
-        );
-        if (statusRes) {
-          mappedCandidates = mergeCandidateStatuses(
-            mappedCandidates,
-            statusRes,
-          );
-        }
 
         // Deduplicate jobs by ID to prevent duplicate display
         const jobMap = {};
@@ -526,7 +466,6 @@ function AuthenticatedApp() {
 
         const mappedInterviews = mapInterviews(interviewRes);
 
-        setCandidates(mappedCandidates);
         setJobs(mappedJobs);
         setInterviews(mappedInterviews);
       } catch (err) {
@@ -580,7 +519,6 @@ function AuthenticatedApp() {
             element={
               <DashboardRouter
                 jobTitle={storedJobTitle}
-                candidates={candidates}
                 jobs={jobs}
                 interviews={interviews}
                 offers={offers}
@@ -594,7 +532,7 @@ function AuthenticatedApp() {
             element={
               <TabbedScreen title="Recruitment Dashboard" showTitle={false} tabs={[
                 { key: "overview", label: "Overview", resource: "candidates",
-                  render: () => <Dashboard candidates={candidates} jobs={jobs} interviews={interviews} offers={offers} /> },
+                  render: () => <Dashboard jobs={jobs} interviews={interviews} offers={offers} /> },
                 { key: "hiring", label: "Hiring Analytics", resource: "candidates", render: () => <HiringAnalyticsScreen /> },
                 ...RECRUITER_WATCH_TABS,
               ]} />
@@ -695,9 +633,7 @@ function AuthenticatedApp() {
                     <SLABreachBanner />
                     <ConversationSearchBar />
                     <CandidateSearch
-                      candidates={candidates}
                       jobs={jobs}
-                      onRefreshCandidates={refreshCandidates}
                       onCreateCandidate={() => navigate("/candidates/create")}
                     />
                   </>
@@ -712,18 +648,7 @@ function AuthenticatedApp() {
             path="candidates/create"
             element={
               <CandidateCreate
-                onSave={async (c) => {
-                  try {
-                    const fullCandidate = await fetchCandidateById(c.id);
-                    setCandidates((prev) => [fullCandidate, ...prev]);
-                    navigate(`/candidates/${fullCandidate.id}`);
-                  } catch (err) {
-                    console.error("Failed to fetch candidate after creation, adding minimal data:", err);
-                    // Add the candidate with minimal data if full fetch fails
-                    setCandidates((prev) => [c, ...prev]);
-                    navigate(`/candidates/${c.id}`);
-                  }
-                }}
+                onSave={(c) => navigate(`/candidates/${c.id}`)}
               />
             }
           />
@@ -732,7 +657,6 @@ function AuthenticatedApp() {
             path="candidates/:candidateId"
             element={
               <CandidateDetailsWrapper
-                refreshCandidates={refreshCandidates}
                 fetchCandidateById={fetchCandidateById}
                 updateCandidate={updateCandidate}
               />
@@ -829,7 +753,6 @@ function AuthenticatedApp() {
             element={
               <JobWorkspaceWrapper
                 users={users}
-                candidates={candidates}
                 notify={notify}
               />
             }

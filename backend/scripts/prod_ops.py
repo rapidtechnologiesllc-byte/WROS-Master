@@ -567,7 +567,6 @@ def perf_probe() -> int:
     finally:
         db.close()
 
-    base = None
     # the backend listens on 8080 (deploy.yml checks the same /health); port 8000 is another service
     base = "http://127.0.0.1:8080"
     try:
