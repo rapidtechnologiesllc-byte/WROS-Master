@@ -498,15 +498,15 @@ function intentDescription(item) {
   return parts.join(" · ");
 }
 
-// Thunder's own email thread (ThunderEmailMessage): what Thunder sent, what the candidate wrote,
-// and what stopped Thunder.
+// The candidate's email thread: what Thunder sent, what the candidate wrote, what stopped Thunder, and the
+// other emails and calendar invitations they were sent (#657), each labelled.
 function ThunderEmailsCard({ thunder }) {
   const items = thunder.items || [];
   const stopper = items.find((i) => i.id === thunder.stopped_by_item_id);
   return (
     <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="text-base font-semibold text-gray-900">Thunder emails</h4>
+        <h4 className="text-base font-semibold text-gray-900">Emails with the candidate</h4>
         {thunder.stage && <StatusBadge value={thunder.stage} />}
       </div>
       {thunder.stage === "STOPPED" && (
@@ -555,7 +555,9 @@ function ThunderItemRow({ item, isStopper }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-2">
           <span className="text-sm font-medium text-gray-800">
-            {inbound ? "Candidate's email" : `Thunder sent${item.step ? ` (step ${item.step})` : ""}`}
+            {inbound
+              ? "Candidate's email"
+              : item.label || `Thunder sent${item.step ? ` (step ${item.step})` : ""}`}
           </span>
           <span className="text-xs text-gray-400">{formatDateTime(item.at)}</span>
         </div>
@@ -578,7 +580,7 @@ function ThunderItemRow({ item, isStopper }) {
               </button>
             )}
           </div>
-        ) : (
+        ) : item.label ? null : (
           <div className="mt-1 text-xs text-gray-400">
             {inbound ? "The email had no text." : "Email text not stored (sent before Thunder kept a copy)."}
           </div>

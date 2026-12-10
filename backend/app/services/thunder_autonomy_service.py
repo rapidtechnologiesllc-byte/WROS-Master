@@ -64,8 +64,15 @@ def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional
     from app.services.interview_sequencing_service import screening_done
     from app.services.interview_slot_service import next_free_slot
 
+    from app.models.hiring_pipeline import HiringPipeline
+
     if screening_done(db, candidate.candidateID):
         logger.info(f"[ThunderAutonomy] {candidate.candidateID} is already screened: no screening call booked")
+        return None
+    past = [p.stage for p in db.query(HiringPipeline).filter(HiringPipeline.candidate_id == candidate.candidateID).all()
+            if p.stage != "SCREEN"]
+    if past:  # past screening or closed (rejected / withdrawn): never a first get-to-know-you call (#657)
+        logger.info(f"[ThunderAutonomy] {candidate.candidateID} is at {past[0]}: no screening call booked")
         return None
     now = now or datetime.utcnow()
     try:
@@ -106,7 +113,9 @@ def act_on_reply(db: Session, candidate: Candidate, intent: str, words: str, tas
             interview = book_call(db, candidate, recruiter)
             if interview is not None:
                 done = "call booked"
-                when = f"{interview.start_time:%A %d %B at %H:%M} UTC"
+                from app.services.interview_wording import local_time
+
+                when = local_time(candidate, interview.start_time)  # their own time zone, named (#657)
                 draft.body_html = _paragraphs_html(
                     f"Great to hear you are interested. I have put a short call in for {when}: the invite is on its way. "
                     "If that does not suit, reply with a time that does.", candidate, recruiter.UserName or settings.OUTREACH_SENDER_NAME, db)

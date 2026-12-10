@@ -53,14 +53,16 @@ class PriorRoundNotPassed(Exception):
     been recorded as passed -- a new round cannot be scheduled yet."""
 
 def screening_done(db: Session, candidate_id: str, job_id: Optional[str] = None) -> bool:
-    """The hiring pipeline already counts the candidate as screened: screening passed or skipped, or not
-    required (Thunder engaged them). The pipeline is the one record of that (hiring_pipeline_service)."""
+    """The hiring pipeline already counts the candidate as screened: screening passed or skipped, not required
+    (Thunder engaged them), or a later round is on record (#657: a candidate at offer through L1/L2 with no screen
+    decision was booked a screening call). The pipeline is the one record of that (hiring_pipeline_service)."""
     from app.models.hiring_pipeline import HiringPipeline
+    from app.services.hiring_pipeline_service import is_screened
 
     query = db.query(HiringPipeline).filter(HiringPipeline.candidate_id == candidate_id)
     if job_id:
         query = query.filter(HiringPipeline.job_id == job_id)
-    return any(not p.screen_required or p.screen_decision in ("PASS", "SKIP") for p in query.all())
+    return any(is_screened(db, p) for p in query.all())
 
 
 def _round_has_passed(db: Session, panel: InterviewPanel) -> bool:
