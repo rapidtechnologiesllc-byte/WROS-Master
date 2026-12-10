@@ -521,7 +521,14 @@ def thunder_why(candidate_id: str) -> int:
         for q in items:
             say(f"  {q.created_at} {q.type} {q.status} retries {q.retry_count} scheduled {q.scheduled_for or '-'} "
                 f"retry at {q.next_retry_at or '-'} last tried {q.last_attempted_at or '-'} "
-                f"error: {(q.error or '-')[:300]}")
+                f"error: {(q.error or '-')[:300]} result: {str(q.result or '-')[:200]}")
+        from app.models.pipeline_email import PipelineEmail
+
+        sent = (db.query(PipelineEmail).filter(PipelineEmail.candidate_id == candidate_id)
+                .order_by(PipelineEmail.created_at).all())
+        say(f"pipeline emails: {len(sent)}")
+        for e in sent:
+            say(f"  {e.created_at} {e.kind} ref {e.ref} draft {'yes' if e.graph_id else 'no'} sent {e.sent_at or 'NOT SENT'}")
         return 0
     finally:
         db.close()
