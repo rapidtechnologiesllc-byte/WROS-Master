@@ -672,6 +672,38 @@ def issue_fixed(reference: str, note: str) -> int:
         db.close()
 
 
+def import_status() -> int:
+    """#641: the last bulk imports as stored, against the candidates actually created (counters can be wrong)."""
+    from sqlalchemy import func
+
+    from app.core.database import SessionLocal
+    from app.models.candidate import Candidate
+    from app.models.candidate_history import CandidateHistory
+    from app.models.candidate_import import CandidateImportJob
+
+    db = SessionLocal()
+    try:
+        for job in db.query(CandidateImportJob).order_by(CandidateImportJob.created_at.desc()).limit(5).all():
+            say(f"import {job.id[:8]} {job.status} rows {job.next_row}/{job.total_rows} counted: {job.imported} new, "
+                f"{job.duplicates} duplicates, {job.errors_count} errors; created {job.created_at} "
+                f"heartbeat {job.heartbeat_at} finished {job.finished_at} file kept {job.file_blob is not None}")
+            created = db.query(func.count(Candidate.candidateID)).filter(
+                Candidate.recruitment_source == "bulk_import", Candidate.tenant_id == job.tenant_id,
+                Candidate.candidateCreatedAt >= job.created_at,
+                Candidate.candidateCreatedAt <= (job.finished_at or datetime.utcnow())).scalar()
+            noted = db.query(func.count(CandidateHistory.id)).filter(
+                CandidateHistory.note.like(f"Imported from {job.file_name}%"),
+                CandidateHistory.event_at >= job.created_at).scalar()
+            say(f"  actually created in its window: {created} candidates; import notes written: {noted}")
+            for row in (job.error_rows or [])[:3]:
+                say(f"  error row {row.get('row')}: {str(row.get('reason'))[:120]}")
+        say(f"bulk_import candidates in total: "
+            f"{db.query(func.count(Candidate.candidateID)).filter(Candidate.recruitment_source == 'bulk_import').scalar()}")
+        return 0
+    finally:
+        db.close()
+
+
 def interview_repair(candidate_id: str) -> int:
     from datetime import datetime
 
@@ -839,6 +871,8 @@ def main() -> int:
         return issue_fixed(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
     if command == "load-stats":
         return load_stats()
+    if command == "import-status":
+        return import_status()
     if command == "open-issues":
         return open_issues()
     if command == "issue-note":
