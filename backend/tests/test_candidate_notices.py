@@ -168,3 +168,21 @@ def test_deleting_a_scheduled_interview_tells_the_candidate_and_a_failed_queue_n
     finally:
         api.close()
     assert db.get(Interview, second.id) is None
+
+
+def test_a_cancellation_is_not_sent_once_the_candidate_is_booked_again(db):
+    """Prabhu, 10 Dec: his interview was cancelled outside his send window, then he was re-booked as a new
+    interview. The held "cancelled" email must not arrive after the new invite."""
+    c = candidate(db)
+    row = interview(db, c)
+    with patch(ENQUEUE, return_value=True):
+        email = db.get(PipelineEmail, notices.queue_interview_cancelled(db, c.candidateID, row.id, row.start_time, "Tech"))
+    panel = InterviewPanel(candidate_id=c.candidateID, round_name="Screening")
+    db.add(panel)
+    db.flush()
+    start = dt.datetime.utcnow() + dt.timedelta(days=9)
+    db.add(Interview(panel_id=panel.id, candidate_id=c.candidateID, start_time=start,
+                     end_time=start + dt.timedelta(hours=1), status="Scheduled"))
+    db.commit()
+    with pytest.raises(notices.NotSent, match="another interview booked"):
+        notices.render(db, c, email, "BlitzenX", now=MONDAY_1030_IST)

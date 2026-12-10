@@ -297,3 +297,30 @@ def test_unknown_experience_says_what_to_fill_in():
     from app.services.submission_service import check_experience_eligibility
 
     assert "Experience field" in check_experience_eligibility(SimpleNamespace(total_experience_months=None))["message"]
+
+
+def test_total_years_count_overlapping_roles_once():
+    from app.services.candidate_service import work_history_years
+
+    today = date(2026, 12, 10)
+    roles = [(date(2015, 10, 1), date(2020, 7, 1)), (date(2020, 7, 1), date(2022, 5, 1)),
+             (date(2022, 5, 1), date(2025, 5, 1)), (date(2022, 8, 1), date(2025, 5, 1)),  # concurrent roles
+             (date(2025, 5, 1), None), (None, None)]
+    assert work_history_years(roles, today) == 11.2
+    assert work_history_years([(None, None)], today) is None
+
+
+def test_an_empty_profile_experience_follows_the_work_history_and_a_typed_one_stays(db, w):
+    """Emmanuel, 10 Dec: about 11 years of roles on the profile but Experience '—', so the 5-year rule saw nothing."""
+    from app.core.db_contract import _initialize_experience_from_work_history  # noqa: F401  (startup backfill exists)
+
+    empty = _candidate(db, candidateExperience=None)
+    typed = _candidate(db, candidateExperience="6 years")
+    for c in (empty, typed):
+        db.add(CandidateExperienceForm(candidateID=c.candidateID, company_name="Acme", job_title="Underwriter",
+                                       start_date=date(2014, 1, 1), end_date=date(2024, 1, 1)))
+    db.commit()
+    db.refresh(empty)
+    db.refresh(typed)
+    assert empty.candidateExperience == "10 years" and empty.total_experience_months == 120
+    assert typed.candidateExperience == "6 years" and typed.total_experience_months == 72
