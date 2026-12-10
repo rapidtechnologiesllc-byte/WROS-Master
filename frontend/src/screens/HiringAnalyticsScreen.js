@@ -2,7 +2,8 @@
 // recruiter's candidates, and open positions against people who joined. Every number is read from the
 // hiring pipeline's stages, so it agrees with the candidate pages; the reader sees their own scope.
 import { useCallback, useEffect, useState } from "react";
-import { BarChart3, RefreshCw } from "lucide-react";
+import { BarChart3, RefreshCw, Trophy } from "lucide-react";
+import { periodShortcuts } from "../utils/periods";
 import { Card, Button, Input } from "../components/ui";
 import { getHiringAnalytics } from "../services/api/thunderAnalytics";
 
@@ -67,6 +68,41 @@ function FunnelTable({ firstColumn, rows, empty }) {
   );
 }
 
+function InterviewerTable({ rows }) {
+  if (!rows.length) {
+    return <div className="text-sm text-gray-600 dark:text-gray-300">No interviews were held in this period.</div>;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b text-xs font-semibold text-gray-500 dark:text-gray-400">
+            <th className="py-2 pr-3">Rank</th>
+            <th className="px-3 py-2">Panel member</th>
+            <th className="px-3 py-2 text-right">Interviews taken (points)</th>
+            <th className="py-2 pl-3 text-right">Did not attend</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.user_id}
+              className={`border-b last:border-0 ${row.rank === 1 && row.points > 0 ? "bg-amber-50 dark:bg-amber-900/20" : ""}`}
+            >
+              <td className="py-2 pr-3 font-semibold text-gray-900 dark:text-gray-100">
+                {row.rank === 1 && row.points > 0 ? "🏆 1" : row.rank}
+              </td>
+              <td className="px-3 py-2 text-gray-800 dark:text-gray-200">{row.name}</td>
+              <td className="px-3 py-2 text-right font-semibold text-gray-900 dark:text-gray-100">{row.points}</td>
+              <td className="py-2 pl-3 text-right text-gray-600 dark:text-gray-300">{row.not_attended}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function HiringAnalyticsScreen() {
   const [dateFrom, setDateFrom] = useState(isoDaysAgo(90));
   const [dateTo, setDateTo] = useState(isoDaysAgo(0));
@@ -97,7 +133,7 @@ export default function HiringAnalyticsScreen() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-44">
-          <Input label="Candidates added from" type="date" value={dateFrom} onChange={setDateFrom} />
+          <Input label="From" type="date" value={dateFrom} onChange={setDateFrom} />
         </div>
         <div className="w-44">
           <Input label="to" type="date" value={dateTo} onChange={setDateTo} />
@@ -105,6 +141,22 @@ export default function HiringAnalyticsScreen() {
         <Button variant="primary" disabled={loading || !dateFrom || !dateTo} onClick={() => load(dateFrom, dateTo)}>
           <RefreshCw className="h-4 w-4" /> {loading ? "Loading…" : "Show"}
         </Button>
+        <div className="flex flex-wrap gap-2">
+          {periodShortcuts(new Date()).map((period) => (
+            <Button
+              key={period.label}
+              variant="secondary"
+              disabled={loading}
+              onClick={() => {
+                setDateFrom(period.from);
+                setDateTo(period.to);
+                load(period.from, period.to);
+              }}
+            >
+              {period.label}
+            </Button>
+          ))}
+        </div>
       </div>
 
       {error ? (
@@ -134,6 +186,14 @@ export default function HiringAnalyticsScreen() {
             icon={<BarChart3 className="h-4 w-4" />}
           >
             <FunnelTable firstColumn="Source" rows={report.sources} empty="No candidates were added in this period." />
+          </Card>
+
+          <Card
+            title="Interviews by panel member"
+            subtitle="A point for every interview taken in the period: held (not cancelled or a no-show), with the panel member's feedback"
+            icon={<Trophy className="h-4 w-4" />}
+          >
+            <InterviewerTable rows={report.interviewers || []} />
           </Card>
 
           <Card title="Recruiters" subtitle="The same candidates by their recruiter">
