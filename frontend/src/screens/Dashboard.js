@@ -7,6 +7,8 @@ import {
   Search,
   Users,
 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { getCandidateSummary } from "../services/api/candidates";
 import { Button, Card, StatusBadge } from "../components/ui";
 import { useNavigate } from "react-router-dom";
 import LinkedInActivityTable from "../components/LinkedInActivityTable";
@@ -29,7 +31,6 @@ function StatCard({ title, value, icon, onClick }) {
 }
 
 export default function Dashboard({
-  candidates,
   jobs,
   interviews,
   offers = [],
@@ -44,14 +45,21 @@ export default function Dashboard({
   const openJobs = jobs.filter(
     (j) => j.status === "Open" || j.status === "Public",
   ).length;
-  const inPipeline = candidates.filter((c) => {
-    const p = (c.pipelineStatus || "").trim();
-    if (p === "Rejected") return false;
-    // Check status from CandidateStatus table (mapped to candidate.status in API response)
-    const s = (c.status || "").trim();
-    if (s === "Inactive") return false;
-    return true;
-  }).length;
+  // In the pipeline: not archived, not rejected; counted on the server (#650)
+  const [inPipeline, setInPipeline] = useState(null);
+  const [countError, setCountError] = useState("");
+  useEffect(() => {
+    let live = true;
+    getCandidateSummary()
+      .then((r) => live && setInPipeline(r.in_pipeline))
+      .catch((err) => {
+        console.error("[Dashboard] candidate count failed:", err);
+        if (live) setCountError(err.message || "could not load");
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   const scheduled = interviews.filter((i) => i.status === "Scheduled").length;
   const pendingOffers = offers.filter(
     (o) => o.offer_status === "Pending",
@@ -61,6 +69,9 @@ export default function Dashboard({
   return (
     <div className="space-y-4">
       <Card title="Dashboard" icon={<LayoutDashboard className="h-4 w-4" />} />
+      {countError && (
+        <p className="text-sm text-rose-700">Candidates in pipeline could not be counted: {countError}</p>
+      )}
 
       <div className="grid gap-4 md:grid-cols-3">
         <StatCard
@@ -71,7 +82,7 @@ export default function Dashboard({
         />
         <StatCard
           title="Candidates in Pipeline"
-          value={String(inPipeline)}
+          value={countError ? "—" : inPipeline === null ? "…" : String(inPipeline)}
           icon={<Users className="h-4 w-4" />}
           onClick={() => navigate("/candidates")}
         />

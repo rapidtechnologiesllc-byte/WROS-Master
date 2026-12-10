@@ -6,7 +6,7 @@ import { AlertTriangle, RefreshCw, CheckCircle } from "lucide-react";
 import { Card, Button, Input } from "../components/ui";
 import cx from "../utils/cx";
 import { getExecutiveDashboard } from "../services/api/revenueTargets";
-import { getAllCandidates } from "../services/api/candidates";
+import { getCandidateSummary } from "../services/api/candidates";
 import { getAllJobs } from "../services/api/jobs";
 import { getCEOFYProgress, getCEOFYSummary, setFYStartMonth, setFYTarget } from "../services/api/agents";
 import FYProgressPanel from "../components/FYProgressPanel";
@@ -186,37 +186,32 @@ function RevenueByBUChart({ buMetrics }) {
   );
 }
 
-function PipelineFunnel({ candidates }) {
-  const stages = {
-    "NEW": { label: "New Leads", color: "bg-blue-100 text-blue-700" },
-    "SHORTLISTED": { label: "Shortlisted", color: "bg-blue-200 text-blue-800" },
-    "INTERVIEW": { label: "In Interview", color: "bg-purple-100 text-purple-700" },
-    "OFFER": { label: "Offer Made", color: "bg-amber-100 text-amber-700" },
-    "HIRED": { label: "Hired", color: "bg-emerald-100 text-emerald-700" },
-  };
-
-  const stageCounts = {};
-  Object.keys(stages).forEach(stage => {
-    stageCounts[stage] = (candidates || []).filter(c => c.status === stage).length;
-  });
-
-  const maxCount = Math.max(...Object.values(stageCounts), 1);
+// Candidates on an open hiring pipeline, by stage, in pipeline order: counted on the server (#650)
+function PipelineFunnel({ summary, error }) {
+  if (error) {
+    return <div className="text-sm text-rose-700">Pipeline counts unavailable: {error}</div>;
+  }
+  const stages = summary?.stages || [];
+  if (!stages.length) {
+    return <div className="text-sm text-gray-500">Loading pipeline...</div>;
+  }
+  const maxCount = Math.max(...stages.map((s) => s.count), 1);
 
   return (
     <div className="space-y-3">
-      {Object.entries(stages).map(([key, stage]) => {
-        const count = stageCounts[key] || 0;
-        const width = (count / maxCount) * 100;
-
+      {stages.map((stage) => {
+        const width = (stage.count / maxCount) * 100;
         return (
-          <div key={key}>
+          <div key={stage.stage}>
             <div className="flex justify-between text-sm mb-1">
               <span className="font-medium text-gray-900">{stage.label}</span>
-              <span className="font-bold">{count}</span>
+              <span className="font-bold">{stage.count}</span>
             </div>
-            <div className={`h-8 rounded ${stage.color} flex items-center justify-center text-xs font-semibold`}
-              style={{ width: `${Math.max(width, 10)}%` }}>
-              {count > 0 && count}
+            <div
+              className="h-8 rounded bg-blue-100 text-blue-800 flex items-center justify-center text-xs font-semibold"
+              style={{ width: `${Math.max(width, 10)}%` }}
+            >
+              {stage.count > 0 && stage.count}
             </div>
           </div>
         );
@@ -313,7 +308,8 @@ export default function CEOUnifiedDashboard() {
   const [fyData, setFyData] = useState(null);
   const [fySummary, setFySummary] = useState(null);
   const [dashboard, setDashboard] = useState(null);
-  const [candidates, setCandidates] = useState([]);
+  const [candidateSummary, setCandidateSummary] = useState(null);
+  const [candidateSummaryError, setCandidateSummaryError] = useState("");
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -343,18 +339,23 @@ export default function CEOUnifiedDashboard() {
     setLoading(true);
     setError("");
     try {
+      setCandidateSummaryError("");
       const [fyProgressData, fySummaryData, executiveData, candidatesData, jobsData] = await Promise.all([
         getCEOFYProgress().catch(() => null),
         getCEOFYSummary().catch(() => null),
         getExecutiveDashboard().catch(() => null),
-        getAllCandidates().catch(() => ({ candidates: [] })),
+        getCandidateSummary().catch((err) => {
+          console.error("[CEOUnifiedDashboard] candidate counts failed:", err);
+          setCandidateSummaryError(err.message || "could not load");
+          return null;
+        }),
         getAllJobs().catch(() => ({ jobs: [] })),
       ]);
 
       setFyData(fyProgressData);
       setFySummary(fySummaryData);
       setDashboard(executiveData);
-      setCandidates(candidatesData?.candidates || []);
+      setCandidateSummary(candidatesData);
       setJobs(jobsData?.jobs || []);
     } catch (err) {
       setError(err.message || "Failed to load dashboard");
@@ -518,7 +519,7 @@ export default function CEOUnifiedDashboard() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Card className="p-6">
                   <h3 className="font-semibold mb-4">CANDIDATE PIPELINE (Funnel)</h3>
-                  <PipelineFunnel candidates={candidates} />
+                  <PipelineFunnel summary={candidateSummary} error={candidateSummaryError} />
                 </Card>
                 <Card className="p-6">
                   <h3 className="font-semibold mb-4 flex items-center gap-2">

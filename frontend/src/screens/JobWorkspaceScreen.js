@@ -45,7 +45,6 @@ const jobFigures = (summary) => [
 
 export default function JobWorkspaceScreen({
   job,
-  candidates = [],
   onAddCandidate,
   onOpenCandidate,
   onFetchCandidateById,
@@ -300,7 +299,7 @@ export default function JobWorkspaceScreen({
       </div>
 
       {activeTab === "Job Details" ? (
-        <JobDetails job={job} candidates={candidates} mode="edit" defaultTab="details" onUpdate={onUpdateJob} />
+        <JobDetails job={job} candidates={normalizedCandidates} mode="edit" defaultTab="details" onUpdate={onUpdateJob} />
       ) : activeTab === "Candidates" ? (
         <JobDetails job={job} candidates={jobCandidates} mode="edit" defaultTab="candidates" onUpdate={onUpdateJob} />
       ) : activeTab === "Search" ? (
@@ -380,7 +379,6 @@ export default function JobWorkspaceScreen({
       {showSubmitJobModal && selectedJobForSubmission && (
         <CandidateAssignJobModal
           selectedJob={selectedJobForSubmission}
-          allCandidates={candidates}
           onAssignSuccess={fetchCandidateJob}
           onClose={() => {
             setShowSubmitJobModal(false);

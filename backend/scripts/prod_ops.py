@@ -522,6 +522,80 @@ def thunder_why(candidate_id: str) -> int:
         db.close()
 
 
+def perf_probe() -> int:
+    """Read-only: what the app loads at login, timed on the live server, and the tables Postgres reads without an
+    index. Calls GETs as an org-level user (the widest scope, as the CEO sees it)."""
+    import json as _json
+    import time as _time
+    import urllib.request
+
+    from sqlalchemy import text
+
+    from app.core.database import SessionLocal
+    from app.core.security import create_access_token
+    from app.models.role_template import RoleTemplate
+    from app.models.user import Users
+
+    db = SessionLocal()
+    try:
+        q = lambda sql: db.execute(text(sql)).fetchall()  # noqa: E731
+        say("== largest tables (rows, sequential scans, rows read by them, index scans)")
+        for row in q("select relname, n_live_tup, seq_scan, seq_tup_read, coalesce(idx_scan, 0) "
+                     "from pg_stat_user_tables order by n_live_tup desc limit 15"):
+            say(f"  {row[0]}: {row[1]} rows; seq scans {row[2]} reading {row[3]} rows; index scans {row[4]}")
+        say("== tables read mostly by full scans (rows read by sequential scans, most first)")
+        for row in q("select relname, seq_scan, seq_tup_read, coalesce(idx_scan, 0), n_live_tup "
+                     "from pg_stat_user_tables where n_live_tup > 1000 order by seq_tup_read desc limit 10"):
+            say(f"  {row[0]}: {row[1]} seq scans reading {row[2]} rows vs {row[3]} index scans ({row[4]} rows)")
+        try:
+            rows = q("select round(mean_exec_time::numeric, 1), calls, left(regexp_replace(query, '\\s+', ' ', 'g'), 160) "
+                     "from pg_stat_statements order by total_exec_time desc limit 10")
+            say("== slowest queries in total (mean ms, calls, query)")
+            for row in rows:
+                say(f"  {row[0]} ms x {row[1]}: {row[2]}")
+        except Exception as exc:  # the extension is optional; the rest of the report stands
+            db.rollback()
+            say(f"(pg_stat_statements not available: {str(exc).splitlines()[0][:100]})")
+
+        user = (db.query(Users).join(RoleTemplate, RoleTemplate.id == Users.role_template_id)
+                .filter(RoleTemplate.org_level_access.is_(True), Users.terminated_at.is_(None)).first())
+        if user is None:
+            say("no active org-level user to call as")
+            return 1
+        token = create_access_token({"sub": user.UserID, "type": "user", "tenant_id": user.tenant_id,
+                                     "role_template_id": user.role_template_id})
+    finally:
+        db.close()
+
+    # the backend listens on 8080 (deploy.yml checks the same /health); port 8000 is another service
+    base = "http://127.0.0.1:8080"
+    try:
+        urllib.request.urlopen(f"{base}/health", timeout=5)
+    except Exception as exc:
+        say(f"the live server did not answer on {base}/health: {exc}")
+        return 1
+    say(f"== login-time requests on the live server ({base}), as an org-level user")
+    for path in ("/api/v1/candidates/all", "/api/v1/jobs/all", "/api/v1/interviews", "/api/v1/offer-letter/all",
+                 "/api/v1/status/all", "/api/v1/hr/users/directory", "/api/v1/analytics/hiring",
+                 "/api/v1/candidates/page?page_size=50", "/api/v1/candidates/summary"):
+        request = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {token}"})
+        started = _time.monotonic()
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                body = response.read()
+            elapsed = _time.monotonic() - started
+            try:
+                parsed = _json.loads(body)
+                items = next((len(v) for v in (parsed.values() if isinstance(parsed, dict) else [parsed])
+                              if isinstance(v, list)), "?")
+            except ValueError:
+                items = "?"
+            say(f"  {path}: {elapsed:.2f}s, {len(body) / 1048576:.1f} MB, {items} items")
+        except Exception as exc:  # report each request; one failure must not hide the others
+            say(f"  {path}: failed after {_time.monotonic() - started:.2f}s: {str(exc)[:120]}")
+    return 0
+
+
 def load_stats() -> int:
     import subprocess
 
@@ -907,6 +981,8 @@ def main() -> int:
         return interview_repair(reference)
     if command == "issue-fixed":
         return issue_fixed(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
+    if command == "perf-probe":
+        return perf_probe()
     if command == "load-stats":
         return load_stats()
     if command == "import-status":

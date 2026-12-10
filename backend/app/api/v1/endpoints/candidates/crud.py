@@ -250,61 +250,22 @@ def get_all_candidates(db: Session = Depends(get_db), user=Depends(get_current_u
     """The caller's tenant's candidates with dashboard-ready fields, narrowed by business unit:
     org-level role templates see all; everyone else the Org Pool plus their own BUs'
     candidates (CEO 2026-10-12, app.core.bu_scope)."""
+    from app.services.candidate_list_service import list_row
+
     try:
         candidates = apply_bu_scope_to_candidate_query(
             db, db.query(Candidate).filter(Candidate.tenant_id == user.tenant_id), user,
         ).all()
-        candidates_data = []
         # Every candidate's status in one query (was one query per candidate); the first row
         # per candidate, as .first() returned
         statuses = {}
         ids = [c.candidateID for c in candidates]
         for start in range(0, len(ids), 1000):
-            for row in db.query(CandidateStatus).filter(CandidateStatus.candidateID.in_(ids[start:start + 1000]))                     .order_by(CandidateStatus.id):
+            for row in db.query(CandidateStatus).filter(CandidateStatus.candidateID.in_(ids[start:start + 1000])) \
+                    .order_by(CandidateStatus.id):
                 statuses.setdefault(row.candidateID, row)
-
-        for c in candidates:
-            candidate_status = statuses.get(c.candidateID)
-
-            # Build name
-            name_parts = [c.candidateFirstName or "", c.candidateLastName or ""]
-            name = " ".join(filter(None, name_parts)).strip() or "N/A"
-
-            candidates_data.append({
-                'candidateID': c.candidateID,
-                'candidate_name': name,
-                'candidate_email': c.candidateEmail or '',
-                'candidateEmail': c.candidateEmail or '',
-                'candidateFirstName': c.candidateFirstName or '',
-                'candidateLastName': c.candidateLastName or '',
-                'candidateRole': c.candidateRole or '',
-                'candidateSource': c.candidateSource or '',
-                'candidateJobTitle': c.candidateJobTitle or '',
-                'candidate_current_location': c.candidateCurrentLocation or '',
-                'status': candidate_status.status if candidate_status else 'Active',
-                'pipline_status': candidate_status.piplineStatus if candidate_status else 'Applied',
-                'candidateCreatedAt': c.candidateCreatedAt.isoformat() if c.candidateCreatedAt else None,
-                # snake_case keys read by the frontend list mapper (Approutes.jsx
-                # mapCandidateFromApi), CandidateSearch, ChecklistTemplates and
-                # MessageTemplates. Additive: every key above is kept unchanged.
-                'candidate_id': c.candidateID,
-                'candidate_first_name': c.candidateFirstName or '',
-                'candidate_last_name': c.candidateLastName or '',
-                'candidate_mobile': c.candidateMobile or '',
-                'candidate_job_title': c.candidateJobTitle or '',
-                'candidate_gender': c.candidateGender or '',
-                'candidate_date_of_birth': c.candidateDateOfBirth.isoformat() if c.candidateDateOfBirth else None,
-                'candidate_joining_date': c.candidateJoiningDate.isoformat() if c.candidateJoiningDate else None,
-                'candidate_source': c.candidateSource or '',
-                'candidate_experience': c.candidateExperience or '',
-                'candidate_skills': _serialize_skills(c.candidateSkills),
-                'candidate_expected_salary': c.candidateExpectedSalary or '',
-                'candidate_current_salary': c.candidateCurrentSalary or '',
-                # Real flag for the list's Thunder toggle (it defaulted to
-                # "Enabled" when this key was missing)
-                'thunder_enabled': bool(c.thunder_enabled),
-            })
-
+        candidates_data = [list_row(c, getattr(statuses.get(c.candidateID), "status", None),
+                                    getattr(statuses.get(c.candidateID), "piplineStatus", None)) for c in candidates]
         return {
             'total_candidates': len(candidates_data),
             'candidates': candidates_data
@@ -312,6 +273,36 @@ def get_all_candidates(db: Session = Depends(get_db), user=Depends(get_current_u
     except Exception as e:
         logger.error(f"Error in get_all_candidates: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get(
+    "/page",
+    response_model=dict,
+    dependencies=[Depends(require_role_template_permission("candidates", "can_view"))],
+    summary="One page of the candidate list, newest first, searched on the server (#650)",
+)
+def get_candidate_page(page: int = 1, page_size: int = 50, q: str = "", archived: bool = False, stage: str = "",
+                       db: Session = Depends(get_db), user=Depends(get_current_user)):
+    from app.services.candidate_list_service import candidate_page
+
+    try:
+        stages = [s.strip().upper() for s in stage.split(",") if s.strip()]
+        return candidate_page(db, user, page=page, page_size=page_size, q=q, archived=archived, stages=stages or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get(
+    "/summary",
+    response_model=dict,
+    dependencies=[Depends(require_role_template_permission("candidates", "can_view"))],
+    summary="Candidate counts for the dashboards: total, archived, in the pipeline (#650)",
+)
+def get_candidate_summary(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    from app.services.candidate_list_service import candidate_summary
+
+    return candidate_summary(db, user)
+
 
 @router.get(
     "/{candidate_id}/possible-duplicates",

@@ -10,7 +10,7 @@ import { mapJobFromApi } from "../Approutes";
 // The workspace never shows the hiring manager, so the job is mapped without a user directory.
 const NO_USERS = [];
 
-export default function JobWorkspaceWrapper({ candidates, notify }) {
+export default function JobWorkspaceWrapper({ notify }) {
   const { jobId } = useParams();
   const navigate = useNavigate();
   const [job, setJob] = useState(null);
@@ -61,7 +61,6 @@ export default function JobWorkspaceWrapper({ candidates, notify }) {
   return (
     <JobWorkspaceScreen
       job={job}
-      candidates={candidates}
       onAddCandidate={() => {
         navigate("/candidates/create");
       }}

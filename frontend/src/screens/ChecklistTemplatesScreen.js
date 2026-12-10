@@ -13,7 +13,7 @@ import {
   updateChecklistTemplate,
   updateChecklistTemplateItem,
 } from "../services/api/checklists";
-import { getAllCandidates } from "../services/api/candidates";
+import CandidatePicker from "../components/CandidatePicker";
 import { AssignButton, ContentDiv } from "../styles/ChecklistTemplate";
 import { sendPlainEmail } from "../services/api/email";
 import { getEmailBodyHTML } from "../utils/preboardingEmailTemplate";
@@ -46,31 +46,9 @@ export default function ChecklistTemplatesScreen() {
   const [itemForm, setItemForm] = useState(emptyItemForm);
   const [savingItem, setSavingItem] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
-  const [candidateList, setCandidateList] = useState();
   const [selectedCandidate, setSelectedCandidate] = useState();
+  const [selectedCandidateData, setSelectedCandidateData] = useState();
   const [selectedTemplate, setSelectedTemplate] = useState();
-
-  useEffect(() => {
-    const fetchCandidates = async () => {
-      const result = await getAllCandidates();
-      setCandidateList(result?.candidates);
-    };
-    fetchCandidates();
-  }, []);
-
-  const candidateOptions = [
-    { label: "Please select Candidate", value: "", disabled: true },
-    ...(candidateList?.map((can) => ({
-      label: can?.candidate_name,
-      value: can?.candidate_id,
-      email: can?.candidate_email,
-      candidate: can,
-    })) || []),
-  ];
-
-  const selectedCandidateData = candidateList?.find(
-    (can) => String(can.candidate_id) === String(selectedCandidate),
-  );
 
   const templateOptions = [
     { label: "Please select Template", value: "", disabled: true },
@@ -308,12 +286,16 @@ export default function ChecklistTemplatesScreen() {
             Refresh
           </Button> */}
         <ContentDiv>
-          <Select
-            label="Select Candidate"
-            options={candidateOptions}
-            onChange={setSelectedCandidate}
-            value={selectedCandidate}
-          />
+          <label className="block">
+            <div className="mb-1 text-xs font-semibold text-gray-700">Select Candidate</div>
+            <CandidatePicker
+              value={selectedCandidate}
+              onChange={(id, row) => {
+                setSelectedCandidate(id);
+                setSelectedCandidateData(row);
+              }}
+            />
+          </label>
           <Select
             label="Select Template"
             options={templateOptions}
