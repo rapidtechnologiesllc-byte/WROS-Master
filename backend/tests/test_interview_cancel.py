@@ -165,3 +165,18 @@ def test_history_is_never_dated_in_the_future_and_old_future_entries_sort_by_whe
     assert order.index("moved") < order.index("old booking")
     shown = next(e for e in events if e["note"] == "old booking")["event_at"]
     assert shown.startswith(recorded.isoformat()[:16])
+
+
+def test_history_accepts_the_time_the_screens_send_with_a_zone(api, db, w):
+    """#695: screens send event_at as ISO with "Z" (toISOString()); comparing it with a naive utcnow() was a 500 on
+    every history write from the screens (booking, cancel, reschedule, feedback)."""
+    candidate = _candidate(db)
+    now_z = dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    ahead_z = (dt.datetime.utcnow() + dt.timedelta(days=9)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    for note, when in (("now", now_z), ("ahead", ahead_z), ("offset", "2026-01-05T10:00:00+05:30")):
+        made = api.post(w.org_user, f"/api/v1/history/{candidate.candidateID}",
+                        json={"event_type": "Interview Scheduled", "note": note, "event_at": when})
+        assert made.status_code == 201, made.text
+    rows = {r.note: r for r in db.query(CandidateHistory).filter_by(candidateID=candidate.candidateID)}
+    assert all(r.event_at.tzinfo is None and r.event_at <= dt.datetime.utcnow() for r in rows.values())
+    assert rows["offset"].event_at == dt.datetime(2026, 1, 5, 4, 30)  # stored as UTC
