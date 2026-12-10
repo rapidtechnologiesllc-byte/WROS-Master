@@ -10,7 +10,7 @@ import {
 import CandidateEditModal from "./CandidateEditModal";
 import LinkedInAddCandidateModal from "../components/LinkedInAddCandidateModal";
 import {
-  getAllCandidates,
+  getCandidatePage,
   getCandidateStatus,
   updateCandidateStatus,
 } from "../services/api/candidates";
@@ -31,7 +31,6 @@ const accountStatusOf = (c) => c.accountStatus || (["Active", "Inactive"].includ
 const isArchived = (c) => accountStatusOf(c) === ARCHIVED_STATUS;
 
 export default function CandidateSearch({
-  candidates,
   jobs,
   selectedCandidateId,
   setSelectedCandidateId,
@@ -49,12 +48,17 @@ export default function CandidateSearch({
   setAutoOpenSchedule,
   onRefreshCandidates,
 }) {
-  const [query] = useState("");
+  // #650: the list is paged and searched on the server (38K candidates no longer load into the browser)
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [totals, setTotals] = useState({ total: 0, active: 0, archived: 0 });
   const [editCandidateId, setEditCandidateId] = useState("");
   const [overrideEditingCandidate, setOverrideEditingCandidate] =
     useState(null);
   const [openMenuId, setOpenMenuId] = useState(null);
-  const [candidateList, setCandidateList] = useState(candidates || []);
+  const [candidateList, setCandidateList] = useState([]);
   const [loading, setLoading] = useState(false);
   const [screenError, setScreenError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -62,7 +66,7 @@ export default function CandidateSearch({
   const [linkedInOpen, setLinkedInOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const navigate = useNavigate();
-  const fetchedRef = useRef(false);
+  const fetchRef = useRef(null);
   const isAntTableRole =
     hasPermission("candidates", "view") ||
     hasPermission("candidates", "edit");
@@ -87,14 +91,43 @@ export default function CandidateSearch({
     }
   };
 
-  // Fresh from the server on every visit (and when the window regains focus), so a change made on a candidate's
-  // page (Thunder on/off, status) shows here without a reload
-  useEffect(() => {
-    if (hasPermission("candidates", "view") || hasPermission("candidates", "edit")) {
-      fetchApprovalCandidates().catch(() => {});
+  // silent: a background refresh keeps the page on screen and shows no spinner
+  const fetchPage = async ({ silent = false } = {}) => {
+    if (!hasPermission("candidates", "view")) return;
+    try {
+      if (!silent) setLoading(true);
+      const res = await getCandidatePage({ page, pageSize, q: search, archived: showArchived });
+      setCandidateList(res.candidates);
+      setTotals({ total: res.total, active: res.active_total, archived: res.archived_total });
+      setScreenError(null);
+    } catch (err) {
+      console.error("[CandidateSearch] page load failed:", err);
+      setScreenError(err?.message || "Failed to fetch candidates");
+    } finally {
+      if (!silent) setLoading(false);
     }
+  };
+  fetchRef.current = fetchPage;
+  const refreshAllCandidates = () => fetchRef.current();
+
+  // Typing searches after a short pause, from the first page
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(query.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  // fetchRef.current is the fetchPage of this render, so it reads the page, size, search and switch below
+  useEffect(() => {
+    fetchRef.current();
+  }, [page, pageSize, search, showArchived]);
+
+  // When the window regains focus, the page on screen is reloaded (a change made on a candidate's page shows)
+  useEffect(() => {
     const onFocus = () => {
-      if (document.visibilityState === "visible") fetchApprovalCandidates({ silent: true }).catch(() => {});
+      if (document.visibilityState === "visible") fetchRef.current({ silent: true });
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
@@ -103,53 +136,7 @@ export default function CandidateSearch({
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, []);
-
-  // silent: a background refresh keeps the list on screen and shows no spinner
-  const fetchApprovalCandidates = async ({ silent = false } = {}) => {
-    try {
-      if (!silent) setLoading(true);
-      // Refresh all candidates to show newly created ones
-      if (hasPermission("candidates", "view")) {
-        const allData = await getAllCandidates().catch(e => { throw e; });
-        fetchedRef.current = true;
-        setCandidateList(allData?.candidates || []);
-      }
-    } catch (err) {
-      setScreenError(err?.message || "Failed to fetch candidates");
-      throw err;
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
-  useSoftRefresh(() => fetchApprovalCandidates({ silent: true }));
-
-  const refreshAllCandidates = async () => {
-    try {
-      setLoading(true);
-      // Fetch all candidate lists to ensure UI is in sync
-      const allData = await getAllCandidates().catch(e => { throw e; });
-      setCandidateList(allData?.candidates || []);
-    } catch (err) {
-      setScreenError(err?.message || "Failed to refresh candidates");
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    // Normalize candidates from prop - ensure consistent field names
-    // The shell's cached copy: only until the server's list arrives, so it never overwrites a fresh list
-    if (fetchedRef.current) return;
-    const normalizedCandidates = candidates?.map(c => ({
-      ...c,
-      candidate_name: c.candidate_name || c.name,
-      candidate_email: c.candidate_email || c.email,
-      candidate_mobile: c.candidate_mobile || c.phone,
-      candidate_id: c.candidate_id || c.id,
-    })) || [];
-    setCandidateList([...normalizedCandidates]);
-  }, [candidates]);
+  useSoftRefresh(() => fetchRef.current({ silent: true }));
 
   const editingCandidate = useMemo(() => {
     if (
@@ -161,46 +148,6 @@ export default function CandidateSearch({
     }
     return candidateList.find((c) => c.id === editCandidateId) || null;
   }, [candidateList, editCandidateId, overrideEditingCandidate]);
-
-  const archivedCount = useMemo(() => candidateList.filter(isArchived).length, [candidateList]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    // Archived candidates stay out of the list unless "Show archived" is on
-    const visible = showArchived ? candidateList : candidateList.filter((c) => !isArchived(c));
-
-    if (!q) return visible;
-    const getSearchableText = (candidate) =>
-      [candidate?.name, candidate?.email, candidate?.phone, candidate?.jobTitle]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-    const matchesKeyword = (candidate, keyword) => {
-      const cleanKeyword = keyword.trim().toLowerCase();
-      if (!cleanKeyword) return true;
-      return getSearchableText(candidate).includes(cleanKeyword);
-    };
-    return visible.filter((candidate) => {
-      if (q.includes(" and ")) {
-        return q
-          .split(" and ")
-          .every((keyword) => matchesKeyword(candidate, keyword));
-      }
-      if (q.includes(" or ")) {
-        return q
-          .split(" or ")
-          .some((keyword) => matchesKeyword(candidate, keyword));
-      }
-      if (q.includes(" not ")) {
-        const [includeKeyword, excludeKeyword] = q.split(" not ");
-        return (
-          matchesKeyword(candidate, includeKeyword) &&
-          !matchesKeyword(candidate, excludeKeyword)
-        );
-      }
-      return matchesKeyword(candidate, q);
-    });
-  }, [candidateList, query, showArchived]);
 
   const handleCandidateStatus = async (candidateId) => {
     setActionError(null);
@@ -242,11 +189,8 @@ export default function CandidateSearch({
       }
       const name = result?.data?.candidate_name || "Candidate";
       setActionSuccess(status === ARCHIVED_STATUS ? `${name} archived` : `${name} unarchived`);
-      setCandidateList((prev) =>
-        prev.map((c) =>
-          rowId(c) === candidateId ? { ...c, accountStatus: status } : c,
-        ),
-      );
+      // the candidate moves between the active and archived lists
+      await fetchRef.current({ silent: true });
     } catch (err) {
       setActionError(`Could not ${status === ARCHIVED_STATUS ? "archive" : "unarchive"} the candidate: ${err?.message || "unknown error"}`);
     }
@@ -411,13 +355,7 @@ export default function CandidateSearch({
     },
   ];
 
-  // Determine which candidate data to show based on permissions
-  let tableData = [];
-  if (hasPermission("candidates", "view")) {
-    // The unified list (newly created candidates show at once), minus archived ones
-    // unless "Show archived" is on
-    tableData = filtered;
-  }
+  const tableData = hasPermission("candidates", "view") ? candidateList : [];
 
   return (
     <>
@@ -474,17 +412,28 @@ export default function CandidateSearch({
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <p className="text-sm text-gray-500">
-                  Total Candidates: {candidateList.length - archivedCount}
-                  {archivedCount > 0 ? ` (+${archivedCount} archived)` : ""}
+                  {search ? "Matching candidates" : "Total Candidates"}: {totals.active}
+                  {totals.archived > 0 ? ` (+${totals.archived} archived)` : ""}
                 </p>
-                {archivedCount > 0 && (
-                  <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search name, email, phone, job title or ID"
+                  aria-label="Search candidates"
+                  className="mt-2 w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-gray-900 lg:w-96"
+                />
+                {(totals.archived > 0 || showArchived) && (
+                  <label className="ml-0 mt-2 flex cursor-pointer items-center gap-2 text-sm text-gray-700">
                     <input
                       type="checkbox"
                       checked={showArchived}
-                      onChange={(e) => setShowArchived(e.target.checked)}
+                      onChange={(e) => {
+                        setShowArchived(e.target.checked);
+                        setPage(1);
+                      }}
                     />
-                    Show archived
+                    Show archived candidates instead
                   </label>
                 )}
               </div>
@@ -514,14 +463,29 @@ export default function CandidateSearch({
 
         {isAntTableRole ? (
           <Card
-            title={`Candidates (${tableData.length})`}
+            title={`${showArchived ? "Archived candidates" : "Candidates"} (${totals.total})`}
             icon={<Users className="h-4 w-4 text-gray-700" />}
             className="shadow-sm"
           >
             <AntTable
               columns={columns}
               dataSource={tableData}
-              pagination={false}
+              rowKey={(r) => rowId(r)}
+              pagination={{
+                current: page,
+                pageSize,
+                total: totals.total,
+                showSizeChanger: true,
+                pageSizeOptions: [25, 50, 100, 200],
+                onChange: (next, size) => {
+                  if (size !== pageSize) {
+                    setPageSize(size);
+                    setPage(1);
+                  } else {
+                    setPage(next);
+                  }
+                },
+              }}
               bordered
               loading={loading}
             />
@@ -536,7 +500,7 @@ export default function CandidateSearch({
               { key: "businessUnit", header: "Business Unit" },
               { key: "actions", header: "" },
             ]}
-            rows={filtered.map((c) => ({
+            rows={tableData.map((c) => ({
               name: (
                 <button
                   className="font-semibold text-gray-900 transition-colors hover:text-black hover:underline"

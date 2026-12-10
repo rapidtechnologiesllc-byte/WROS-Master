@@ -471,28 +471,16 @@ def get_all_candidate_statuses(
             detail=f"Invalid pipeline_status '{pipeline_status}'. Allowed: {sorted(VALID_PIPELINE_STATUSES)}",
         )
 
-    # HRMS-0109 -- scope to the caller's tenant first, then join
-    # CandidateStatus only when a filter is active.
-    query = db.query(Candidate)
+    # The caller's tenant, narrowed by business unit like every candidate list, each candidate with their first
+    # status row, in one query (#650: it was unscoped and ran one query per candidate, 20s at 38K)
+    from app.services.candidate_list_service import scoped_with_first_status
 
-    if status is not None or pipeline_status is not None:
-        query = query.join(
-            CandidateStatus,
-            CandidateStatus.candidateID == Candidate.candidateID,
-        )
-        if status is not None:
-            query = query.filter(CandidateStatus.status == status)
-        if pipeline_status is not None:
-            query = query.filter(CandidateStatus.piplineStatus == pipeline_status)
-
-    candidates = query.all()
-
-    results = []
-    for candidate in candidates:
-        cs = db.query(CandidateStatus).filter(
-            CandidateStatus.candidateID == candidate.candidateID
-        ).first()
-        results.append(_build_status_response(candidate, cs))
+    query, first = scoped_with_first_status(db, user, lambda s: (Candidate, s))
+    if status is not None:
+        query = query.filter(first.status == status)
+    if pipeline_status is not None:
+        query = query.filter(first.piplineStatus == pipeline_status)
+    results = [_build_status_response(candidate, cs) for candidate, cs in query.all()]
 
     return AllCandidateStatusResponse(total=len(results), candidates=results)
 

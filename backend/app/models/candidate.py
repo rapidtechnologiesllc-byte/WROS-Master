@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, Date, func, Boolean, Enum
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, Date, func, Boolean, Enum, Index, text
 from sqlalchemy.orm import column_property, relationship, validates
 import logging
 from app.models.base import Base
@@ -41,6 +41,14 @@ class CandidateMerge(Base):
 
 class Candidate(Base):
     __tablename__ = "candidates"
+    # the paged list (#650): newest first within a tenant
+    __table_args__ = (
+        Index("ix_candidates_tenant_created", "tenant_id", "candidateCreatedAt"),
+        # duplicate checks compare lowercased emails and phones on every create and import (#650)
+        Index("ix_candidates_email_lower", func.lower(text('"candidateEmail"'))),
+        Index("ix_candidates_secondary_email_lower", func.lower(text('"candidateSecondaryEmail"'))),
+        Index("ix_candidates_mobile", "candidateMobile"),
+    )
     candidateID = Column(String(512), primary_key=True, index=True)
     candidateRole = Column(String(512), nullable=True, default="Candidate")
     # Employee type: "Intern" | "Full Time Employee"
@@ -228,7 +236,7 @@ class Candidate(Base):
 class CandidateInfoForm(Base):
     __tablename__ = "candidate_forms"
     formID = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False)
+    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False, index=True)  # #650
     position = Column(String(512), nullable=True)
     department = Column(String(512), nullable=True)
     dob = Column(Date, nullable=True)
@@ -245,7 +253,7 @@ class CandidateInfoForm(Base):
 class CandidateEducationForm(Base):
     __tablename__ = "candidate_education_forms"
     formID = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False)
+    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False, index=True)  # #650
     education_institute = Column(String(512), nullable=True)
     degree = Column(String(512), nullable=True)
     field_of_study = Column(String(512), nullable=True)
@@ -265,7 +273,7 @@ class CandidateEducationForm(Base):
 class CandidateExperienceForm(Base):
     __tablename__ = "candidate_experience_forms"
     formID = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False)
+    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False, index=True)  # #650
     company_name = Column(String(512), nullable=True)
     job_title = Column(String(512), nullable=True)
     start_date = Column(Date, nullable=True)
@@ -283,7 +291,7 @@ class CandidateExperienceForm(Base):
 class CandidateAadharForm(Base):
     __tablename__ = "candidate_aadhar_forms"
     formID = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False)
+    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False, index=True)  # #650
     aadhar = Column(String(12), nullable=True)
     name_in_aadhar = Column(String(512), nullable=True)
     enrollment_number = Column(String(20), nullable=True)
@@ -299,7 +307,7 @@ class CandidateAadharForm(Base):
 class CandidatePanForm(Base):
     __tablename__ = "candidate_pan_forms"
     formID = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False)
+    candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False, index=True)  # #650
     pan = Column(String(10), nullable=True)
     name_in_pan = Column(String(512), nullable=True)
     father_name_in_pan = Column(String(512), nullable=True)
@@ -314,6 +322,8 @@ class CandidatePanForm(Base):
 
 class CandidateStatus(Base):
     __tablename__ = "candidate_status"
+    # a candidate's status is their first row: looked up by candidate on every list and count (#650)
+    __table_args__ = (Index("ix_candidate_status_candidate_id", "candidateID", "id"),)
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     candidateID = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False)
     # active_history: the previous value is loaded on change, so the status hook knows old -> new
