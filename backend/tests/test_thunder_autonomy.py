@@ -87,11 +87,15 @@ def test_interest_books_a_call_and_says_when(db, w, queued, monkeypatch):
 
     candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
     start = datetime.utcnow() + timedelta(days=2)
+    candidate.timezone = "Asia/Kolkata"
+    start = datetime(2030, 12, 16, 3, 30)
     interview = Interview(candidate_id=candidate.candidateID, start_time=start, end_time=start + timedelta(hours=1), status="Scheduled")
     monkeypatch.setattr(autonomy, "book_call", lambda *a, **k: interview)
     assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "call booked"
     db.expire_all()
-    assert "the invite is on its way" in db.get(ReplyDraft, draft.id).body_html
+    body = db.get(ReplyDraft, draft.id).body_html
+    assert "the invite is on its way" in body
+    assert "Monday 16 December 2030, 9:00 AM (Asia/Kolkata)" in body and "UTC" not in body  # #657: their own time
     assert db.get(Task, task.id).status == "COMPLETED"
 
 

@@ -466,6 +466,39 @@ def opt_out_source(captured_by: Optional[str]) -> str:
     return captured_by or "not recorded"
 
 
+PIPELINE_EMAIL_LABELS = {"INTERVIEW_INVITE": "Interview invitation", "INTERVIEW_REMINDER": "Interview reminder"}
+
+
+def _other_emails_to_candidate(candidate_id: str, db: Session) -> List[tuple]:
+    """What else the candidate was sent (#657: an interview's Teams invite was in no thread): the hiring pipeline's
+    emails (interview invitations and reminders, onboarding, BGV) once sent, and each Teams calendar invite our
+    mailbox created. (at, item) pairs, label saying what it was."""
+    from app.models.candidate_history import CandidateHistory
+    from app.models.pipeline_email import PipelineEmail
+
+    found = []
+    sent = db.query(PipelineEmail).filter(PipelineEmail.candidate_id == candidate_id,
+                                          PipelineEmail.sent_at.isnot(None)).all()
+    for row in sent:
+        label = PIPELINE_EMAIL_LABELS.get(row.kind) or row.kind.replace("_", " ").capitalize()
+        interview = (row.ref or "").split(":")[0] if row.kind.startswith("INTERVIEW_") else ""
+        found.append((row.sent_at, {
+            "id": f"pipeline-{row.id}", "kind": "email", "at": row.sent_at.isoformat(), "direction": "OUT",
+            "label": "Email sent", "subject": label + (f" (interview {interview})" if interview.isdigit() else ""),
+        }))
+    invites = db.query(CandidateHistory).filter(CandidateHistory.candidateID == candidate_id,
+                                                CandidateHistory.event_type == "Interview Meeting",
+                                                CandidateHistory.note.like("Teams meeting created%")).all()
+    for row in invites:
+        found.append((row.event_at, {
+            "id": f"calendar-{row.id}", "kind": "email", "direction": "OUT",
+            "at": row.event_at.isoformat() if row.event_at else None, "label": "Calendar invitation sent",
+            "subject": "Teams meeting" + (f" (interview {row.interview_id})" if row.interview_id else ""),
+            "body": row.note,
+        }))
+    return found
+
+
 def get_thunder_email_thread(candidate_id: str, db: Session) -> Dict[str, Any]:
     """Thunder's emails to the candidate, the candidate's emails (with how each was read) and any
     email opt-out, oldest first, plus which of them stopped Thunder."""
@@ -498,6 +531,7 @@ def get_thunder_email_thread(candidate_id: str, db: Session) -> Dict[str, Any]:
             "at": record.captured_at.isoformat() if record.captured_at else None,
             "source": opt_out_source(record.captured_by),
         }))
+    items += _other_emails_to_candidate(candidate_id, db)
     items.sort(key=lambda pair: (pair[0] is None, pair[0] or datetime.min))
 
     stopped_by = None

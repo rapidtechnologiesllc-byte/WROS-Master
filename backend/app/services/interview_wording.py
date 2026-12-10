@@ -108,15 +108,16 @@ def invite_subject(db: Session, interview: Interview, candidate: Optional[Candid
 
 
 def invite_body(db: Session, interview: Interview, candidate: Optional[Candidate], portal_link: Optional[str] = None,
-                notes: str = "") -> str:
-    """The candidate's invitation, HTML."""
+                notes: str = "", join: bool = True) -> str:
+    """The candidate's invitation, HTML. join=False leaves out the join line (the Teams event adds its own link)."""
     panel = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()
     company = html.escape(company_name(db, candidate.tenant_id if candidate is not None else None))
     people = html.escape(_people(panel_names(db, interview.panel_id)))
     minutes = _minutes(interview)
     when = html.escape(local_time(candidate, interview.start_time))
     length = f" for about {minutes} minutes" if minutes else ""
-    if is_screening(db, panel):
+    screening = is_screening(db, panel)
+    if screening:
         parts = [
             f"<p>Hi {html.escape(_first_name(candidate))},</p>",
             f"<p>Thank you for your time so far. {people} from {company} would like to get to know you. We have "
@@ -124,7 +125,6 @@ def invite_body(db: Session, interview: Interview, candidate: Optional[Candidate
             "<p>This is a conversation, not an interview. We would like to hear what you are looking for next, the "
             "work you enjoy most and what matters to you in a role, and to answer anything you want to know about "
             "us. There is nothing to prepare.</p>",
-            _join(interview, True),
         ]
     else:
         role = _role(panel)
@@ -133,8 +133,9 @@ def invite_body(db: Session, interview: Interview, candidate: Optional[Candidate
             f"<p>Hi {html.escape(_first_name(candidate))},</p>",
             f"<p>Your {round_name} with {company}" + (f" for the {html.escape(role)} role" if role else "")
             + f" is booked for <strong>{when}</strong>{length}, with {people}.</p>",
-            _join(interview, False),
         ]
+    if join:
+        parts.append(_join(interview, screening))
     if was_moved(db, interview):
         parts.insert(1, "<p>We have moved our time together to the time below, sorry for the change. The calendar "
                         "invitation you have is updated too.</p>")
@@ -181,6 +182,6 @@ def calendar_subject(db: Session, interview: Interview, candidate: Optional[Cand
 
 def calendar_body(db: Session, interview: Interview, candidate: Optional[Candidate]) -> str:
     """The Teams event body: the invitation, and the recording said plainly (it is recorded for every call)."""
-    return (invite_body(db, interview, candidate)
+    return (invite_body(db, interview, candidate, join=False)  # Teams adds the join link to the event (#657)
             + "<p style=\"color:#6b7280\">The call is recorded and transcribed, so we can listen to you "
               "instead of taking notes.</p>")
