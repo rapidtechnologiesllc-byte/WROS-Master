@@ -236,7 +236,10 @@ export default function HistoryTab({ candidateId }) {
       .map((e) => e.interview_id).filter(Boolean).map(String));
     const feedbackIds = new Set(events.filter(ofType(HISTORY_EVENT_TYPES.INTERVIEW_COMPLETED))
       .map((e) => e.interview_id).filter(Boolean).map(String));
-    const awaitingIds = new Set([...scheduledIds].filter((id) => !feedbackIds.has(id)));
+    // a cancelled interview awaits no feedback (#642)
+    const cancelledIds = new Set(events.filter(ofType(HISTORY_EVENT_TYPES.INTERVIEW_CANCELLED))
+      .map((e) => e.interview_id).filter(Boolean).map(String));
+    const awaitingIds = new Set([...scheduledIds].filter((id) => !feedbackIds.has(id) && !cancelledIds.has(id)));
     return {
       submitted: { label: "Submitted", color: "blue", match: ofType(HISTORY_EVENT_TYPES.APPLIED) },
       interviewed: { label: "Interviewed", color: "purple", match: ofType(HISTORY_EVENT_TYPES.INTERVIEW_COMPLETED) },
@@ -370,6 +373,9 @@ export default function HistoryTab({ candidateId }) {
               >
                 {latestEvent.event_type || "History Event"}
               </span>
+              {latestEvent.interview_number ? (
+                <span className="text-xs font-semibold text-gray-600">Interview {latestEvent.interview_number}</span>
+              ) : null}
             </div>
             <span className="text-xs text-blue-600">
               {formatDateTime(latestEvent.event_at || latestEvent.created_at)}
@@ -439,6 +445,11 @@ export default function HistoryTab({ candidateId }) {
                             >
                               {event?.event_type || "History Event"}
                             </span>
+                            {event?.interview_number ? (
+                              <span className="inline-flex rounded-full border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-gray-700">
+                                Interview {event.interview_number}
+                              </span>
+                            ) : null}
 
                             {event?.performed_by_name && (
                               <span className="inline-flex items-center gap-1 text-xs text-gray-500">

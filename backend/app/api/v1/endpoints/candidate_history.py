@@ -28,6 +28,7 @@ from app.schemas.candidate_history import (
     CandidateHistoryListResponse,
     CandidateHistoryResponse,
 )
+from app.services.interview_scheduling_service import interview_numbers
 
 router = APIRouter(prefix="/history", tags=["candidate-history"])
 
@@ -35,7 +36,7 @@ router = APIRouter(prefix="/history", tags=["candidate-history"])
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _to_response(h: CandidateHistory) -> CandidateHistoryResponse:
+def _to_response(h: CandidateHistory, numbers: Optional[dict] = None) -> CandidateHistoryResponse:
     return CandidateHistoryResponse(
         id=h.id,
         candidate_id=h.candidateID,
@@ -45,6 +46,7 @@ def _to_response(h: CandidateHistory) -> CandidateHistoryResponse:
         performed_by_name=h.performed_by_name,
         job_id=h.job_id,
         interview_id=h.interview_id,
+        interview_number=(numbers or {}).get(h.interview_id) if h.interview_id else None,
         offer_letter_id=h.offer_letter_id,
         event_at=h.event_at,
         created_at=h.createdAt,
@@ -221,10 +223,11 @@ def get_candidate_history(
         .all()
     )
 
+    numbers = interview_numbers(db, candidate_id)  # #642: "Interview 2" beside each interview's events
     return CandidateHistoryListResponse(
         candidate_id=candidate_id,
         total=total,
-        events=[_to_response(e) for e in events],
+        events=[_to_response(e, numbers) for e in events],
     )
 
 # ---------------------------------------------------------------------------
@@ -262,8 +265,9 @@ def get_latest_candidate_history(
         .all()
     )
 
+    numbers = interview_numbers(db, candidate_id)  # #642: "Interview 2" beside each interview's events
     return CandidateHistoryListResponse(
         candidate_id=candidate_id,
         total=total,
-        events=[_to_response(e) for e in events],
+        events=[_to_response(e, numbers) for e in events],
     )
