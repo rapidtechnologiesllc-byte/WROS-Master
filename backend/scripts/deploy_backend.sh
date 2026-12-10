@@ -130,7 +130,7 @@ echo "[deploy] backend healthy"
 rm -f "$ENV_BACKUP"
 MAIN_PID="$(systemctl show -p MainPID --value wros-backend 2>/dev/null || true)"
 if [ -n "$MAIN_PID" ] && [ "$MAIN_PID" != "0" ]; then
-  echo "[deploy] web server processes running: $( (pgrep -P "$MAIN_PID" || true) | wc -l) (supervisor $MAIN_PID)"
+  echo "[deploy] web server processes running: $( (pgrep -P "$MAIN_PID" -f spawn_main || true) | wc -l) (supervisor $MAIN_PID; its multiprocessing helper not counted)"
 fi
 
 # Queue worker: ensure the watchdog exists, then stop the old worker (SIGTERM
