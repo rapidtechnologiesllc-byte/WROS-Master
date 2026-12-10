@@ -53,6 +53,18 @@ def panel_scope(db: Session, user):
                 job_filter(db, user, InterviewPanel.job_id))
 
 
+def interview_numbers(db: Session, candidate_id: str) -> dict:
+    """#642: the candidate's interviews numbered 1, 2, 3 in the order they were booked (ids rise with booking),
+    over every interview they have, so the number is the same whoever looks and stays put when one is cancelled."""
+    from app.models.candidate_history import CandidateHistory
+
+    ids = {i for (i,) in db.query(Interview.id).filter(Interview.candidate_id == candidate_id)}
+    # an interview the old cancel deleted lives on only in the history: it keeps its place in the count
+    ids |= {i for (i,) in db.query(CandidateHistory.interview_id).filter(
+        CandidateHistory.candidateID == candidate_id, CandidateHistory.interview_id.isnot(None))}
+    return {interview_id: n for n, interview_id in enumerate(sorted(ids), start=1)}
+
+
 def visible_panel_or_404(db: Session, user, panel_id: int) -> InterviewPanel:
     panel = db.query(InterviewPanel).filter(InterviewPanel.id == panel_id, panel_scope(db, user)).first()
     if panel is None:

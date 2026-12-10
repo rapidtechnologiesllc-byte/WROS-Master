@@ -205,3 +205,11 @@ def test_five_year_rule_at_every_interview_entry_point(client, db, world):
         schedule_interview(db, users[0], panel_id=panel.json()["id"], candidate_id=candidate.candidateID,
                            start=start, end=start + timedelta(hours=1))
     assert exc.value.status_code == 400 and "Cannot schedule an interview" in exc.value.detail
+
+
+def test_the_auto_hire_check_sees_the_module_candidate_model():
+    """#642 (found in passing): a branch-local `from ... import Candidate` made Candidate a local of the whole function,
+    so the L2-pass branch failed with 'cannot access local variable' and the candidate never reached approval."""
+    from app.api.v1.endpoints import interviews
+
+    assert "Candidate" not in interviews._check_and_auto_submit_for_hire.__code__.co_varnames

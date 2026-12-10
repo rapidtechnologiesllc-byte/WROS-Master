@@ -5,6 +5,7 @@ export const HISTORY_EVENT_TYPES = Object.freeze({
   SCREENING: "Screening",
   INTERVIEW_SCHEDULED: "Interview Scheduled",
   INTERVIEW_COMPLETED: "Interview Completed",
+  INTERVIEW_CANCELLED: "Interview Cancelled",
   OFFER_RELEASED: "Offer Released",
   OFFER_ACCEPTED: "Offer Accepted",
   OFFER_REJECTED: "Offer Rejected",

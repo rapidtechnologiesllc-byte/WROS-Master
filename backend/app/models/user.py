@@ -353,6 +353,8 @@ class Interview(Base):
     mode = Column(String(20), nullable=True)
  
     status = Column(String(50))  # Scheduled, Completed, Cancelled
+    # why it was cancelled (CEO 2026-12-10: a cancel keeps the interview, with its reason)
+    cancel_reason = Column(Text, nullable=True)
 
     feedback_status = Column(String(512), nullable=False, server_default='Pending')  # Pending, Completed, Cancelled
 

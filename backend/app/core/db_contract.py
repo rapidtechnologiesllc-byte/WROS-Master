@@ -2149,6 +2149,9 @@ def _apply_schema_migrations(db: Session):
     _migration_step(db, "slm_decisions.message_id text",
                     "ALTER TABLE IF EXISTS app_schema.slm_decisions ALTER COLUMN message_id TYPE VARCHAR(512) "
                     "USING message_id::text")
+    # a cancelled interview keeps its row and says why (#642)
+    _migration_step(db, "interviews.cancel_reason",
+                    "ALTER TABLE IF EXISTS app_schema.interviews ADD COLUMN IF NOT EXISTS cancel_reason TEXT NULL")
     # who wrote each Thunder email, the AI or the approved template (#629)
     _migration_step(db, "thunder_email_messages.composed_by",
                     "ALTER TABLE IF EXISTS app_schema.thunder_email_messages ADD COLUMN IF NOT EXISTS composed_by VARCHAR(16) NULL")
