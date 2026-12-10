@@ -44,7 +44,7 @@ from sqlalchemy.orm import Session
 
 from app.constants.prompt_templates import PROMPT_TEMPLATES
 from app.models.prompt_execution_log import PromptExecutionLog
-from app.core.gemini_model import gemini_model, gemini_model_url
+from app.core.gemini_model import gemini_model, gemini_model_url, gemini_headers
 
 GEMINI_MODEL_URL = gemini_model_url()
 GEMINI_MODEL_NAME = gemini_model()
@@ -133,7 +133,7 @@ def build_prompt(prompt_type: str, candidate_context: Dict, additional_params: O
 def _default_llm_call(system_prompt: str, user_prompt: str, max_tokens: int, temperature: float, api_key: str) -> str:
     import requests
     resp = requests.post(
-        f"{GEMINI_MODEL_URL}?key={api_key}",
+        GEMINI_MODEL_URL, headers=gemini_headers(api_key),
         json={
             "contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}],
             "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},

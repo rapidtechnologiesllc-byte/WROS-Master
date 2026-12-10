@@ -41,7 +41,7 @@ from sqlalchemy.orm import Session
 
 from app.models.user import Interview, InterviewFeedback, InterviewPanel, Jobs
 from app.models.interview_rehire_review import InterviewRehireReview
-from app.core.gemini_model import gemini_model_url, raise_for_gemini
+from app.core.gemini_model import gemini_model_url, raise_for_gemini, gemini_headers
 
 GEMINI_MODEL_URL = gemini_model_url()
 
@@ -101,7 +101,7 @@ def _past_no_hire_context(db: Session, panels: List[InterviewPanel]) -> str:
 def _default_llm_call(prompt: str, api_key: str) -> str:
     import requests
     resp = requests.post(
-        f"{GEMINI_MODEL_URL}?key={api_key}",
+        GEMINI_MODEL_URL, headers=gemini_headers(api_key),
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 300}},
         timeout=30,
     )

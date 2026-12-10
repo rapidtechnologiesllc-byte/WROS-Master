@@ -50,7 +50,7 @@ from app.core.logging import logger
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
 from app.services.candidate_memory_service import upsert_fact
-from app.core.gemini_model import gemini_model_url, raise_for_gemini
+from app.core.gemini_model import gemini_model_url, raise_for_gemini, gemini_headers
 
 CONFIDENCE_THRESHOLD = 0.6  # BR-01
 MAX_CLARIFICATIONS_PER_FIELD = 1  # BR-03
@@ -158,7 +158,7 @@ def normalize_value(field_name: str, raw_value: str) -> Optional[Union[int, floa
 def _default_llm_call(prompt: str, api_key: str) -> str:
     import requests
     resp = requests.post(
-        f"{GEMINI_MODEL_URL}?key={api_key}",
+        GEMINI_MODEL_URL, headers=gemini_headers(api_key),
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 100}},
         timeout=30,
     )

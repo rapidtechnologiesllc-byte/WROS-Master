@@ -71,7 +71,7 @@ from app.models.submission import Submission
 from app.models.user import Users
 from app.services.notification_service import send_notification
 from app.services.thunder_service import ConsentNotGiven, ConversationOwnedByHuman, DuplicateMessageSuppressed, ThunderPausedError, send_thunder_message
-from app.core.gemini_model import gemini_model_url, raise_for_gemini
+from app.core.gemini_model import gemini_model_url, raise_for_gemini, gemini_headers
 
 # (document_type, document_label, india_only)
 REQUIRED_DOCUMENTS: List[Tuple[str, str, bool]] = [
@@ -164,7 +164,7 @@ def start_document_collection(db: Session, candidate: Candidate, conversation: C
 def _default_llm_call(prompt: str, api_key: str) -> str:
     import requests
     resp = requests.post(
-        f"{GEMINI_MODEL_URL}?key={api_key}",
+        GEMINI_MODEL_URL, headers=gemini_headers(api_key),
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.0, "maxOutputTokens": 20}},
         timeout=30,
     )

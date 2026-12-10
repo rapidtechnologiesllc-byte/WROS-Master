@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 from app.models.candidate import Candidate
 from app.models.candidate_ai import CandidateConversation, ConversationEvent
 from app.models.candidate_memory import CandidateMemory, CandidateMemoryFact, FACT_CATEGORIES
-from app.core.gemini_model import gemini_model_url, raise_for_gemini
+from app.core.gemini_model import gemini_model_url, raise_for_gemini, gemini_headers
 
 MIN_SUMMARY_WORDS = 200
 MAX_SUMMARY_WORDS = 500
@@ -181,7 +181,7 @@ def _log_memory_event(db: Session, candidate_id: str, event_type: str, event_dat
 
 def _default_llm_call(prompt: str, api_key: str) -> str:
     resp = requests.post(
-        f"{GEMINI_MODEL_URL}?key={api_key}",
+        GEMINI_MODEL_URL, headers=gemini_headers(api_key),
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.2, "maxOutputTokens": 800}},
         timeout=30,
     )
