@@ -1432,10 +1432,17 @@ def update_interview(
     if interview.start_time != previous_start:
         from app.models.candidate_history import CandidateHistory
 
-        moved_to = interview.start_time.strftime("%Y-%m-%d %H:%M UTC")
+        from app.core.config import settings
+        from app.services.interview_wording import local_time
+
+        # in the candidate's own time, with the old time and when the new invitation goes (#669)
+        candidate_row = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
+        was = f" (was {local_time(candidate_row, previous_start)})" if previous_start else ""
+        invite_minutes = max(1, round(settings.INTERVIEW_INVITE_DELAY_SECONDS / 60))
         db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Rescheduled",
-                                note=f"Moved to {moved_to}." + (f" Reason: {request.reason.strip()}"
-                                                                 if (request.reason or "").strip() else ""),
+                                note=f"Moved to {local_time(candidate_row, interview.start_time)}{was}. The candidate's "
+                                     f"new invitation goes out within {invite_minutes} minutes."
+                                     + (f" Reason: {request.reason.strip()}" if (request.reason or "").strip() else ""),
                                 performed_by_id=user.UserID, performed_by_name=user.UserName or user.UserEmail,
                                 interview_id=interview.id))
         db.commit()

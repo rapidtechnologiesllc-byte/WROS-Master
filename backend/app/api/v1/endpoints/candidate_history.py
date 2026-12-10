@@ -14,6 +14,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -36,6 +37,17 @@ router = APIRouter(prefix="/history", tags=["candidate-history"])
 # Helpers
 # ---------------------------------------------------------------------------
 
+# when an entry happened: its event time, but never after it was recorded (#669: entries written before 2026-12-10
+# could carry a future time, the booked interview's start)
+HAPPENED_AT = func.least(CandidateHistory.event_at, func.coalesce(CandidateHistory.createdAt, CandidateHistory.event_at))
+
+
+def happened_at(h: CandidateHistory):
+    if h.event_at is not None and h.createdAt is not None:
+        return min(h.event_at, h.createdAt)
+    return h.event_at or h.createdAt
+
+
 def _to_response(h: CandidateHistory, numbers: Optional[dict] = None) -> CandidateHistoryResponse:
     return CandidateHistoryResponse(
         id=h.id,
@@ -48,7 +60,7 @@ def _to_response(h: CandidateHistory, numbers: Optional[dict] = None) -> Candida
         interview_id=h.interview_id,
         interview_number=(numbers or {}).get(h.interview_id) if h.interview_id else None,
         offer_letter_id=h.offer_letter_id,
-        event_at=h.event_at,
+        event_at=happened_at(h),
         created_at=h.createdAt,
     )
 
@@ -128,7 +140,9 @@ def create_candidate_history(
     performed_by_id = request.performed_by_id or user.UserID
     performed_by_name = request.performed_by_name or user.UserName or user.UserEmail
 
-    event_at = request.event_at or datetime.utcnow()
+    # history records what happened, so never a future time (#669: a booking was dated at the interview's time and
+    # sat on top as the "latest update" after the interview had been moved)
+    event_at = min(request.event_at or datetime.utcnow(), datetime.utcnow())
 
     # An interview finishes once: the feedback that finished it already wrote this event.
     if request.event_type == "Interview Completed" and request.interview_id:
@@ -217,7 +231,7 @@ def get_candidate_history(
 
     total = query.count()
     events = (
-        query.order_by(CandidateHistory.event_at.desc(), CandidateHistory.id.desc())
+        query.order_by(HAPPENED_AT.desc(), CandidateHistory.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
@@ -260,7 +274,7 @@ def get_latest_candidate_history(
     events = (
         db.query(CandidateHistory)
         .filter(CandidateHistory.candidateID == candidate_id)
-        .order_by(CandidateHistory.event_at.desc(), CandidateHistory.id.desc())
+        .order_by(HAPPENED_AT.desc(), CandidateHistory.id.desc())
         .limit(n)
         .all()
     )

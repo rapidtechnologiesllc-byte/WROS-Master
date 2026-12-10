@@ -121,3 +121,47 @@ def test_interviews_are_numbered_in_booking_order_counting_ones_only_the_history
     assert {e["interview_number"] for e in history if e["interview_id"]} == {3}
     tab = api.get(w.org_user, f"/api/v1/interviews/candidate-history/{candidate.candidateID}").json()
     assert [(i["id"], i["number"]) for i in tab["interviews"]] == [(first.id, 1), (second.id, 2)]
+
+
+# #669 (CEO 2026-12-10): "Rescheduled meeting details are not sent" and "when we have only Moved to 2026-12-11 16:00 UTC
+# what is Screening scheduled for 2026-12-19 from 21:30 to 22:30" -- the booking was dated at the interview's time, so
+# it sat on top as the latest update after the move; the move said UTC and nothing about the new invitation.
+
+def test_a_move_says_the_new_and_old_time_in_the_candidates_zone_and_that_the_invitation_follows(api, db, w, outbound):
+    candidate = _candidate(db)
+    candidate.timezone = "Asia/Kolkata"
+    interview = _booked(db, candidate)
+    old = interview.start_time
+    new_start = (old + dt.timedelta(days=1)).replace(hour=16, minute=0, second=0, microsecond=0)
+    done = api.put(w.org_user, f"/api/v1/interviews/{interview.id}",
+                   json={"start_time": new_start.isoformat() + "Z", "end_time": (new_start + dt.timedelta(hours=1)).isoformat() + "Z"})
+    assert done.status_code == 200, done.text
+    note = db.query(CandidateHistory).filter_by(candidateID=candidate.candidateID,
+                                                event_type="Interview Rescheduled").one().note
+    assert "9:30 PM (Asia/Kolkata)" in note and "(was " in note and "UTC" not in note
+    assert "new invitation goes out within 5 minutes" in note
+    assert any(kind == "queue" for kind, _ in outbound)  # the new invitation is queued
+
+
+def test_history_is_never_dated_in_the_future_and_old_future_entries_sort_by_when_recorded(api, db, w):
+    candidate = _candidate(db)
+    ahead = dt.datetime.utcnow() + dt.timedelta(days=9)
+    made = api.post(w.org_user, f"/api/v1/history/{candidate.candidateID}",
+                    json={"event_type": "Interview Scheduled", "note": "booked", "event_at": ahead.isoformat()})
+    assert made.status_code in (200, 201), made.text
+    row = db.query(CandidateHistory).filter_by(candidateID=candidate.candidateID, note="booked").one()
+    assert row.event_at <= dt.datetime.utcnow()
+
+    recorded = dt.datetime.utcnow() - dt.timedelta(days=2)
+    stale = CandidateHistory(candidateID=candidate.candidateID, event_type="Interview Scheduled", note="old booking",
+                             event_at=ahead, createdAt=recorded)  # written before the fix
+    newer = CandidateHistory(candidateID=candidate.candidateID, event_type="Interview Rescheduled", note="moved",
+                             event_at=dt.datetime.utcnow() - dt.timedelta(hours=1))
+    db.add_all([stale, newer])
+    db.commit()
+    events = api.get(w.org_user, f"/api/v1/history/{candidate.candidateID}").json()
+    events = events.get("events", events) if isinstance(events, dict) else events
+    order = [e["note"] for e in events]
+    assert order.index("moved") < order.index("old booking")
+    shown = next(e for e in events if e["note"] == "old booking")["event_at"]
+    assert shown.startswith(recorded.isoformat()[:16])
