@@ -20,6 +20,15 @@ def gemini_model_url() -> str:
     return f"{GEMINI_API_BASE}/{gemini_model()}:generateContent"
 
 
+def gemini_headers(api_key: str) -> dict:
+    """The API key travels in Google's x-goog-api-key header, never in the URL: requests puts the URL (query and all)
+    into its connection and timeout errors, and those reach the logs and prompt_execution_log (#650 ai-check found
+    the key stored there)."""
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY not set")
+    return {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+
+
 def raise_for_gemini(resp) -> None:
     """Raise on a failed Gemini call without requests' own error, whose text holds the URL and so the API key
     (it would end up in the logs and in prompt_execution_logs)."""

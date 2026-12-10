@@ -32,7 +32,7 @@ from app.core.llm_prompt_safety import build_safe_prompt, flag_suspicious_patter
 from app.core.tenant_context import conversation_tenant_key, sole_tenant_id
 from app.models.candidate import Candidate, CandidateInfoForm
 from app.models.candidate_ai import CandidateAIAssignment, CandidateConversation, ConversationEvent
-from app.core.gemini_model import gemini_model_url, raise_for_gemini
+from app.core.gemini_model import gemini_model_url, raise_for_gemini, gemini_headers
 
 logger = logging.getLogger(__name__)
 
@@ -557,7 +557,7 @@ def _default_llm_call(prompt: str) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured -- candidate replies cannot be read")
-    resp = requests.post(f"{GEMINI_MODEL_URL}?key={api_key}", timeout=30, json={
+    resp = requests.post(GEMINI_MODEL_URL, headers=gemini_headers(api_key), timeout=30, json={
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": 1024},
     })

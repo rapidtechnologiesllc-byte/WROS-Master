@@ -35,7 +35,7 @@ from app.models.candidate_desire_profile import CandidateDesireProfile
 from app.models.event_log import EventLog
 from app.models.motivation import MotivationContentLibrary, MotivationOutcome
 from app.models.offer_letter import OfferLetter
-from app.core.gemini_model import gemini_model_url, raise_for_gemini
+from app.core.gemini_model import gemini_model_url, raise_for_gemini, gemini_headers
 
 GEMINI_MODEL_URL = gemini_model_url()
 
@@ -163,7 +163,7 @@ GENERIC_NURTURE_MESSAGE = "Hi there -- just wanted to check in and see how thing
 def _default_llm_call(prompt: str, api_key: str) -> str:
     import requests
     resp = requests.post(
-        f"{GEMINI_MODEL_URL}?key={api_key}",
+        GEMINI_MODEL_URL, headers=gemini_headers(api_key),
         json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.5, "maxOutputTokens": 200}},
         timeout=30,
     )

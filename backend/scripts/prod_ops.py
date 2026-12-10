@@ -746,6 +746,85 @@ def issue_fixed(reference: str, note: str) -> int:
         db.close()
 
 
+_URL_KEY = re.compile(r"([?&]key=)[^&\s'\"]+")
+
+
+def _unkeyed(text: str) -> str:
+    """Any API key in a URL (?key=..., &key=...) replaced, so an error message can be shown."""
+    return _URL_KEY.sub(r"\1<redacted>", text)
+
+
+def ai_log_scrub(apply: bool) -> int:
+    """Error messages in prompt_execution_log that hold the Gemini key in a URL (older code raised requests' own
+    error, whose text holds the URL): count them, and with apply redact the key in place. Nothing else changes."""
+    from app.core.database import SessionLocal
+    from app.models.prompt_execution_log import PromptExecutionLog
+
+    db = SessionLocal()
+    try:
+        rows = db.query(PromptExecutionLog).filter(PromptExecutionLog.error_message.ilike("%key=%")).all()
+        changed = [r for r in rows if _unkeyed(r.error_message) != r.error_message]
+        say(f"== {len(changed)} logged error(s) hold an API key in a URL")
+        if not apply:
+            say("dry run: nothing changed (run again with reference=apply to redact)")
+            return 0
+        for row in changed:
+            row.error_message = _unkeyed(row.error_message)
+        db.commit()
+        left = db.query(PromptExecutionLog).filter(PromptExecutionLog.error_message.ilike("%key=%")).all()
+        still = sum(1 for r in left if _unkeyed(r.error_message) != r.error_message)
+        say(f"== redacted {len(changed)}; still holding a key: {still}")
+        return 0 if still == 0 else 1
+    finally:
+        db.close()
+
+
+def ai_check() -> int:
+    """Read-only: is Gemini usable from production? Never prints the key. One tiny call, then the last 7 days of
+    logged AI calls (prompt_execution_log) by outcome."""
+    import os
+    import re as _re
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import func
+
+    from app.core.database import SessionLocal
+    from app.models.prompt_execution_log import PromptExecutionLog
+    from app.services import prompt_framework_service as pf
+
+    key = os.getenv("GEMINI_API_KEY", "")
+    say(f"== Gemini access as this process sees it: {'present' if key else 'MISSING'}, {len(key)} characters")
+    say(f"   model: {pf.GEMINI_MODEL_NAME}")
+    if key:
+        for attempt in (1, 2, 3):  # Google answers 503 under load; a real fault fails all three
+            started = time.monotonic()
+            try:
+                reply = pf._default_llm_call("Answer with the single word OK.", "Say OK.", 5, 0.0, key)
+                say(f"== test call {attempt}: answered in {time.monotonic() - started:.2f}s: {reply[:40]!r}")
+                break
+            except Exception as exc:
+                say(f"== test call {attempt} FAILED after {time.monotonic() - started:.2f}s: {_unkeyed(str(exc))[:300]}")
+                time.sleep(5 * attempt)
+    db = SessionLocal()
+    try:
+        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=7)  # the log stores naive UTC
+        rows = (db.query(PromptExecutionLog.success, func.count(PromptExecutionLog.id))
+                .filter(PromptExecutionLog.created_at >= since).group_by(PromptExecutionLog.success).all())
+        say(f"== logged AI calls, last 7 days: {dict((('ok' if ok else 'failed'), n) for ok, n in rows) or 'none'}")
+        errors = (db.query(PromptExecutionLog.error_message, func.count(PromptExecutionLog.id))
+                  .filter(PromptExecutionLog.created_at >= since, PromptExecutionLog.success.is_(False))
+                  .group_by(PromptExecutionLog.error_message).order_by(func.count(PromptExecutionLog.id).desc())
+                  .limit(5).all())
+        for message, n in errors:
+            say(f"   {n} x {_unkeyed(message or '')[:160]}")
+        keyed = db.query(func.count(PromptExecutionLog.id)).filter(PromptExecutionLog.error_message.ilike("%key=%")).scalar()
+        say(f"== logged errors holding an API key in a URL (all time): {keyed} (prod-ops ai-log-scrub redacts them)")
+    finally:
+        db.close()
+    return 0
+
+
 def import_status() -> int:
     """#641: the last bulk imports as stored, against the candidates actually created (counters can be wrong)."""
     from sqlalchemy import func
@@ -985,6 +1064,10 @@ def main() -> int:
         return perf_probe()
     if command == "load-stats":
         return load_stats()
+    if command == "ai-check":
+        return ai_check()
+    if command == "ai-log-scrub":
+        return ai_log_scrub(apply=os.getenv("OPS_REFERENCE", "").strip() == "apply")
     if command == "import-status":
         return import_status()
     if command == "interview-history-repair":

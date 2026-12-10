@@ -25,7 +25,7 @@ import requests
 from sqlalchemy.orm import Session
 
 from app.models.expense import ExpenseReceipt, ExpenseRecord
-from app.core.gemini_model import gemini_model_url
+from app.core.gemini_model import gemini_model_url, gemini_headers
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ def _read_by_ai(data: bytes, content_type: str) -> Dict:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
-    response = requests.post(f"{GEMINI_MODEL_URL}?key={api_key}", timeout=READ_TIMEOUT_SECONDS, json={
+    response = requests.post(GEMINI_MODEL_URL, headers=gemini_headers(api_key), timeout=READ_TIMEOUT_SECONDS, json={
         "contents": [{"parts": [{"text": PROMPT},
                                 {"inline_data": {"mime_type": content_type,
                                                  "data": base64.b64encode(data).decode()}}]}],
