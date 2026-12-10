@@ -672,6 +672,39 @@ def issue_fixed(reference: str, note: str) -> int:
         db.close()
 
 
+_URL_KEY = re.compile(r"([?&]key=)[^&\s'\"]+")
+
+
+def _unkeyed(text: str) -> str:
+    """Any API key in a URL (?key=..., &key=...) replaced, so an error message can be shown."""
+    return _URL_KEY.sub(r"\1<redacted>", text)
+
+
+def ai_log_scrub(apply: bool) -> int:
+    """Error messages in prompt_execution_log that hold the Gemini key in a URL (older code raised requests' own
+    error, whose text holds the URL): count them, and with apply redact the key in place. Nothing else changes."""
+    from app.core.database import SessionLocal
+    from app.models.prompt_execution_log import PromptExecutionLog
+
+    db = SessionLocal()
+    try:
+        rows = db.query(PromptExecutionLog).filter(PromptExecutionLog.error_message.ilike("%key=%")).all()
+        changed = [r for r in rows if _unkeyed(r.error_message) != r.error_message]
+        say(f"== {len(changed)} logged error(s) hold an API key in a URL")
+        if not apply:
+            say("dry run: nothing changed (run again with reference=apply to redact)")
+            return 0
+        for row in changed:
+            row.error_message = _unkeyed(row.error_message)
+        db.commit()
+        left = db.query(PromptExecutionLog).filter(PromptExecutionLog.error_message.ilike("%key=%")).all()
+        still = sum(1 for r in left if _unkeyed(r.error_message) != r.error_message)
+        say(f"== redacted {len(changed)}; still holding a key: {still}")
+        return 0 if still == 0 else 1
+    finally:
+        db.close()
+
+
 def ai_check() -> int:
     """Read-only: is Gemini usable from production? Never prints the key. One tiny call, then the last 7 days of
     logged AI calls (prompt_execution_log) by outcome."""
@@ -687,17 +720,18 @@ def ai_check() -> int:
     from app.services import prompt_framework_service as pf
 
     key = os.getenv("GEMINI_API_KEY", "")
-    shaped = bool(_re.fullmatch(r"AIza[0-9A-Za-z_-]{35}", key))
-    say(f"== Gemini access as this process sees it: {'present' if key else 'MISSING'}, {len(key)} characters, "
-        f"{'Google format' if shaped else 'NOT Google format (a placeholder?)'}")
+    say(f"== Gemini access as this process sees it: {'present' if key else 'MISSING'}, {len(key)} characters")
     say(f"   model: {pf.GEMINI_MODEL_NAME}")
     if key:
-        started = time.monotonic()
-        try:
-            reply = pf._default_llm_call("Answer with the single word OK.", "Say OK.", 5, 0.0, key)
-            say(f"== test call: answered in {time.monotonic() - started:.2f}s: {reply[:40]!r}")
-        except Exception as exc:  # the error text never holds the key (see _default_llm_call)
-            say(f"== test call FAILED after {time.monotonic() - started:.2f}s: {str(exc)[:300]}")
+        for attempt in (1, 2, 3):  # Google answers 503 under load; a real fault fails all three
+            started = time.monotonic()
+            try:
+                reply = pf._default_llm_call("Answer with the single word OK.", "Say OK.", 5, 0.0, key)
+                say(f"== test call {attempt}: answered in {time.monotonic() - started:.2f}s: {reply[:40]!r}")
+                break
+            except Exception as exc:
+                say(f"== test call {attempt} FAILED after {time.monotonic() - started:.2f}s: {_unkeyed(str(exc))[:300]}")
+                time.sleep(5 * attempt)
     db = SessionLocal()
     try:
         since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=7)  # the log stores naive UTC
@@ -709,7 +743,9 @@ def ai_check() -> int:
                   .group_by(PromptExecutionLog.error_message).order_by(func.count(PromptExecutionLog.id).desc())
                   .limit(5).all())
         for message, n in errors:
-            say(f"   {n} x {(message or '')[:160]}")
+            say(f"   {n} x {_unkeyed(message or '')[:160]}")
+        keyed = db.query(func.count(PromptExecutionLog.id)).filter(PromptExecutionLog.error_message.ilike("%key=%")).scalar()
+        say(f"== logged errors holding an API key in a URL (all time): {keyed} (prod-ops ai-log-scrub redacts them)")
     finally:
         db.close()
     return 0
@@ -954,6 +990,8 @@ def main() -> int:
         return load_stats()
     if command == "ai-check":
         return ai_check()
+    if command == "ai-log-scrub":
+        return ai_log_scrub(apply=reference == "apply")
     if command == "import-status":
         return import_status()
     if command == "interview-history-repair":
