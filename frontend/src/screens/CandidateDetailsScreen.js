@@ -56,6 +56,16 @@ import PreviousOfferModal from "./PreviousOfferModal";
 import { alertDialog } from "../utils/dialogs";
 import { useSoftRefresh } from "../utils/softRefresh";
 
+// the time zone the times on the booking form were entered in, named in the history note (#669)
+const bookerZone = () => {
+  try {
+    return `(${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+  } catch (err) {
+    console.error("[Schedule] could not read the browser's time zone", err);
+    return "(local time)";
+  }
+};
+
 const initialScheduleForm = {
   roundName: "",
   interviewerIds: [],
@@ -999,10 +1009,10 @@ ${jobDescription}
     await attempt("the history entry", () =>
       createCandidateHistoryEvent(candidate?.id, {
         event_type: HISTORY_EVENT_TYPES.INTERVIEW_SCHEDULED,
-        note: `${form.roundName?.trim?.() || "Interview"} scheduled for ${form.interviewDate || "-"} from ${form.startTime || "-"} to ${form.endTime || "-"} (${type || "online"}).`,
+        note: `${form.roundName?.trim?.() || "Interview"} booked for ${form.interviewDate || "-"} from ${form.startTime || "-"} to ${form.endTime || "-"} ${bookerZone()} (${type || "online"}).`,
         interview_id: interviewId,
         performed_by_name: localStorage?.getItem?.("hrms_user_name") || "HR User",
-        event_at: timing.startDateTime,
+        // recorded when it is booked, not at the interview's time (#669: it showed as the latest update after a move)
       }),
     );
     let jobDescription = "";

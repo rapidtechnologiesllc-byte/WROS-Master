@@ -117,6 +117,23 @@ def _wait_for_meeting(db: Session, row: PipelineEmail, message: Any) -> None:
                                retry_at=datetime.utcnow() + timedelta(minutes=2))
 
 
+def _record_invitation(db: Session, row: PipelineEmail, candidate: Candidate, *, sent: bool, why: str = "") -> None:
+    """The candidate's history says when an interview invitation actually went, or why it did not (#669: a resend
+    and a new booking looked unsent because nothing on the timeline said either way)."""
+    if row.kind != "INTERVIEW_INVITE":
+        return
+    from app.models.candidate_history import CandidateHistory
+
+    interview_id = (row.ref or "").partition(":")[0]
+    resent = ":resend-" in (row.ref or "")
+    what = "Meeting details sent again" if resent else "Interview invitation"
+    note = (f"{what}: emailed to {candidate.candidateEmail}." if sent
+            else f"{what} not emailed: {why}.")
+    db.add(CandidateHistory(candidateID=candidate.candidateID, event_type="Email Sent" if sent else "Custom",
+                            note=note, performed_by_name="System", event_at=datetime.utcnow(),
+                            interview_id=int(interview_id) if interview_id.isdigit() else None))
+
+
 class SendPipelineEmailHandler:
     TIMEOUT_SECONDS = TIMEOUT_SECONDS
     MAX_RETRIES = 6
@@ -156,12 +173,15 @@ class SendPipelineEmailHandler:
                     subject, body = candidate_notices.render(db, candidate, row, company)
             except (Superseded, candidate_notices.NotSent) as exc:
                 logger.info(f"[PipelineEmail] handler_complete {email_id}: not sent, {exc}")
+                _record_invitation(db, row, candidate, sent=False, why=str(exc))
+                db.commit()
                 return {"status": "superseded", "email_id": email_id, "reason": str(exc)}
             row.graph_id, _, _ = mailbox.create_draft(candidate.candidateEmail, subject, body, f"pipeline:{row.id}")
             db.commit()
         if mailbox.is_draft(row.graph_id):
             mailbox.send(row.graph_id)
         row.sent_at = datetime.utcnow()
+        _record_invitation(db, row, candidate, sent=True)
         db.commit()
         logger.info(f"[PipelineEmail] handler_complete {email_id}")
         return {"status": "sent", "email_id": email_id, "message_sent": True, "delivery_confirmed": True}
