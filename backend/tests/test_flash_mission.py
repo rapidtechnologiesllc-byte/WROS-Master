@@ -59,7 +59,11 @@ def db(test_db_engine):
 
 @pytest.fixture
 def on(monkeypatch):
+    from app.services import interview_scheduling_service
+
     monkeypatch.setattr(settings, "FLASH_MISSIONS_ENABLED", True)
+    # Flash books only our own employees (#659); the booking path is what these tests follow
+    monkeypatch.setattr(interview_scheduling_service, "is_employee", lambda db, candidate_id: True)
 
 
 @pytest.fixture
@@ -728,3 +732,57 @@ def test_the_sweep_is_a_guarded_scheduled_job():
     job = JOBS["flash_mission_sweep"]
     assert job.sends_external and job.backlog_guard and job.interval == timedelta(minutes=5)
     assert enabled_jobs("flash_mission_sweep", JOBS) == [job]
+
+
+# #659 (CEO 2026-12-10): "auto scheduling is only with the employees for now, for external candidates it has to be
+# co-ordinated".
+
+def test_an_external_candidate_is_coordinated_then_adopted_once_booked(db, on, world, queued, monkeypatch):
+    from app.models.task import Task
+    from app.models.user import PanelMember
+    from app.services import interview_scheduling_service
+    from app.services.interview_verdict_service import ensure_verdict_row
+
+    monkeypatch.setattr(interview_scheduling_service, "is_employee", lambda db, candidate_id: False)
+    skill = f"Rails{uid()}"
+    cand = _cand(db, skill)
+    job = _job(db, world, skill, positions=1)
+    mission = _mission(db, world, job)
+    _sweep(db)
+    _sweep(db, NOW + timedelta(hours=1))
+    assert db.query(Interview).filter_by(candidate_id=cand.candidateID).count() == 0  # nothing booked
+    tasks = db.query(Task).filter(Task.candidate_id == cand.candidateID, Task.title.like("Coordinate L1 interview %")).all()
+    assert len(tasks) == 1 and tasks[0].assigned_to_user_id == world.recruiter.UserID  # asked once
+    [track] = [t for t in _tracks(db, mission) if t.candidate_id == cand.candidateID]
+    assert track.status == "PROPOSED" and track.reason == "COORDINATING" and track.level == "L1"
+
+    panel = InterviewPanel(candidate_id=cand.candidateID, job_id=job.jobID, round_name="L1 Technical")
+    db.add(panel)
+    db.flush()
+    ensure_verdict_row(db, panel, "L1")
+    db.add(PanelMember(panel_id=panel.id, interviewer_id=world.head.UserID))
+    start = NOW + timedelta(days=2)
+    interview = Interview(panel_id=panel.id, candidate_id=cand.candidateID, start_time=start,
+                          end_time=start + timedelta(hours=1), status="Scheduled")
+    db.add(interview)
+    db.flush()
+    _sweep(db, NOW + timedelta(hours=2))
+    db.refresh(track)
+    assert track.status == "SCHEDULED" and track.interview_id == interview.id and track.reason is None
+    assert track.interviewer_user_id == world.head.UserID
+    assert db.get(Task, tasks[0].id).status == "COMPLETED"
+
+
+def test_coordinating_candidates_count_against_the_parallel_cap(db, on, world, queued, monkeypatch):
+    from app.services import interview_scheduling_service
+
+    monkeypatch.setattr(interview_scheduling_service, "is_employee", lambda db, candidate_id: False)
+    skill = f"Rails{uid()}"
+    for i in range(settings.FLASH_PARALLEL_CANDIDATES + 3):
+        _cand(db, skill, name=f"P{i}")
+    job = _job(db, world, skill, positions=1)
+    mission = _mission(db, world, job)
+    _sweep(db)
+    _sweep(db, NOW + timedelta(hours=1))
+    coordinating = [t for t in _tracks(db, mission) if t.reason == "COORDINATING"]
+    assert len(coordinating) == settings.FLASH_PARALLEL_CANDIDATES

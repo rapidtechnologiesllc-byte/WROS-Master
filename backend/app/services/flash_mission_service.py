@@ -372,6 +372,9 @@ def _current_employee(db: Session, candidate_id: str) -> bool:
                                         Employee.status != "EXITED").first() is not None
 
 
+ALREADY_HAS_ROUND = "already has an interview round for this job"
+
+
 def pick_gate(db: Session, mission: FlashMission, candidate: Candidate, user: Users, job: Jobs) -> Optional[str]:
     """Why Flash may not interview this candidate for this job now (None: it may). Run when the
     candidate is picked and again just before scheduling."""
@@ -397,7 +400,7 @@ def pick_gate(db: Session, mission: FlashMission, candidate: Candidate, user: Us
         return "has a past no-hire; a person must justify a new round"
     if db.query(InterviewPanel.id).filter(InterviewPanel.candidate_id == candidate.candidateID,
                                           InterviewPanel.job_id == job.jobID).first():
-        return "already has an interview round for this job"
+        return ALREADY_HAS_ROUND
     employment = interview_check(candidate)
     if not employment["allowed"]:
         return employment["message"]
@@ -459,6 +462,8 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
         return False
     if track.status == "PROPOSED":
         reason = pick_gate(db, mission, candidate, user, job)
+        if reason == ALREADY_HAS_ROUND and _coordinating(track):
+            reason = None  # the recruiter booked the round Flash asked them to coordinate (#659): adopt it below
         if reason:
             _track_status(db, mission, track, "SKIPPED", f"Skipped {name} for {label}: {reason}.", tell=False,
                           reason=reason)
@@ -474,6 +479,8 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
                                     f"{level} interview panel, hiring manager or BU head.",
                      "link": f"/jobs/{job.jobID}"})
         return False
+    if not scheduling.is_employee(db, track.candidate_id):
+        return _coordinate(db, mission, job, track, level, interviewer, candidate, now, graph_call=graph_call)
     slot = next_free_slot(db, interviewer, candidate, now=now, graph_call=graph_call)
     if slot is None:
         _block(db, mission, now, "no_slot",
@@ -523,6 +530,72 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
     _complete_scheduling_tasks(db, track.candidate_id, level)
     db.flush()
     return True
+
+
+COORDINATING = "COORDINATING"  # track.reason of a PROPOSED track whose L1 the recruiter is agreeing (#659)
+
+
+def _coordinating(track: FlashMissionCandidate) -> bool:
+    return track.status == "PROPOSED" and track.reason == COORDINATING
+
+
+def _coordinate(db: Session, mission: FlashMission, job: Jobs, track: FlashMissionCandidate, level: str,
+                interviewer: Users, candidate: Optional[Candidate], now: datetime, *,
+                graph_call: Optional[Callable] = None) -> bool:
+    """An external candidate's round is not booked by Flash (CEO 2026-12-10, #659: "auto scheduling is only with the
+    employees for now, for external candidates it has to be co-ordinated"). The recruiter gets one task to agree the
+    time, with the interviewer's next free time; once a person books the round, Flash adopts that interview and carries
+    on. True when an interview was adopted."""
+    from app.models.task import Task
+    from app.models.user import PanelMember
+    from app.services.interview_slot_service import next_free_slot
+    from app.services.interview_wording import round_level
+
+    name, label = candidate_label(candidate), _job_label(db, job)
+    booked = (db.query(Interview).filter(Interview.candidate_id == track.candidate_id, Interview.status == "Scheduled")
+              .order_by(Interview.id.desc()).all())
+    for interview in booked:
+        panel = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()
+        if panel is None or round_level(db, panel) != level:
+            continue
+        member = db.query(PanelMember.interviewer_id).filter(PanelMember.panel_id == panel.id).first()
+        track.panel_id, track.interview_id, track.level = panel.id, interview.id, level
+        track.interviewer_user_id = member[0] if member else None
+        track.feedback_chases, track.last_chased_at, track.reason = 0, None, None
+        for task in db.query(Task).filter(Task.candidate_id == track.candidate_id, Task.category == TASK_CATEGORY,
+                                          Task.title.like(f"Coordinate {level} interview %"),
+                                          Task.status.notin_(OPEN_TASK_EXCLUDED)).all():
+            task.status, task.completed_at = "COMPLETED", datetime.utcnow()
+        mission.last_progress_at = now
+        requester = db.query(Users).filter(Users.UserID == mission.requested_by_user_id).first()
+        _track_status(db, mission, track, "SCHEDULED",
+                      f"{label}: {name}'s {level} is booked for "
+                      f"{_local(interview.start_time, requester.timezone if requester else None)}.")
+        _complete_scheduling_tasks(db, track.candidate_id, level)
+        db.flush()
+        return True
+    title = f"Coordinate {level} interview with {name}"[:300]
+    if db.query(Task.id).filter(Task.candidate_id == track.candidate_id, Task.category == TASK_CATEGORY,
+                                Task.title == title).first() is None:
+        try:
+            slot = next_free_slot(db, interviewer, candidate, now=now, graph_call=graph_call)
+        except Exception as exc:  # the suggestion is a help, never a reason to stop
+            logger.error(f"[FlashMission] free time for {interviewer.UserID} not read: {exc}", exc_info=True)
+            slot = None
+        free = f" {_person(interviewer)} is free {_local(slot[0], interviewer.timezone)}." if slot else ""
+        _task(db, mission, _recruiter_id(db, mission, job), title,
+              f"{name} is an external candidate for {label}, so Flash does not book the interview. Agree a time with "
+              f"them for the {level} ({LEVEL_LABELS.get(level, level)}) round with {_person(interviewer)}.{free} Book "
+              "it on their Interview tab and Flash carries on from there.",
+              f"/candidates/{track.candidate_id}?tab=interview", track.candidate_id)
+        _event(db, mission, "track_coordinating",
+               f"{label}: {name} is an external candidate, so I've asked the recruiter to agree the {level} time "
+               "with them.", candidate_id=track.candidate_id)
+    track.level = level
+    if track.status == "PROPOSED":
+        track.reason = COORDINATING
+    db.flush()
+    return False
 
 
 def _complete_scheduling_tasks(db: Session, candidate_id: str, level: str) -> None:
@@ -672,14 +745,19 @@ def _fill(db: Session, mission: FlashMission, job: Jobs, user: Users, now: datet
     if not _may_email(db):
         return 0
     tracks = db.query(FlashMissionCandidate).filter(FlashMissionCandidate.mission_id == mission.id).all()
-    interviewing = sum(1 for t in tracks if t.status in INTERVIEWING and t.status != "PROPOSED")
+    interviewing = sum(1 for t in tracks if t.status in INTERVIEWING and (t.status != "PROPOSED" or _coordinating(t)))
     cap = max(mission.positions - filled, 0) * settings.FLASH_PARALLEL_CANDIDATES
     scheduled = 0
-    for track in [t for t in tracks if t.status == "PROPOSED"]:  # picked earlier, scheduling was blocked
+    for track in [t for t in tracks if _coordinating(t)]:  # counted already: is their L1 booked yet? (#659)
+        if _schedule(db, mission, job, user, track, "L1", now, **calls):
+            scheduled += 1
+    for track in [t for t in tracks if t.status == "PROPOSED" and not _coordinating(t)]:  # scheduling was blocked
         if interviewing >= cap:
             return scheduled
         if _schedule(db, mission, job, user, track, "L1", now, **calls):
             interviewing, scheduled = interviewing + 1, scheduled + 1
+        elif _coordinating(track):
+            interviewing += 1
         elif mission.state == "BLOCKED":
             return scheduled
     tracked = {t.candidate_id for t in tracks}
@@ -701,6 +779,8 @@ def _fill(db: Session, mission: FlashMission, job: Jobs, user: Users, now: datet
                 continue
             if _schedule(db, mission, job, user, track, "L1", now, **calls):
                 interviewing, scheduled = interviewing + 1, scheduled + 1
+            elif _coordinating(track):
+                interviewing += 1
             elif mission.state == "BLOCKED":
                 return scheduled
             if interviewing >= cap:
