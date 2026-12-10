@@ -37,6 +37,21 @@ class PositionTotals(BaseModel):
     still_to_hire: int
 
 
+class InterviewerRow(BaseModel):
+    """#643: one panel member's interviews in the window; each held interview with their feedback is a point."""
+    user_id: str
+    name: Optional[str] = None
+    points: int
+    not_attended: int
+    rank: int
+
+
+class InterviewLeadersResponse(BaseModel):
+    date_from: date
+    date_to: date
+    leaders: List[InterviewerRow]
+
+
 class HiringAnalyticsResponse(BaseModel):
     date_from: date
     date_to: date
@@ -45,3 +60,4 @@ class HiringAnalyticsResponse(BaseModel):
     recruiters: List[FunnelRow]
     positions: List[PositionRow]
     position_totals: PositionTotals
+    interviewers: List[InterviewerRow] = []

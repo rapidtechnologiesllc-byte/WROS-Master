@@ -22,3 +22,12 @@ export const getHiringAnalytics = async ({ dateFrom, dateTo } = {}) => {
   }
   return data;
 };
+
+// #643: this month's top interviewers, for every employee's home screen
+export const getInterviewLeaders = async () => {
+  const { data } = await apiRequest("/analytics/interview-leaders", { method: "GET" });
+  if (!data || !Array.isArray(data.leaders)) {
+    throw new Error("Unexpected response: no interview leaderboard.");
+  }
+  return data;
+};

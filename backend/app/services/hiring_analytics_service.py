@@ -8,11 +8,12 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.core.bu_scope import apply_bu_scope_to_candidate_query
+from app.core.bu_scope import apply_bu_scope_to_candidate_query, candidate_scope_filter
 from app.core.visibility import get_user_bu_ids
 from app.models.candidate import Candidate
 from app.models.hiring_pipeline import CLOSED_STAGES, STAGES, HiringPipeline, HiringPipelineEvent
-from app.models.user import Jobs, Users
+from app.models.user import Interview, Jobs, Users
+from app.services.interviewer_points_service import interviewer_points
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,9 @@ def hiring_analytics(db: Session, user: Users, *, date_from: Optional[date] = No
         _count(row, candidate, journey)
 
     positions = _positions(db, user)
+    # #643: interviews each panel member took in the window (a point each), over the interviews the viewer can see
+    interviewers = interviewer_points(db, user.tenant_id, start, end,
+                                      scope=candidate_scope_filter(db, user, Interview.candidate_id))
     def order(row: Dict) -> tuple:
         return -row["hired"], -row["added"], row["label"]
 
@@ -189,5 +193,6 @@ def hiring_analytics(db: Session, user: Users, *, date_from: Optional[date] = No
         "sources": sorted((_finish(r) for r in sources.values()), key=order),
         "recruiters": sorted((_finish(r) for r in recruiters.values()), key=order),
         "positions": positions,
+        "interviewers": interviewers,
         "position_totals": {key: sum(r[key] for r in positions) for key in ("positions", "hired", "offers_out", "in_progress", "still_to_hire")},
     }
