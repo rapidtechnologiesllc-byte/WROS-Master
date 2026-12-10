@@ -10,7 +10,7 @@ const _uploadDocument = async (path, file, token) => {
   if (!file) throw new Error("File is required.");
   const formData = new FormData();
   formData.append("file", file);
-  const response = await sendForm(`${getApiBaseUrl()}${path}`, {
+  const response = await sendForm(`${getApiBaseUrl()}/api/v1${path}`, {
     method: "POST",
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     body: formData,
@@ -112,7 +112,7 @@ export const getMyDocuments = async () => {
 export const viewDocument = async (documentId) => {
   const token = localStorage.getItem("hrms_token");
   const response = await fetch(
-    `${getApiBaseUrl()}/documents/${encodeURIComponent(documentId)}/view`,
+    `${getApiBaseUrl()}/api/v1/documents/${encodeURIComponent(documentId)}/view`,
     {
       method: "GET",
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
