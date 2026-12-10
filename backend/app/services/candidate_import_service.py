@@ -18,7 +18,8 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import update
+from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.logging import logger
@@ -269,7 +270,9 @@ def start(db: Session, file_name: str, data: bytes, user, tenant_id: int) -> Can
         raise ImportRefused(f"An import is already running ({active.file_name}); cancel it or wait for it to finish")
     job = CandidateImportJob(
         id=str(uuid.uuid4()), tenant_id=tenant_id, file_name=file_name[:512], file_blob=gzip.compress(data),
-        status="QUEUED", next_row=0, imported=0, duplicates=0, errors_count=0, error_rows=[], candidate_ids=[],
+        # #641: a fresh heartbeat, or another server process's status read takes it for stalled and runs it too
+        status="QUEUED", heartbeat_at=datetime.utcnow(), next_row=0, imported=0, duplicates=0, errors_count=0,
+        error_rows=[], candidate_ids=[],
         created_by_user_id=getattr(user, "UserID", None), created_by_name=getattr(user, "UserName", None),
     )
     db.add(job)
@@ -349,11 +352,23 @@ def _one(db: Session, job: CandidateImportJob, item: Dict, password_hash: str, r
     return f"imported:{candidate.candidateID}"
 
 
+def _exists(db: Session, item: Dict) -> bool:
+    from app.models.candidate import Candidate
+
+    return bool(item["email"]) and db.query(Candidate.candidateID).filter(
+        func.lower(Candidate.candidateEmail) == item["email"].lower()).first() is not None
+
+
 def run(job_id: str, session_factory: Optional[Callable[[], Session]] = None) -> None:
     from app.core.database import SessionLocal
     from app.core.security import get_password_hash
 
     db = (session_factory or SessionLocal)()
+    owner = _own(db, job_id)
+    if owner is False:
+        db.close()
+        logger.info(f"[CandidateImport] {job_id}: another server process is running it")
+        return
     try:
         job = db.query(CandidateImportJob).filter_by(id=job_id).one()
         if job.status not in ("QUEUED", "PROCESSING") or job.file_blob is None:
@@ -364,6 +379,7 @@ def run(job_id: str, session_factory: Optional[Callable[[], Session]] = None) ->
             _finish(db, job, "FAILED", str(exc))
             return
         job.status, job.total_rows, job.heartbeat_at = "PROCESSING", len(rows), datetime.utcnow()
+        job.failure = None  # a resumed import: the reason it stopped no longer applies
         db.commit()
         # One password hash per import for a secret nobody knows: candidates set their own through the portal's
         # reset. Hashing per row (bcrypt) would take hours for 38k rows.
@@ -375,22 +391,36 @@ def run(job_id: str, session_factory: Optional[Callable[[], Session]] = None) ->
                 return
             start_at, end_at = job.next_row, min(job.next_row + BATCH, len(rows))
             errors, ids = list(job.error_rows or []), list(job.candidate_ids or [])
+            # #641: counted here and written once per batch: a counter changed per row would hold the job's row
+            # locked for the whole batch (cancel and every other writer wait, then time out)
+            new = duplicates = failed = 0
             for index in range(start_at, end_at):
                 item = map_row(rows[index], found, header)
                 try:
                     with db.begin_nested():
                         outcome = _one(db, job, item, password_hash, recruiters)
+                except IntegrityError as exc:
+                    # added by someone else between the duplicate check and the insert: a duplicate, not an error
+                    if _exists(db, item):
+                        duplicates += 1
+                        continue
+                    failed += 1
+                    if len(errors) < ERROR_ROWS_KEPT:
+                        errors.append({"row": index + 1, "email": item["email"], "reason": str(exc.orig)[:300]})
+                    continue
                 except Exception as exc:  # one bad row is reported, the import goes on
-                    job.errors_count += 1
+                    failed += 1
                     if len(errors) < ERROR_ROWS_KEPT:
                         errors.append({"row": index + 1, "email": item["email"], "reason": str(exc)[:300]})
                     continue
                 if outcome == "duplicate":
-                    job.duplicates += 1
+                    duplicates += 1
                 else:
-                    job.imported += 1
+                    new += 1
                     ids.append(outcome.split(":", 1)[1])
             job.error_rows, job.candidate_ids = errors, ids
+            job.imported, job.duplicates = job.imported + new, job.duplicates + duplicates
+            job.errors_count += failed
             job.next_row, job.heartbeat_at = end_at, datetime.utcnow()
             db.commit()
             logger.info(f"[CandidateImport] {job.id}: {end_at}/{len(rows)} rows, {job.imported} new, "
@@ -405,7 +435,38 @@ def run(job_id: str, session_factory: Optional[Callable[[], Session]] = None) ->
             db.commit()  # stays PROCESSING: the next status read resumes it from next_row
         raise
     finally:
+        if owner is not None:
+            _release(owner, job_id)
         db.close()
+
+
+def _own(db: Session, job_id: str):
+    """#641: one runner per import across every server process. A Postgres session lock held for the whole run on
+    its own connection: a second runner (another process's resume, a double launch) gets False and stops; a
+    process that dies loses the lock with its connection, so the next resume takes over. None = no Postgres
+    (tests): the in-process guard in launch() is all there is."""
+    from sqlalchemy import text
+
+    bind = db.get_bind()
+    bind = getattr(bind, "engine", bind)  # a session bound to a connection (tests) still locks on its own one
+    if bind.dialect.name != "postgresql":
+        return None
+    connection = bind.connect()
+    took = connection.execute(text("select pg_try_advisory_lock(641001, hashtext(:job))"), {"job": job_id}).scalar()
+    if not took:
+        connection.close()
+        return False
+    return connection
+
+
+def _release(connection, job_id: str) -> None:
+    """Unlock before the connection goes back to the pool: a pooled connection keeps a session lock."""
+    from sqlalchemy import text
+
+    try:
+        connection.execute(text("select pg_advisory_unlock(641001, hashtext(:job))"), {"job": job_id})
+    finally:
+        connection.close()
 
 
 def _finish(db: Session, job: CandidateImportJob, status: str, failure: Optional[str]) -> None:
