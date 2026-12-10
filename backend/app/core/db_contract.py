@@ -586,7 +586,10 @@ def _initialize_tenant():
     try:
         tenant = db.query(Tenant).order_by(Tenant.id).first()
         if not tenant:
-            tenant = Tenant(name=settings.PRIMARY_TENANT_NAME)
+            # The primary company is tenant 1, whatever the id sequence says: inserts rolled back on this database
+            # (tests, a failed restore) advance the sequence, and the parent company came up as tenant 2 while the
+            # app and its seeds take tenant 1 as the primary one (#650: it broke permissions in the test suite)
+            tenant = Tenant(id=1, name=settings.PRIMARY_TENANT_NAME)
             db.add(tenant)
             db.commit()
             logger.info(f"[Contract] Created primary tenant: {tenant.name} (id={tenant.id})")
