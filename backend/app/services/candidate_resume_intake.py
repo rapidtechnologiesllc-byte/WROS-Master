@@ -81,6 +81,19 @@ def fill_empty_sections(db: Session, candidate: Candidate, parsed: Dict[str, Any
     candidate_id = candidate.candidateID
     filled: List[str] = []
 
+    # The profile's total experience is what the 5-year rule reads (total_experience_months follows
+    # candidateExperience): a resume that states it fills an empty profile, so a known candidate is never blocked
+    # as "experience unknown" (#678, CEO 2026-12-10: "Experience info should come from profile")
+    if not (candidate.candidateExperience or "").strip():
+        from app.models.candidate_resume_parsed import CandidateResumeParsed
+
+        stored = db.query(CandidateResumeParsed.total_experience_years).filter_by(candidate_id=candidate_id).scalar()
+        years = stored if isinstance(stored, (int, float)) else parsed.get("total_experience_years")
+        if isinstance(years, (int, float)) and years > 0:
+            candidate.candidateExperience = f"{years:g} years"
+            candidate.total_experience_months = round(years * 12)
+            filled.append("Experience (years)")
+
     education = [e for e in parsed.get("education") or [] if isinstance(e, dict) and (e.get("institution") or e.get("degree"))]
     if education and not db.query(CandidateEducationForm.formID).filter(
             CandidateEducationForm.candidateID == candidate_id).first():

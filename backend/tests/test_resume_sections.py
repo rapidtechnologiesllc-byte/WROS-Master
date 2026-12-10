@@ -269,3 +269,31 @@ Majesco Consulting
 
 def test_a_certification_named_only_in_the_summary_counts():
     assert [c["name"] for c in ResumeSLM.parse_resume("Summary\nRecently achieved Guidewire ACE Certification, showing skill.\n")["certifications"]] == ["Guidewire ACE Certification"]
+
+
+def test_a_resumes_total_experience_fills_an_empty_profile_and_never_overwrites_one(db, w):
+    """#678: Parbeen had 14 years on his resume but none on the profile, so every interview was refused as
+    'experience unknown'. The resume's figure fills an empty profile; what a recruiter typed stays."""
+    from app.services.submission_service import check_experience_eligibility
+
+    empty = _candidate(db, candidateExperience=None)
+    typed = _candidate(db, candidateExperience="6 years")
+    for candidate in (empty, typed):
+        db.add(CandidateResumeParsed(candidate_id=candidate.candidateID, tenant_id="1", total_experience_years=14))
+    db.commit()
+    assert "Experience (years)" in intake.fill_empty_sections(db, empty, {})
+    assert "Experience (years)" not in intake.fill_empty_sections(db, typed, {"total_experience_years": 14})
+    db.commit()
+    db.refresh(empty)
+    db.refresh(typed)
+    assert empty.candidateExperience == "14 years" and empty.total_experience_months == 168
+    assert check_experience_eligibility(empty)["is_eligible"]
+    assert typed.candidateExperience == "6 years" and typed.total_experience_months == 72
+
+
+def test_unknown_experience_says_what_to_fill_in():
+    from types import SimpleNamespace
+
+    from app.services.submission_service import check_experience_eligibility
+
+    assert "Experience field" in check_experience_eligibility(SimpleNamespace(total_experience_months=None))["message"]

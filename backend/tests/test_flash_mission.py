@@ -252,7 +252,7 @@ def test_ineligible_candidates_are_never_interviewed(db, on, world, queued):
     db.flush()
     _sweep(db, NOW + timedelta(hours=5))
     (track,) = _tracks(db, mission)
-    assert track.status == "SKIPPED" and "not been verified" in track.reason and db.query(InterviewPanel).filter_by(
+    assert track.status == "SKIPPED" and "no total experience yet" in track.reason and db.query(InterviewPanel).filter_by(
         candidate_id=later.candidateID).count() == 0
 
     from app.services import interview_scheduling_service as scheduling

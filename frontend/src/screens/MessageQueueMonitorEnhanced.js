@@ -156,6 +156,14 @@ const MessageQueueMonitorEnhanced = () => {
         )}
       </div>
 
+      {healthMetrics?.stuck_waiting?.length > 0 && (
+        <div className="error-message">
+          ⚠ Waiting over an hour:
+          {healthMetrics.stuck_waiting.map((s) => (
+            <div key={s.type}>{s.type}: {s.count} task(s){s.reason ? ` (${s.reason})` : ''}</div>
+          ))}
+        </div>
+      )}
       {error && <div className="error-message">⚠ {error}</div>}
       {healthError && <div className="error-message">⚠ {healthError}</div>}
 

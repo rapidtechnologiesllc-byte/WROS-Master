@@ -256,15 +256,18 @@ class InterviewMeetingHandler:
     @staticmethod
     def process(message, db: Session, **_kwargs) -> Dict:
         from app.services.delivery_errors import DeliveryDeferred
-        from app.services.interview_slot_service import graph_enabled
-
         interview_id = (message.payload or {}).get("interview_id")
         if not interview_id:
             raise ValueError("interview_meeting_flash needs interview_id")
-        if not graph_enabled():
+        if not meetings_enabled():
             raise DeliveryDeferred("Microsoft Graph is not configured: the Teams meeting waits")
         action = (message.payload or {}).get("action") or "create"
         try:
+            if action in ("move", "attendees", "details"):
+                interview = db.get(Interview, int(interview_id))
+                if interview is None or interview.status != "Scheduled":
+                    # a stale change (the interview was cancelled since): never touch a cancelled meeting again
+                    return {"interview_id": interview_id, "action": "skipped: interview is not scheduled"}
             if action in ("move", "cancel", "attendees", "details"):
                 return {"interview_id": interview_id, "action": change_meeting(db, int(interview_id), action)}
             link = ensure_online_meeting(db, int(interview_id))
@@ -276,9 +279,15 @@ class InterviewMeetingHandler:
 def meeting_pending(db: Session, interview: Interview) -> bool:
     """The invitation should wait: an ONLINE interview whose meeting is still being made (only when HRMS can make
     meetings at all: without Microsoft Graph nothing is coming, so it never waits)."""
-    from app.services.interview_slot_service import graph_enabled
+    return needs_meeting(interview) and meetings_enabled()
 
-    return needs_meeting(interview) and graph_enabled()
+
+def meetings_enabled() -> bool:
+    """HRMS can make, move and cancel Teams meetings: Microsoft Graph is configured. Not tied to
+    FLASH_USE_GRAPH_CALENDAR, which only switches Flash's free/busy lookups (#675)."""
+    from app.core.graph_auth import GraphServiceAuth
+
+    return GraphServiceAuth.is_configured()
 
 
 RECORDING_REQUIRED = True  # CEO 2026-11-28: every online interview is recorded and transcribed; not a setting to turn off
