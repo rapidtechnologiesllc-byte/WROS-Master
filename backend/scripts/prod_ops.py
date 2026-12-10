@@ -520,6 +520,7 @@ def thunder_why(candidate_id: str) -> int:
         say(f"queue items mentioning the candidate: {len(items)}")
         for q in items:
             say(f"  {q.created_at} {q.type} {q.status} retries {q.retry_count} scheduled {q.scheduled_for or '-'} "
+                f"retry at {q.next_retry_at or '-'} last tried {q.last_attempted_at or '-'} "
                 f"error: {(q.error or '-')[:300]}")
         return 0
     finally:

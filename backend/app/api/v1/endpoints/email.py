@@ -362,9 +362,9 @@ def send_interview_invite_by_id(
 
     # The screen is already waiting on Graph here: make the interview's recorded Teams meeting now (the same
     # idempotent call the queue makes, so never two meetings), then the email carries its link
-    from app.services.interview_slot_service import graph_enabled
+    from app.services.interview_meeting_service import meetings_enabled
 
-    if create_teams_event and graph_enabled():
+    if create_teams_event and meetings_enabled():
         from app.services.interview_meeting_service import MeetingNotCreated, ensure_online_meeting, needs_meeting
 
         if interview.mode is None and not interview.meeting_link:

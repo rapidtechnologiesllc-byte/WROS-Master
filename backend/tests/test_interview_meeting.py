@@ -178,3 +178,46 @@ def test_a_renamed_round_updates_the_teams_event_title_and_text(db):
     assert "Teams meeting title and text updated." in notes
     with pytest.raises(ValueError):
         scheduling.rename_round(db, interview, "  ", by="tester")
+
+
+def test_meeting_work_needs_only_graph_not_the_flash_calendar_setting(db, monkeypatch):
+    """#675: the Flash free/busy setting was off in production, so every Teams move and cancel waited forever."""
+    from app.core.config import settings
+    from app.core.graph_auth import GraphServiceAuth
+
+    monkeypatch.setattr(settings, "FLASH_USE_GRAPH_CALENDAR", False)
+    monkeypatch.setattr(GraphServiceAuth, "is_configured", staticmethod(lambda: True))
+    assert meetings.meetings_enabled()
+    interview = _interview(db)
+    interview.outlook_event_id = "AAMk/evt=="
+    db.commit()
+    moved = []
+    monkeypatch.setattr(meetings, "change_meeting", lambda _db, iid, action: moved.append((iid, action)) or action)
+    message = SimpleNamespace(payload={"interview_id": interview.id, "action": "move"})
+    assert meetings.InterviewMeetingHandler.process(message, db)["action"] == "move"
+    assert moved == [(interview.id, "move")]
+
+
+def test_a_stale_move_never_touches_a_cancelled_meeting(db, monkeypatch):
+    from app.core.graph_auth import GraphServiceAuth
+
+    monkeypatch.setattr(GraphServiceAuth, "is_configured", staticmethod(lambda: True))
+    interview = _interview(db)
+    interview.status = "Cancelled"
+    db.commit()
+    calls = []
+    monkeypatch.setattr(meetings, "change_meeting", lambda *a, **k: calls.append(a) or "move")
+    result = meetings.InterviewMeetingHandler.process(
+        SimpleNamespace(payload={"interview_id": interview.id, "action": "move"}), db)
+    assert result["action"].startswith("skipped") and calls == []
+    meetings.InterviewMeetingHandler.process(SimpleNamespace(payload={"interview_id": interview.id, "action": "cancel"}), db)
+    assert len(calls) == 1  # the cancel itself still runs
+
+
+def test_without_graph_the_meeting_waits(db, monkeypatch):
+    from app.core.graph_auth import GraphServiceAuth
+    from app.services.delivery_errors import DeliveryDeferred
+
+    monkeypatch.setattr(GraphServiceAuth, "is_configured", staticmethod(lambda: False))
+    with pytest.raises(DeliveryDeferred):
+        meetings.InterviewMeetingHandler.process(SimpleNamespace(payload={"interview_id": 1, "action": "move"}), db)

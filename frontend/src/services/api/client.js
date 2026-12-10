@@ -172,7 +172,49 @@ const authorizationOf = (headers) => {
   return headers.Authorization || headers.authorization || null;
 };
 
-export const sendForm = async (url, init = {}) => {
+// Every failed save, booking or upload says why on the page itself, whatever the page and wherever the user has
+// scrolled (CEO 2026-12-10: "Every page should have warning and error messages", page-level, not toasts; a resume
+// upload failed with its message off-screen). The page shell shows it (components/PageRequestErrors). Reads (GET)
+// stay quiet: optional data that is not there yet is not an error. A sign-in that ran out is left to the redirect.
+const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+const reasonOf = async (response) => {
+  try {
+    const data = await response.clone().json();
+    const detail = data?.detail ?? data?.message ?? data?.error;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) return detail.map((d) => d?.msg || JSON.stringify(d)).join("; ");
+    if (detail) return JSON.stringify(detail);
+  } catch (err) {
+    console.error(`[API] the failure's body could not be read: ${err.message}`);
+  }
+  return `the server answered ${response.status}`;
+};
+
+export const REQUEST_FAILED_EVENT = "hrms:request-failed";
+
+export const announceFailure = (message) => {
+  window.dispatchEvent(new CustomEvent(REQUEST_FAILED_EVENT, { detail: { message: `Not saved: ${message}` } }));
+};
+
+const sendAndAnnounce = async (url, init) => {
+  const method = String(init.method || "GET").toUpperCase();
+  let response;
+  try {
+    response = await sendParts(url, init);
+  } catch (error) {
+    if (WRITES.has(method)) announceFailure(`the server could not be reached (${error.message})`);
+    throw error;
+  }
+  if (!response.ok && WRITES.has(method) && response.status !== 401) {
+    announceFailure(await reasonOf(response));
+  }
+  return response;
+};
+
+export const sendForm = (url, init = {}) => sendAndAnnounce(url, init);
+
+const sendParts = async (url, init = {}) => {
   const { body } = init;
   if (!(body instanceof FormData)) return fetch(url, init);
   let estimate = 0;
@@ -182,8 +224,9 @@ export const sendForm = async (url, init = {}) => {
   const encoded = new Request(url, { method: "POST", body });
   const contentType = encoded.headers.get("content-type");
   const whole = await encoded.blob();
-  const origin = new URL(url, window.location.href);
-  const partsUrl = `${origin.origin}${origin.pathname.replace(/\/api\/v1\/.*$/, "")}/api/v1/uploads/parts`;
+  // Always the backend's own address: built from the upload's URL it broke for every path without /api/v1 in it
+  // (resume, PAN, Aadhaar: /api/documents/upload/... -> .../upload/resume/api/v1/uploads/parts, a 404) (#678)
+  const partsUrl = `${API_BASE_URL}/api/v1/uploads/parts`;
   const total = Math.ceil(whole.size / PIECE_BYTES);
   const uploadId = newUploadId();
   for (let index = 0; index < total; index += 1) {
