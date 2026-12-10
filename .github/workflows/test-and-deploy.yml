@@ -179,7 +179,8 @@ jobs:
             scp -o StrictHostKeyChecking=no -P 22587 /tmp/deploy.bundle               ${{ env.PROD_USER }}@${{ env.PROD_SERVER }}:/tmp/wros-deploy.bundle
             BUNDLE=/tmp/wros-deploy.bundle
           fi
-          $SSH "bash -s -- $BUNDLE $SHA" < backend/scripts/deploy_backend.sh
+          # web server processes (#627): repository variable PROD_WEB_CONCURRENCY; empty leaves the server as is
+          $SSH "WEB_CONCURRENCY_TARGET='${{ vars.PROD_WEB_CONCURRENCY }}' bash -s -- $BUNDLE $SHA" < backend/scripts/deploy_backend.sh
 
       - name: Deployment summary
         if: always()
