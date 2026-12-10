@@ -88,6 +88,15 @@ def candidate_display_name(candidate: Optional[Candidate]) -> str:
 
 # --------------------------------------------------------------------------- gates
 
+def is_employee(db: Session, candidate_id: str) -> bool:
+    """The person is our employee (an Employee linked to the candidate record, not exited). CEO 2026-12-10 (#659):
+    "auto scheduling is only with the employees for now, for external candidates it has to be co-ordinated"."""
+    from app.models.employee import Employee
+
+    return db.query(Employee.id).filter(Employee.candidate_id == candidate_id,
+                                        Employee.status != "EXITED").first() is not None
+
+
 def require_experience(candidate: Candidate, level: Optional[str] = None) -> None:
     """CEO rule: nobody under 5 years' experience (or unverified) is interviewed. A screening call (level SCREEN)
     is where the recruiter verifies experience (CEO 2026-11-27), so an unverified candidate may have one; a
@@ -388,6 +397,30 @@ def mark_invite_sent(db: Session, interview: Interview) -> None:
         db.add(row)
     if row.sent_at is None:
         row.sent_at = datetime.utcnow()
+
+
+def rename_round(db: Session, interview: Interview, name: str, by: str, level: str = "OTHER") -> str:
+    """Rename the interview's round (CEO 2026-12-10, #659: a call Thunder booked as an introductory screening call for
+    a candidate at offer is an "Onboarding touch base"). The round's level follows (OTHER: not a screening, so no
+    "get to know you" wording); the candidate's history says so. Flushes; the caller commits and then updates the
+    Teams event (interview_meeting_service.change_meeting "details"). Returns the old name."""
+    from app.models.candidate_history import CandidateHistory
+    from app.services.interview_verdict_service import ensure_verdict_row
+
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("A round needs a name")
+    panel = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()
+    if panel is None:
+        raise ValueError(f"Interview {interview.id} has no round")
+    old = panel.round_name
+    panel.round_name = name[:50]
+    ensure_verdict_row(db, panel, level)
+    db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Updated", interview_id=interview.id,
+                            performed_by_name=by, event_at=datetime.utcnow(),
+                            note=f"Round renamed from {old or 'unnamed'} to {panel.round_name}."))
+    db.flush()
+    return old
 
 
 # --------------------------------------------------------------------------- a meeting set up in Outlook

@@ -150,3 +150,31 @@ def test_a_refused_organizer_does_not_stop_the_others_and_plain_text_is_the_fall
 
     text = fetch_transcript(["blocked@x.com", "ok@x.com"], "https://teams/join", http=SimpleNamespace(get=get), token="t")
     assert text == "Hello, tell me about Guidewire."
+
+
+def test_a_renamed_round_updates_the_teams_event_title_and_text(db):
+    """#659 (CEO 2026-12-10): Thunder's "Introductory call" for a candidate at offer becomes an "Onboarding touch base":
+    the round is no longer a screening, the event's title and text follow, the history says so."""
+    from app.models.candidate_history import CandidateHistory
+    from app.services import interview_scheduling_service as scheduling
+    from app.services.interview_verdict_service import ensure_verdict_row
+
+    interview = _interview(db)
+    panel = db.get(InterviewPanel, interview.panel_id)
+    panel.round_name = "Screening call"
+    ensure_verdict_row(db, panel, "SCREEN")
+    db.commit()
+    graph = FakeGraph()
+    meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
+    assert scheduling.rename_round(db, interview, "Onboarding touch base", by="tester") == "Screening call"
+    db.commit()
+    assert meetings.change_meeting(db, interview.id, "details", http=graph, token="t") == "details"
+    sent = graph.patches[-1][1]
+    assert sent["subject"].startswith("Onboarding touch base: ")
+    assert "Your Onboarding touch base with" in sent["body"]["content"]
+    assert "get to know you" not in sent["body"]["content"]
+    notes = [h.note for h in db.query(CandidateHistory).filter_by(candidateID=interview.candidate_id)]
+    assert "Round renamed from Screening call to Onboarding touch base." in notes
+    assert "Teams meeting title and text updated." in notes
+    with pytest.raises(ValueError):
+        scheduling.rename_round(db, interview, "  ", by="tester")

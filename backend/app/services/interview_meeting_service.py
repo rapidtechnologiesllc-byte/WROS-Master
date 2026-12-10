@@ -183,12 +183,13 @@ def queue_meeting_change(interview: Interview, tenant_id: Optional[int], action:
                          decision_id: Optional[str] = None) -> bool:
     """A rescheduled ("move") or cancelled ("cancel") interview's Teams event follows it; "attendees" adds the client
     interviewers an approval released (queued, never in the request)."""
-    if not interview.outlook_event_id or action not in ("move", "cancel", "attendees"):
+    if not interview.outlook_event_id or action not in ("move", "cancel", "attendees", "details"):
         return False
     from app.services.outbound_transport import DECISION_KEY
     from app.services.thunder_mail.cadence_service import enqueue_once
 
-    stamp = {"move": f"{interview.start_time:%Y%m%dT%H%M}", "cancel": "x", "attendees": decision_id or "x"}[action]
+    stamp = {"move": f"{interview.start_time:%Y%m%dT%H%M}", "cancel": "x", "attendees": decision_id or "x",
+             "details": f"{datetime.utcnow():%Y%m%dT%H%M%S}"}[action]
     data = {"interview_id": interview.id, "action": action}
     if decision_id:
         data[DECISION_KEY] = decision_id
@@ -216,6 +217,14 @@ def change_meeting(db: Session, interview_id: int, action: str, *, http=requests
                 response = outbound_transport.graph("POST", f"{url}/cancel", token=token, http=http,
                                                     timeout=GRAPH_TIMEOUT_SECONDS,
                                                     json={"comment": "This interview was cancelled."})
+            elif action == "details":  # the round was renamed: the event's title and text follow (#659)
+                from app.services import interview_wording
+
+                candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
+                response = outbound_transport.graph("PATCH", url, token=token, http=http, timeout=GRAPH_TIMEOUT_SECONDS,
+                                                    json={"subject": interview_wording.calendar_subject(db, interview, candidate),
+                                                          "body": {"contentType": "HTML", "content":
+                                                                   interview_wording.calendar_body(db, interview, candidate)}})
             elif action == "attendees":
                 invited, _held, _why = attendees(db, interview)
                 response = outbound_transport.graph("PATCH", url, token=token, http=http, timeout=GRAPH_TIMEOUT_SECONDS,
@@ -234,7 +243,8 @@ def change_meeting(db: Session, interview_id: int, action: str, *, http=requests
     if response.status_code >= 300:
         raise MeetingNotCreated(f"Graph refused to {action} the meeting: {response.status_code}")
     _history(db, interview, {"cancel": "Teams meeting cancelled.", "attendees": "Approved client interviewers invited.",
-                             "move": "Teams meeting moved to the new time."}[action])
+                             "move": "Teams meeting moved to the new time.",
+                             "details": "Teams meeting title and text updated."}[action])
     db.commit()
     return action
 
@@ -255,7 +265,7 @@ class InterviewMeetingHandler:
             raise DeliveryDeferred("Microsoft Graph is not configured: the Teams meeting waits")
         action = (message.payload or {}).get("action") or "create"
         try:
-            if action in ("move", "cancel", "attendees"):
+            if action in ("move", "cancel", "attendees", "details"):
                 return {"interview_id": interview_id, "action": change_meeting(db, int(interview_id), action)}
             link = ensure_online_meeting(db, int(interview_id))
         except MeetingNotCreated as exc:

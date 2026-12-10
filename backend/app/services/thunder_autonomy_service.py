@@ -4,7 +4,9 @@ After a candidate's reply is read:
 - it only answered what we asked, or said thanks: nobody needs to do anything; Thunder keeps asking for what is missing;
 - they asked something (pay, the role, anything with a question): the drafted answer goes by itself, from their recruiter.
   Pay is only ever quoted from the job's record (reply_draft_service);
-- they want to talk: a call is booked at the first free time for their recruiter and the invite goes out.
+- they want to talk: for our own employees a call is booked at the first free time for their recruiter and the invite
+  goes out; an external candidate is asked what time suits them and their recruiter agrees the time (CEO 2026-12-10,
+  #659: "auto scheduling is only with the employees for now, for external candidates it has to be co-ordinated").
 
 If anything stops that (no recruiter, no free time, the 5-year rule, Thunder stopped for them) the task stays, because then
 a person is needed. Replies go through every Thunder rule: consent, send window, send caps. THUNDER_AUTO_REPLY turns this off.
@@ -66,6 +68,9 @@ def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional
 
     from app.models.hiring_pipeline import HiringPipeline
 
+    if not scheduling.is_employee(db, candidate.candidateID):
+        logger.info(f"[ThunderAutonomy] {candidate.candidateID} is external: the call is coordinated, not booked")
+        return None
     if screening_done(db, candidate.candidateID):
         logger.info(f"[ThunderAutonomy] {candidate.candidateID} is already screened: no screening call booked")
         return None
@@ -108,8 +113,13 @@ def act_on_reply(db: Session, candidate: Candidate, intent: str, words: str, tas
         recruiter = _recruiter(db, candidate)
         if recruiter is None:
             return None
+        from app.services.interview_scheduling_service import is_employee
+
         done = "answered"
-        if intent == "INTERESTED":
+        coordinate = intent == "INTERESTED" and not is_employee(db, candidate.candidateID)
+        if coordinate:
+            done = "asked for a time"  # the reply asks what time suits them; their recruiter agrees it (#659)
+        elif intent == "INTERESTED":
             interview = book_call(db, candidate, recruiter)
             if interview is not None:
                 done = "call booked"
@@ -121,7 +131,14 @@ def act_on_reply(db: Session, candidate: Candidate, intent: str, words: str, tas
                     "If that does not suit, reply with a time that does.", candidate, recruiter.UserName or settings.OUTREACH_SENDER_NAME, db)
         name = recruiter.UserName or settings.OUTREACH_SENDER_NAME
         approve_draft(db, draft, SimpleNamespace(UserID=None, UserName=name), draft_text(draft) if done == "answered" else None)
-        if task is not None:
+        if task is not None and coordinate:
+            person = " ".join(p for p in (candidate.candidateFirstName, candidate.candidateLastName) if p) or "the candidate"
+            task.title = f"Coordinate a call time with {person}"[:300]
+            task.description = (f"{person} wants to talk. Thunder replied asking what time suits them; agree the time "
+                                f"and book the call on their Interview tab. External candidates are not booked "
+                                f"automatically.\n\n{task.description or ''}")[:8000]
+            task.assigned_to_user_id = task.assigned_to_user_id or recruiter.UserID
+        elif task is not None:
             task.status, task.completed_at = "COMPLETED", datetime.utcnow()
             task.description = (f"Thunder handled this: {done}.\n\n{task.description or ''}")[:8000]
             task.assigned_to_user_id = task.assigned_to_user_id or recruiter.UserID
