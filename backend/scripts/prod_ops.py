@@ -35,6 +35,8 @@ OPS_COMMAND:
   issue-note       write a progress note on one reported issue (OPS_REFERENCE = its ticket number, OPS_NOTE = the
                    text); an OPEN issue moves to IN_PROGRESS. The status never moves past that here: a fix goes to
                    READY_FOR_RETEST from the Reported issues screen, where the reporter confirms it
+  interview-rename  rename one candidate's interview round and update its Teams event (OPS_REFERENCE = the candidate
+                   ID, OPS_LIMIT = the interview's number as the screen shows it, OPS_NOTE = the new name) (#659)
   interview-repair  for one candidate (OPS_REFERENCE = its ID): each upcoming Scheduled online interview without a
                    Teams meeting gets one (the calendar invite reaches the candidate and the panel), and the candidate's
                    invitation for its current time is queued if it was never sent. Prints the state before and after.
@@ -895,6 +897,32 @@ def interview_history_repair(apply: bool) -> int:
         db.close()
 
 
+def interview_rename(candidate_id: str, number: int, name: str) -> int:
+    from app.core.database import SessionLocal
+    from app.models.user import Interview
+    from app.services import interview_scheduling_service as scheduling
+    from app.services import interview_wording
+    from app.services.interview_meeting_service import change_meeting
+
+    db = SessionLocal()
+    try:
+        ids = [i for i, n in scheduling.interview_numbers(db, candidate_id).items() if n == number]
+        interview = db.get(Interview, ids[0]) if ids else None
+        if interview is None:
+            say(f"{candidate_id}: no interview {number}")
+            return 1
+        old = scheduling.rename_round(db, interview, name, by="HRMS (prod-ops)")
+        db.commit()
+        say(f"{candidate_id} interview {number} (id {interview.id}, {interview.status}, {interview.start_time} UTC): "
+            f"round {old!r} -> {name!r}")
+        say(f"Teams event: {change_meeting(db, interview.id, 'details')}")
+        from app.models.candidate import Candidate
+        say(f"event title now: {interview_wording.calendar_subject(db, interview, db.get(Candidate, candidate_id))}")
+        return 0
+    finally:
+        db.close()
+
+
 def interview_repair(candidate_id: str) -> int:
     from datetime import datetime
 
@@ -1072,6 +1100,12 @@ def main() -> int:
         return import_status()
     if command == "interview-history-repair":
         return interview_history_repair(os.getenv("OPS_REFERENCE", "").strip() == "apply")
+    if command == "interview-rename":
+        reference, name = os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", "").strip()
+        if not reference.startswith("CAN-") or not name:
+            say("interview-rename needs OPS_REFERENCE = the candidate ID, OPS_LIMIT = the interview number, OPS_NOTE = the name")
+            return 2
+        return interview_rename(reference, int(os.getenv("OPS_LIMIT") or "0"), name)
     if command == "open-issues":
         return open_issues()
     if command == "issue-note":

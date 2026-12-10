@@ -107,7 +107,9 @@ def test_thunder_books_no_screening_call_for_a_candidate_at_offer(db, world, mon
 def test_an_unscreened_candidate_still_gets_the_call(db, world, monkeypatch):
     from datetime import datetime, timedelta
 
-    from app.services import interview_slot_service
+    from app.services import interview_scheduling_service, interview_slot_service
+
+    monkeypatch.setattr(interview_scheduling_service, "is_employee", lambda db, candidate_id: True)  # #659
 
     start = datetime.utcnow() + timedelta(days=3)
     monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))

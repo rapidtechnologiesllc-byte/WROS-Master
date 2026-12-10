@@ -34,6 +34,14 @@ def w(db):
 
 
 @pytest.fixture
+def employee(monkeypatch):
+    """The person is our employee: only employees are booked automatically (#659)."""
+    from app.services import interview_scheduling_service
+
+    monkeypatch.setattr(interview_scheduling_service, "is_employee", lambda db, candidate_id: True)
+
+
+@pytest.fixture
 def queued(monkeypatch):
     from app.services.thunder_mail import cadence_service as cadence
 
@@ -82,7 +90,7 @@ def test_a_question_is_answered_and_the_task_closes(db, w, queued):
     assert queued and queued[0]["step"].startswith(reply_draft_service.REPLY_STEP_PREFIX)
 
 
-def test_interest_books_a_call_and_says_when(db, w, queued, monkeypatch):
+def test_interest_books_a_call_and_says_when(db, w, queued, monkeypatch, employee):
     from app.models.user import Interview
 
     candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
@@ -99,7 +107,7 @@ def test_interest_books_a_call_and_says_when(db, w, queued, monkeypatch):
     assert db.get(Task, task.id).status == "COMPLETED"
 
 
-def test_no_free_time_still_answers(db, w, queued, monkeypatch):
+def test_no_free_time_still_answers(db, w, queued, monkeypatch, employee):
     candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
     monkeypatch.setattr(autonomy, "book_call", lambda *a, **k: None)
     assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes", task, draft) == "answered"
@@ -141,7 +149,7 @@ def test_the_screen_passes_itself_when_the_rules_are_met_and_asks_otherwise(db, 
     assert db.query(Task).filter(Task.candidate_id == junior.candidateID, Task.category == "HIRING_SCREEN").count() == 1
 
 
-def test_a_call_really_gets_booked_with_the_recruiter(db, w, monkeypatch):
+def test_a_call_really_gets_booked_with_the_recruiter(db, w, monkeypatch, employee):
     from app.models.user import Interview, PanelMember
     from app.services import interview_slot_service
 
@@ -154,12 +162,37 @@ def test_a_call_really_gets_booked_with_the_recruiter(db, w, monkeypatch):
     assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 1
 
 
-def test_the_five_year_rule_stops_the_booking(db, w, monkeypatch):
+def test_the_five_year_rule_stops_the_booking(db, w, monkeypatch, employee):
     from app.services import interview_slot_service
 
     candidate, _, _ = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
     candidate.candidateExperience = "2"
     db.commit()
+    start = datetime.utcnow() + timedelta(days=3)
+    monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))
+    assert autonomy.book_call(db, candidate, w.org_user) is None
+
+
+def test_an_external_candidate_is_asked_for_a_time_and_the_recruiter_coordinates(db, w, queued, monkeypatch):
+    """#659 (CEO 2026-12-10): no call is booked for an external candidate; the reply asks what time suits them and
+    the task stays with their recruiter to agree it."""
+    from app.models.user import Interview
+
+    monkeypatch.setattr(autonomy, "book_call", lambda *a, **k: pytest.fail("an external candidate was booked"))
+    candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
+    assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "asked for a time"
+    db.expire_all()
+    assert db.get(ReplyDraft, draft.id).status == "APPROVED"  # the reply goes: "What time suits you this week?"
+    open_task = db.get(Task, task.id)
+    assert open_task.status == "NEW" and open_task.title == "Coordinate a call time with Ria Das"
+    assert open_task.assigned_to_user_id == w.org_user.UserID
+    assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 0
+
+
+def test_book_call_refuses_an_external_candidate(db, w, monkeypatch):
+    from app.services import interview_slot_service
+
+    candidate, _, _ = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
     start = datetime.utcnow() + timedelta(days=3)
     monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))
     assert autonomy.book_call(db, candidate, w.org_user) is None
