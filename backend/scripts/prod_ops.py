@@ -568,19 +568,17 @@ def perf_probe() -> int:
         db.close()
 
     base = None
-    for port in (8000, 8080, 8081):
-        try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5)
-            base = f"http://127.0.0.1:{port}"
-            break
-        except Exception:  # not this port; try the next
-            continue
-    if base is None:
-        say("the live server did not answer on 8000/8080/8081")
+    # the backend listens on 8080 (deploy.yml checks the same /health); port 8000 is another service
+    base = "http://127.0.0.1:8080"
+    try:
+        urllib.request.urlopen(f"{base}/health", timeout=5)
+    except Exception as exc:
+        say(f"the live server did not answer on {base}/health: {exc}")
         return 1
     say(f"== login-time requests on the live server ({base}), as an org-level user")
     for path in ("/api/v1/candidates/all", "/api/v1/jobs/all", "/api/v1/interviews", "/api/v1/offer-letter/all",
-                 "/api/v1/status/all", "/api/v1/hr/users/directory", "/api/v1/analytics/hiring"):
+                 "/api/v1/status/all", "/api/v1/hr/users/directory", "/api/v1/analytics/hiring",
+                 "/api/v1/candidates/page?page_size=50", "/api/v1/candidates/summary"):
         request = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {token}"})
         started = _time.monotonic()
         try:
