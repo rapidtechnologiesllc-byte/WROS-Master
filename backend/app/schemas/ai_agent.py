@@ -110,6 +110,7 @@ class ThunderThreadItem(BaseModel):
     intent_source: Optional[str] = None  # rule / llm / keyword
     intent_evidence: Optional[str] = None
     source: Optional[str] = None    # opt-out: where it came from, in words
+    label: Optional[str] = None     # an email not from Thunder's cadence: what it was (Email sent / Calendar invitation sent)
 
 class ThunderThread(BaseModel):
     stage: Optional[str]

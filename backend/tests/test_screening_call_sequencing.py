@@ -80,3 +80,36 @@ def test_thunder_books_no_screening_call_for_a_screened_candidate(db, world):
     candidate = _candidate(db, screen_decision="PASS")
     assert autonomy.book_call(db, candidate, world.org_user) is None
     assert db.query(InterviewPanel).filter(InterviewPanel.candidate_id == candidate.candidateID).count() == 0
+
+
+# #657 (CEO 2026-12-10): a candidate at offer, through L1/L2 with no screen decision recorded, replied "interested"
+# and Thunder booked them an introductory screening call.
+
+def test_a_candidate_with_later_rounds_counts_as_screened(db):
+    candidate = _candidate(db, stage="SCREEN", screen_required=True)
+    _round(db, candidate, "L1 technical", "L1")
+    assert screening_done(db, candidate.candidateID)
+
+
+def test_thunder_books_no_screening_call_for_a_candidate_at_offer(db, world, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from app.services import interview_slot_service
+
+    start = datetime.utcnow() + timedelta(days=3)
+    monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))
+    for stage in ("OFFER", "REJECTED"):
+        candidate = _candidate(db, stage=stage, screen_required=True)
+        assert autonomy.book_call(db, candidate, world.org_user) is None
+        assert db.query(InterviewPanel).filter(InterviewPanel.candidate_id == candidate.candidateID).count() == 0
+
+
+def test_an_unscreened_candidate_still_gets_the_call(db, world, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from app.services import interview_slot_service
+
+    start = datetime.utcnow() + timedelta(days=3)
+    monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))
+    candidate = _candidate(db, stage="SCREEN", screen_required=True)
+    assert autonomy.book_call(db, candidate, world.org_user) is not None

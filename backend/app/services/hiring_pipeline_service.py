@@ -130,6 +130,23 @@ def _screen_required(db: Session, candidate: Optional[Candidate]) -> bool:
 # Evaluation
 # ---------------------------------------------------------------------------
 
+def _screened(pipeline: HiringPipeline, levels: Dict, waived: set) -> bool:
+    """The one definition of "screened" (#657): screening not required, decided PASS/SKIP, a screening round
+    passed, a later round on record, or a round waived."""
+    return (not pipeline.screen_required or pipeline.screen_decision in ("PASS", "SKIP")
+            or levels.get("SCREEN") == "PASS" or "L1" in levels or "L2" in levels or bool(waived))
+
+
+def is_screened(db: Session, pipeline: HiringPipeline) -> bool:
+    """_screened from the facts on record (read only)."""
+    from app.services.interview_verdict_service import candidate_verdicts
+
+    levels = {}
+    for _, v in candidate_verdicts(db, pipeline.candidate_id):  # latest round per level wins
+        levels[v.level] = v.verdict
+    return _screened(pipeline, levels, _waived_levels(db, pipeline))
+
+
 def _walk(db: Session, pipeline: HiringPipeline) -> Tuple[str, List[str], Dict]:
     """(stage, blockers, refs). stage is REJECTED when a gate failed for good."""
     from app.services.interview_verdict_service import candidate_verdicts
@@ -149,9 +166,7 @@ def _walk(db: Session, pipeline: HiringPipeline) -> Tuple[str, List[str], Dict]:
         # SCREEN -> L1
         if pipeline.screen_decision == "FAIL" or levels.get("SCREEN") == "FAIL":
             return "REJECTED", ["recruiter screen failed"], refs
-        screened = (not pipeline.screen_required or pipeline.screen_decision in ("PASS", "SKIP")
-                    or levels.get("SCREEN") == "PASS" or "L1" in levels or "L2" in levels or bool(waived))
-        if not screened:
+        if not _screened(pipeline, levels, waived):
             return reached, ["recruiter screen pending"], refs
         # CEO decision 2026-10-10: nobody under 5 years' experience is interviewed, offered or
         # moved on -- checked at every stage, so a rounds-first or corrected record is still caught
