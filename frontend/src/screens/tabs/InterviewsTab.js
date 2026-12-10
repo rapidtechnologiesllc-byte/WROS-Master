@@ -1090,7 +1090,9 @@ function InterviewRoundCard({
     Boolean(myPanelInterview?.feedback_submitted) ||
     Boolean(myPanelInterview?.my_feedback) ||
     Boolean(loggedInInterviewerId && doneInterviewerIds.has(loggedInInterviewerId));
-  const canTakeAction = Boolean(myPanelInterview) && !currentUserAlreadyDone && interview?.status !== "No Show";
+  // a cancelled interview takes no action: book a new one with Schedule Interview (#673)
+  const cancelled = interview?.status === "Cancelled";
+  const canTakeAction = Boolean(myPanelInterview) && !currentUserAlreadyDone && interview?.status !== "No Show" && !cancelled;
 
   return (
     <div className="rounded-2xl border border-gray-200 bg-gray-50/60 p-4">
@@ -1147,22 +1149,22 @@ function InterviewRoundCard({
           <button type="button" onClick={onViewDetails} className="inline-flex items-center rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50">
             View Details
           </button>
-          {onReschedule && (
+          {onReschedule && !cancelled && (
             <button type="button" onClick={onReschedule} className="inline-flex items-center rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-700 transition hover:bg-amber-100">
               Reschedule
             </button>
           )}
-          {onCancel && (
+          {onCancel && !cancelled && (
             <button type="button" onClick={onCancel} className="inline-flex items-center rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100">
               Cancel
             </button>
           )}
-          {onReschedule && isUpcoming && (
+          {onReschedule && isUpcoming && !cancelled && (
             <button type="button" onClick={onResend} disabled={resend.busy} title="Send the calendar invite and the candidate's invitation again" className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60">
               {resend.busy ? "Sending..." : "Resend invite"}
             </button>
           )}
-          {meetingLink ? (
+          {meetingLink && !cancelled ? (
             <a href={meetingLink} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-100">
               Join Meeting
             </a>
