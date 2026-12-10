@@ -82,6 +82,37 @@ if ! (cd backend && timeout 120 "$VENV/bin/python" -c "import app.main" >/tmp/wr
   exit 1
 fi
 
+# Web server processes (#627): the PROD_WEB_CONCURRENCY repository variable, written to backend/.env (the
+# wros-backend unit's EnvironmentFile; uvicorn reads WEB_CONCURRENCY as --workers, and app/core/database.py splits
+# DB_CONNECTION_BUDGET across them). Empty = leave the server as it is. The old file comes back if the
+# backend does not come up healthy.
+ENV_FILE="$REPO/backend/.env"
+ENV_BACKUP=""
+if [ -n "${WEB_CONCURRENCY_TARGET:-}" ]; then
+  if ! [[ "$WEB_CONCURRENCY_TARGET" =~ ^[1-6]$ ]]; then
+    echo "[deploy] PROD_WEB_CONCURRENCY=$WEB_CONCURRENCY_TARGET refused (1-6), staying on $PREV"
+    git reset -q --hard "$PREV"
+    exit 1
+  fi
+  CURRENT_WORKERS="$(grep -E '^WEB_CONCURRENCY=' "$ENV_FILE" | tail -1 | cut -d= -f2 || true)"
+  if [ "$CURRENT_WORKERS" != "$WEB_CONCURRENCY_TARGET" ]; then
+    ENV_BACKUP="$(mktemp)"
+    cp -p "$ENV_FILE" "$ENV_BACKUP"
+    # rewrite in place: the file keeps its owner and mode
+    NEW_ENV="$( (grep -vE '^WEB_CONCURRENCY=' "$ENV_BACKUP" || true); echo "WEB_CONCURRENCY=$WEB_CONCURRENCY_TARGET")"
+    printf '%s\n' "$NEW_ENV" > "$ENV_FILE"
+    echo "[deploy] web server processes: ${CURRENT_WORKERS:-1} -> $WEB_CONCURRENCY_TARGET"
+  fi
+fi
+
+restore_env() {
+  if [ -n "$ENV_BACKUP" ]; then
+    cat "$ENV_BACKUP" > "$ENV_FILE"
+    rm -f "$ENV_BACKUP"
+    echo "[deploy] backend/.env restored (web server processes back to ${CURRENT_WORKERS:-1})"
+  fi
+}
+
 restart_backend
 if ! backend_healthy; then
   echo "[deploy] backend unhealthy on $SHA; startup output:"
@@ -90,11 +121,17 @@ if ! backend_healthy; then
     | grep -v "DATABASE_URL" | tail -40) || true
   echo "[deploy] rolling back to $PREV"
   git reset -q --hard "$PREV"
+  restore_env
   restart_backend
   backend_healthy && echo "[deploy] rollback healthy" || echo "[deploy] rollback ALSO unhealthy"
   exit 1
 fi
 echo "[deploy] backend healthy"
+rm -f "$ENV_BACKUP"
+MAIN_PID="$(systemctl show -p MainPID --value wros-backend 2>/dev/null || true)"
+if [ -n "$MAIN_PID" ] && [ "$MAIN_PID" != "0" ]; then
+  echo "[deploy] web server processes running: $( (pgrep -P "$MAIN_PID" || true) | wc -l) (supervisor $MAIN_PID)"
+fi
 
 # Queue worker: ensure the watchdog exists, then stop the old worker (SIGTERM
 # lets it finish its cycle); cron starts the new code within a minute.
