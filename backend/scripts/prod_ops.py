@@ -35,6 +35,8 @@ OPS_COMMAND:
   issue-note       write a progress note on one reported issue (OPS_REFERENCE = its ticket number, OPS_NOTE = the
                    text); an OPEN issue moves to IN_PROGRESS. The status never moves past that here: a fix goes to
                    READY_FOR_RETEST from the Reported issues screen, where the reporter confirms it
+  approver-why     read only: why an employee's timesheet goes to its approver (OPS_NOTE = part of the employee's
+                   name): the org-chart walk seat by seat, absences, BU head and partner, the reminder log (#663)
   interview-rename  rename one candidate's interview round and update its Teams event (OPS_REFERENCE = the candidate
                    ID, OPS_LIMIT = the interview's number as the screen shows it, OPS_NOTE = the new name) (#659)
   interview-repair  for one candidate (OPS_REFERENCE = its ID): each upcoming Scheduled online interview without a
@@ -897,6 +899,70 @@ def interview_history_repair(apply: bool) -> int:
         db.close()
 
 
+def approver_why(name: str) -> int:
+    from datetime import date
+
+    from sqlalchemy import func, or_
+
+    from app.core.database import SessionLocal
+    from app.models.business_unit import BusinessUnit
+    from app.models.employee import Employee
+    from app.models.org_structure import OrgNode
+    from app.models.timesheet_nag import TimesheetNagLog
+    from app.models.user import Users
+    from app.services.absence_service import is_absent
+    from app.services.bu_leadership import head_user_id
+    from app.services.timesheet_unlock_service import approver_chain
+
+    def who(user_id):
+        user = db.get(Users, user_id) if user_id else None
+        if user is None:
+            return "nobody" if not user_id else f"{user_id} (no such login)"
+        flags = [f for f, on in (("TERMINATED", user.terminated_at is not None),
+                                 ("ABSENT today", is_absent(db, user.UserID, date.today()))) if on]
+        return f"{user.UserName} [{user.UserID[:8]}]" + (f" ({', '.join(flags)})" if flags else "")
+
+    db = SessionLocal()
+    try:
+        words = [w for w in name.split() if w]
+        query = db.query(Employee)
+        for w in words:
+            query = query.filter(or_(func.lower(Employee.first_name).contains(w.lower()),
+                                     func.lower(Employee.last_name).contains(w.lower())))
+        people = query.limit(5).all()
+        say(f"employees matching {name!r}: {len(people)}")
+        for e in people:
+            login = db.get(Users, e.wros_user_id) if e.wros_user_id else None
+            say(f"- {e.first_name} {e.last_name} [{e.id}] status {e.status}, company {e.company_id}, bu {e.bu_id}, "
+                f"login {who(e.wros_user_id)}")
+            say(f"  employee row: org_node {e.org_node_id or '-'}, reporting_manager {who(e.reporting_manager_user_id)}")
+            seat_id = (login.org_node_id if login is not None else None) or e.org_node_id
+            say(f"  seat used: {seat_id or 'NONE (falls back to the reporting manager on the employee row)'}")
+            node = db.query(OrgNode).filter(OrgNode.id == seat_id).first() if seat_id else None
+            if node is not None:
+                say(f"  own seat: {node.name!r} level {node.hierarchy_level} active {node.active}")
+            parent_id, seen, step = (node.parent_id if node else None), set(), 0
+            while parent_id and parent_id not in seen and step < 15:
+                seen.add(parent_id)
+                step += 1
+                up = db.query(OrgNode).filter(OrgNode.id == parent_id).first()
+                holders = db.query(Users).filter(Users.org_node_id == parent_id, Users.tenant_id == e.tenant_id).all()
+                say(f"  up {step}: seat {up.name if up else parent_id!r} level {up.hierarchy_level if up else '?'} "
+                    f"active {up.active if up else '?'} -> holders: {', '.join(who(h.UserID) for h in holders) or 'VACANT'}")
+                parent_id = up.parent_id if up else None
+            unit = db.get(BusinessUnit, e.bu_id) if e.bu_id else None
+            say(f"  BU {unit.name if unit else '-'}: head {who(head_user_id(db, e.bu_id, e.company_id))}, "
+                f"partner {who(unit.partner_user_id if unit else None)}")
+            say(f"  approver chain now: {' -> '.join(who(u.UserID) for u in approver_chain(db, e)) or 'EMPTY'}")
+            for log in (db.query(TimesheetNagLog).filter(TimesheetNagLog.employee_id == e.id)
+                        .order_by(TimesheetNagLog.week_starting_date.desc()).limit(4)):
+                say(f"  reminders week {log.week_starting_date}: level {log.escalation_level}, last {log.last_nagged_at}, "
+                    f"resolved {log.resolved}")
+        return 0
+    finally:
+        db.close()
+
+
 def interview_rename(candidate_id: str, number: int, name: str) -> int:
     from app.core.database import SessionLocal
     from app.models.user import Interview
@@ -1100,6 +1166,11 @@ def main() -> int:
         return import_status()
     if command == "interview-history-repair":
         return interview_history_repair(os.getenv("OPS_REFERENCE", "").strip() == "apply")
+    if command == "approver-why":
+        if not os.getenv("OPS_NOTE", "").strip():
+            say("approver-why needs OPS_NOTE = part of the employee's name")
+            return 2
+        return approver_why(os.getenv("OPS_NOTE", "").strip())
     if command == "interview-rename":
         reference, name = os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", "").strip()
         if not reference.startswith("CAN-") or not name:
