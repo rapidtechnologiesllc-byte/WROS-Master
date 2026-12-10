@@ -68,6 +68,7 @@ def initialize_database():
         logger.info("[Contract] Step 3: Initializing RBAC...")
         _initialize_rbac()
         _initialize_leadership_roles()
+        _initialize_experience_from_work_history()
         logger.info("[OK] RBAC initialized")
 
         # Step 4: Initialize admin user
@@ -894,6 +895,27 @@ def ensure_role(db, name: str, spec: dict, tenant_id: int) -> bool:
     db.commit()
     logger.info(f"[Contract] Created role template {name} with {granted} permissions")
     return True
+
+
+def _initialize_experience_from_work_history():
+    """Fill every empty profile experience from the candidate's work history (idempotent: a filled one is skipped)."""
+    from app.models.candidate import Candidate, CandidateExperienceForm
+    from app.services.candidate_service import fill_experience_from_work_history
+
+    db = SessionLocal()
+    try:
+        ids = [cid for (cid,) in db.query(Candidate.candidateID).join(
+            CandidateExperienceForm, CandidateExperienceForm.candidateID == Candidate.candidateID).filter(
+            (Candidate.candidateExperience.is_(None)) | (Candidate.candidateExperience == "")).distinct()]
+        filled = fill_experience_from_work_history(db, ids) if ids else 0
+        db.commit()
+        logger.info(f"[OK] Experience from work history: {filled} profiles filled")
+    except Exception as exc:
+        db.rollback()
+        logger.error(f"Experience from work history failed: {exc}", exc_info=True)
+        raise
+    finally:
+        db.close()
 
 
 def _initialize_leadership_roles():

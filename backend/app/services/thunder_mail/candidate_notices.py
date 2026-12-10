@@ -231,6 +231,10 @@ def _variables(db: Session, candidate: Candidate, row, company: str) -> Dict[str
             if interview_id.isdigit() else None
         if interview is not None and interview.status == "Scheduled":
             raise NotSent(f"interview {interview_id} is scheduled again")
+        # re-booked as a new interview before this notice went out: "cancelled" would contradict the new invite
+        if db.query(Interview.id).filter(Interview.candidate_id == candidate.candidateID, Interview.status == "Scheduled",
+                                         Interview.start_time > datetime.utcnow()).first():
+            raise NotSent("the candidate has another interview booked")
         variables["round_name"] = round_name or "interview"
         variables["interview_time"] = _local(candidate, datetime.strptime(start_key, "%Y%m%dT%H%M"))
     elif row.kind in (INTERVIEW_NO_SHOW, INTERVIEW_NO_SHOW_FOLLOWUP):

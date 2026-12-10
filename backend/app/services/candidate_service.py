@@ -315,6 +315,46 @@ def parse_experience_to_months(raw: Optional[str]) -> Optional[int]:
     return round(float(match.group(1)) * 12)
 
 
+def work_history_years(periods, today=None) -> Optional[float]:
+    """Total years across a work history from each role's dates (end empty = still there), with overlapping
+    roles counted once. None when no role has a start date. The profile's experience comes from here when
+    nobody entered it, so the 5-year rule can be checked (CEO 2026-12-10)."""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    spans = sorted((start, min(end or today, today)) for start, end in periods if start and (end or today) >= start)
+    if not spans:
+        return None
+    days, (cur_start, cur_end) = 0, spans[0]
+    for start, end in spans[1:]:
+        if start <= cur_end:
+            cur_end = max(cur_end, end)
+        else:
+            days += (cur_end - cur_start).days
+            cur_start, cur_end = start, end
+    days += (cur_end - cur_start).days
+    return round(days / 365.25, 1)
+
+
+def fill_experience_from_work_history(db, candidate_ids) -> int:
+    """Fill each candidate's empty profile experience from their work history. A value someone entered is never
+    changed. Returns how many were filled; the caller commits."""
+    from app.models.candidate import Candidate, CandidateExperienceForm
+
+    filled = 0
+    for candidate in db.query(Candidate).filter(Candidate.candidateID.in_(list(candidate_ids))):
+        if (candidate.candidateExperience or "").strip():
+            continue
+        rows = db.query(CandidateExperienceForm.start_date, CandidateExperienceForm.end_date).filter(
+            CandidateExperienceForm.candidateID == candidate.candidateID).all()
+        years = work_history_years(rows)
+        if years and years > 0:
+            candidate.candidateExperience = f"{years:g} years"
+            candidate.total_experience_months = round(years * 12)
+            filled += 1
+    return filled
+
+
 def experience_years(start_date, end_date=None) -> Optional[str]:
     """Years in a role from its dates (end empty = still there), one decimal.
     Used by both Add Candidate and the profile's Experience section so the

@@ -427,6 +427,26 @@ def _record_pipeline_status_changes(session, flush_context, instances):
                     (obj.candidateID, old, obj.piplineStatus))
 
 
+_WORK_HISTORY_KEY = "work_history_changed"
+
+
+@_event.listens_for(_Session, "before_flush")
+def _note_work_history_changes(session, flush_context, instances):
+    for obj in list(session.new) + list(session.dirty) + list(session.deleted):
+        if isinstance(obj, CandidateExperienceForm) and obj.candidateID:
+            session.info.setdefault(_WORK_HISTORY_KEY, set()).add(obj.candidateID)
+
+
+@_event.listens_for(_Session, "after_flush_postexec")
+def _experience_from_work_history(session, flush_context):
+    """An empty profile experience follows the work history, whoever wrote it (form, resume, profile editor)."""
+    changed = session.info.pop(_WORK_HISTORY_KEY, None)
+    if changed:
+        from app.services.candidate_service import fill_experience_from_work_history
+        with session.no_autoflush:
+            fill_experience_from_work_history(session, changed)
+
+
 @_event.listens_for(_Session, "after_commit")
 def _queue_pipeline_status_changes(session):
     changes = session.info.pop(_STATUS_CHANGES_KEY, None)
