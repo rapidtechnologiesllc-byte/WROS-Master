@@ -14,7 +14,9 @@ import {
   updateCandidate,
 } from "../../services/api/candidates";
 import { getHrCandidateFullDetails } from "../../services/api/candidateSelfService";
-import { saveCandidateCertifications, saveCandidateEducation, saveCandidateExperience, saveCandidateSkills } from "../../services/api/candidates";
+import { saveCandidateCertifications, saveCandidateEducation, saveCandidateExperience, saveCandidateLicenses, saveCandidateSkills } from "../../services/api/candidates";
+import CertificationNameField from "../../components/CertificationNameField";
+import LicensesEditor, { licensePayload } from "../../components/LicensesEditor";
 import { getCandidateDocuments, uploadResume } from "../../services/api/documents";
 import ThunderContactCard from "../../components/thunder/ThunderContactCard";
 
@@ -106,6 +108,9 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
     credential_id: "",
   });
   const [editingCertificationsIdx, setEditingCertificationsIdx] = useState(null);
+  // Licenses & professional designations (#668)
+  const [licensesList, setLicensesList] = useState([]);
+  const [licensesDraft, setLicensesDraft] = useState(null); // null = not editing
 
   // Resume upload state
   const [resumeFile, setResumeFile] = useState(null);
@@ -165,8 +170,14 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
         end_date: e.end_date || "",
         job_responsibilities: e.responsibilities || "",
       })));
+      setLicensesList((candidateFullDetails.licenses || []).map((x) => ({
+        kind: x.kind || "LICENSE", name: x.name || "", issuer: x.issuer || "", regions: x.regions || "",
+        status: x.status || "ACTIVE", license_number: x.license_number || "", issue_date: x.issue_date || "",
+        expiry_date: x.expiry_date || "",
+      })));
       setCertificationsList((candidateFullDetails.certifications || []).map((c) => ({
         name: c.name || "",
+        certification_id: c.certification_id || null,
         organization: c.organization || "",
         issue_date: c.issue_date || "",
         expiry_date: c.expiry_date || "",
@@ -1133,10 +1144,14 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
                 <h3 className="text-sm font-semibold text-gray-900">
                   {editingCertificationsIdx !== null ? "Edit Certification" : "Add Certification"}
                 </h3>
-                <Input
-                  label="Certification Name"
-                  value={certificationsForm.name || certificationsForm.title || ""}
-                  onChange={(v) => setCertificationsForm({...certificationsForm, name: v, title: v})}
+                <CertificationNameField
+                  name={certificationsForm.name || certificationsForm.title || ""}
+                  certificationId={certificationsForm.certification_id}
+                  onChange={(picked) => setCertificationsForm({
+                    ...certificationsForm, name: picked.name, title: picked.name,
+                    certification_id: picked.certification_id,
+                    ...(picked.organization ? { issuer: picked.organization, organization: picked.organization } : {}),
+                  })}
                 />
                 <Input
                   label="Issuing Organization"
@@ -1180,6 +1195,7 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
                     }
                     setCertificationsForm({
                       name: "",
+                      certification_id: null,
                       title: "",
                       issuer: "",
                       organization: "",
@@ -1236,6 +1252,7 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
                       .filter((c) => (c.name || c.title || "").trim())
                       .map((c) => ({
                         name: (c.name || c.title).trim(),
+                        certification_id: c.certification_id || null,
                         organization: c.organization || c.issuer || null,
                         issue_date: c.issue_date || null,
                         expiry_date: c.expiry_date || null,
@@ -1356,6 +1373,66 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
           </div>
         ) : (
           <p className="text-sm text-gray-600">No data available. Click "Add/Edit" to add certifications.</p>
+        )}
+      </div>
+
+      {/* Licenses & professional designations (#668) */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-sm font-semibold text-gray-900">LICENSES &amp; PROFESSIONAL DESIGNATIONS</h3>
+          {licensesDraft === null ? (
+            <button
+              onClick={() => setLicensesDraft(licensesList.map((x) => ({ ...x })))}
+              className="px-3 py-1 bg-blue-600 text-white rounded-lg text-xs hover:bg-blue-700 transition font-medium"
+            >
+              Add/Edit
+            </button>
+          ) : null}
+        </div>
+        {licensesDraft !== null ? (
+          <div className="space-y-3">
+            <LicensesEditor rows={licensesDraft} onChange={setLicensesDraft} />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setLicensesDraft(null)} className="px-3 py-1 rounded-lg border text-xs">Cancel</button>
+              <button
+                onClick={async () => {
+                  if (licensesDraft.some((x) => !String(x.name || "").trim())) {
+                    setActionError("Each license or designation needs a name (or remove the row).");
+                    return;
+                  }
+                  try {
+                    await saveCandidateLicenses(candidateId, licensesDraft.map(licensePayload));
+                  } catch (err) {
+                    setActionError(`Failed to save licenses: ${err?.message}`);
+                    return;
+                  }
+                  setLicensesList(licensesDraft);
+                  setLicensesDraft(null);
+                  setActionSuccess("Licenses & designations updated");
+                }}
+                className="px-3 py-1 bg-blue-600 text-white rounded-lg text-xs hover:bg-blue-700 transition font-medium"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        ) : licensesList.length > 0 ? (
+          <div className="space-y-4">
+            {licensesList.map((x, idx) => (
+              <div key={idx} className="pb-4 border-b border-gray-200 last:border-0">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <InfoDisplay label={x.kind === "DESIGNATION" ? "Designation" : "License"} value={x.name || "—"} />
+                  <InfoDisplay label="Status" value={(x.status || "").replace("_", " ").toLowerCase() || "—"} />
+                  <InfoDisplay label="Issuing Body" value={x.issuer || "—"} />
+                  <InfoDisplay label="States / Regions" value={x.regions || "—"} />
+                  {x.license_number ? <InfoDisplay label="License Number" value={x.license_number} /> : null}
+                  {x.expiry_date ? <InfoDisplay label="Expiry Date" value={x.expiry_date} /> : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-600">No licenses or designations. Click "Add/Edit" to add them.</p>
         )}
       </div>
 

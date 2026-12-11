@@ -25,16 +25,22 @@ PUBLISHED_STATUS = "active"
 
 def resolve_job_client(db: Session, tenant_id, client_id, company_name):
     """The Client a job is for. client_id wins; otherwise the company name is matched (case-insensitively)
-    against Client Management. None = internal hire: no company, or one of our own company names. Any
-    other unmatched name is refused."""
+    against Client Management. None = internal hire: no company, or one of our own company names -- also when a
+    client record carries one of them (#665: a "BlitzenX" client made internal jobs client roles). Any other
+    unmatched name is refused."""
     from app.models.client import Client
+    from app.services.job_kind_service import own_company_names
 
     if client_id:
         client = db.query(Client).filter(Client.id == client_id).first()
         if client is None or client.tenant_id not in (None, tenant_id):
             raise HTTPException(status_code=400, detail="Unknown client")
+        if (client.company_name or "").strip().lower() in own_company_names(db, tenant_id):
+            return None
         return client
     if company_name and company_name.strip():
+        if company_name.strip().lower() in own_company_names(db, tenant_id):
+            return None
         client = db.query(Client).filter(
             sa_func.lower(sa_func.trim(Client.company_name)) == company_name.strip().lower(),
             (Client.tenant_id == tenant_id) | Client.tenant_id.is_(None),
@@ -42,14 +48,26 @@ def resolve_job_client(db: Session, tenant_id, client_id, company_name):
         if client is not None:
             return client
         # An unknown company is an error, never a silent internal hire (CEO 2026-11-27): only our own company names
-        # (the parent and its companies) mean an internal requisition
-        from app.services.job_kind_service import own_company_names
-
-        if company_name.strip().lower() not in own_company_names(db, tenant_id):
-            raise HTTPException(status_code=400, detail=(
-                f"No client named '{company_name.strip()}'. Pick the client from Client Management, or leave the "
-                f"company empty for an internal (BlitzenX) hire."))
+        # (the parent and its companies, checked above) mean an internal requisition
+        raise HTTPException(status_code=400, detail=(
+            f"No client named '{company_name.strip()}'. Pick the client from Client Management, or choose Internal "
+            f"for our own hire."))
     return None
+
+
+def job_client_for(db: Session, tenant_id, hiring_for: Optional[str], client_id, company_name):
+    """(client, company name) for a new job. INTERNAL: never a client, the company is ours (the tenant). CLIENT: a
+    real client, never our own company. Not given: read from the client or name (resolve_job_client). #665."""
+    from app.models.tenant import Tenant
+
+    if hiring_for == "INTERNAL":
+        tenant = db.get(Tenant, tenant_id)
+        return None, (tenant.name if tenant is not None else None)
+    client = resolve_job_client(db, tenant_id, client_id, company_name)
+    if hiring_for == "CLIENT" and client is None:
+        raise HTTPException(status_code=400, detail=(
+            "An external job needs its client: pick it from Client Management. For our own hire choose Internal."))
+    return client, (company_name or (client.company_name if client else None))
 
 
 def validate_job_project(db: Session, project_id, client):
@@ -101,9 +119,11 @@ def submit_job(db: Session, user: Users, request: JobCreateRequest) -> str:
     job_id = job_id_generator()
 
     # One requisition record: link the client (and its BU) instead of only its name
-    client = resolve_job_client(db, user.tenant_id, request.client_id, request.company_name)
+    client, company_name = job_client_for(db, user.tenant_id, request.hiring_for, request.client_id,
+                                          request.company_name)
+    if client is not None:
+        company_name = client.company_name
     business_unit_id = request.business_unit or (client.business_unit_id if client else None)
-    company_name = request.company_name or (client.company_name if client else None)
     # Business-unit scope (CEO 2026-10-12): never create a job in, or for a client of, a BU
     # outside the caller's scope
     ensure_assignable(db, user, business_unit_id, "job")

@@ -18,6 +18,7 @@ from app.models.user import Interview, PanelMember, Users
 from app.services.interview_rehire_guard_service import candidate_has_past_no_hire
 from app.services.interview_verdict_service import infer_level
 from tests.hiring_fixtures import full_access_role
+from tests.l1_ready import ready_for_l1
 
 
 def _uid():
@@ -64,6 +65,7 @@ def world(db):
                           total_experience_months=72)
     db.add_all(users + [candidate])
     db.flush()
+    ready_for_l1(db, candidate)
     db.add(CandidateStatus(candidateID=candidate.candidateID, status="Active", piplineStatus="Interview"))
     db.commit()
     return users, candidate

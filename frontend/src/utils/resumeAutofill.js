@@ -54,6 +54,22 @@ export function certificationRowsFrom(parsed) {
     }));
 }
 
+// Licenses & professional designations read from the resume (#668)
+export function licenseRowsFrom(parsed) {
+  return (parsed.licenses || [])
+    .filter((x) => x && x.name)
+    .map((x) => ({
+      kind: x.kind || "LICENSE",
+      name: x.name,
+      issuer: x.issuer || "",
+      regions: x.regions || "",
+      status: x.status || "ACTIVE",
+      license_number: "",
+      issue_date: "",
+      expiry_date: "",
+    }));
+}
+
 // The skills as the skill picker holds them: the first is the primary skill.
 export function skillsFrom(parsed) {
   return (parsed.skills || []).map((name, index) => ({

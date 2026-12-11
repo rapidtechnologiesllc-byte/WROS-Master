@@ -25,7 +25,6 @@ from app.core.dependencies import (
     get_current_candidate,
     get_current_candidate_otp_pending,
     get_current_mfa_pending_user,
-    require_resource_permission,
 )
 from app.core.mfa import (
     EMAIL_OTP_TTL_MINUTES,
@@ -313,8 +312,7 @@ def _issue_full_candidate_token(candidate: Candidate) -> CandidateOtpVerifiedRes
 
 @router.post(
     "/candidate/opt-in",
-    response_model=CandidateOtpOptInResponse,
-    dependencies=[Depends(require_resource_permission("candidates", "create"))]
+    response_model=CandidateOtpOptInResponse
 )
 def set_candidate_email_2fa_opt_in(
     body: CandidateOtpOptInRequest,
@@ -330,8 +328,7 @@ def set_candidate_email_2fa_opt_in(
     return CandidateOtpOptInResponse(email_2fa_opted_in=candidate.email_2fa_opted_in)
 
 @router.post(
-    "/candidate/email/resend",
-    dependencies=[Depends(require_resource_permission("candidates", "create"))]
+    "/candidate/email/resend"
 )
 def resend_candidate_email_otp(
     candidate: Candidate = Depends(get_current_candidate_otp_pending),
@@ -361,8 +358,7 @@ def resend_candidate_email_otp(
 
 @router.post(
     "/candidate/email/verify",
-    response_model=CandidateOtpVerifiedResponse,
-    dependencies=[Depends(require_resource_permission("candidates", "create"))]
+    response_model=CandidateOtpVerifiedResponse
 )
 def verify_candidate_email_otp(
     body: EmailOtpVerifyRequest,

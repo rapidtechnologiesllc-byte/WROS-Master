@@ -15,9 +15,10 @@ class OfferGeneratedHandler:
 
     MAX_RETRIES = 3
     RETRY_DELAY_MINUTES = 15
+    TIMEOUT_SECONDS = 8
 
     @staticmethod
-    @time_bound(timeout_seconds=8)
+    @time_bound(timeout_seconds=TIMEOUT_SECONDS)
     def process(message: Any, db: Session) -> Dict[str, Any]:
         """Process offer generated events.
 
@@ -49,7 +50,9 @@ class OfferGeneratedHandler:
 
             # Archive active conversations
             if candidate.thunder_enabled:
-                candidate.thunder_enabled = False
+                from app.services.candidate_contact_policy import set_thunder
+
+                set_thunder(db, candidate, False, "an offer was generated")
                 actions_taken.append("archived_active_conversations")
                 logger.info(f"[OfferGenerated] Archived conversations for candidate {candidate_id}: offer generated")
 

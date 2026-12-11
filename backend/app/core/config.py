@@ -321,6 +321,10 @@ class Settings:
     THUNDER_MAX_SENDS_PER_DAY: int = int(os.getenv("THUNDER_MAX_SENDS_PER_DAY", "200"))
     THUNDER_SEND_WINDOW: str = os.getenv("THUNDER_SEND_WINDOW", "09-18")  # candidate-local hours
     THUNDER_MIN_GAP_HOURS: int = int(os.getenv("THUNDER_MIN_GAP_HOURS", "48"))
+    # Identity check before L1 (#709, CEO 2026-12-10): candidates added on or after this date (YYYY-MM-DD) must pass it;
+    # a pass needs this score out of 100 and no mismatch
+    IDENTITY_CHECK_REQUIRED_FROM: str = os.getenv("IDENTITY_CHECK_REQUIRED_FROM", "2026-12-11")
+    IDENTITY_PASS_SCORE: int = int(os.getenv("IDENTITY_PASS_SCORE", "75"))
     THUNDER_NURTURE_INTERVAL_DAYS: int = int(os.getenv("THUNDER_NURTURE_INTERVAL_DAYS", "30"))
     # Days of silence before each follow-up: after email 1, 2 and 3 (CEO 2026-11-03: "after the cold email
     # we give them atleast 1 week to 10 days before we send second one" -- a stranger's first email is
@@ -330,13 +334,15 @@ class Settings:
     # profile is complete (cadence_service DETAILS steps), at most THUNDER_MAX_DETAILS_REMINDERS times
     THUNDER_DETAILS_REMINDER_DAYS: int = int(os.getenv("THUNDER_DETAILS_REMINDER_DAYS", "15"))
     THUNDER_MAX_DETAILS_REMINDERS: int = int(os.getenv("THUNDER_MAX_DETAILS_REMINDERS", "6"))
-    # Thunder first engagement (go-live 2026-10-13): every contactable candidate created in the
-    # last THUNDER_ENGAGEMENT_LOOKBACK_DAYS who is not yet in the email cadence is engaged by the
-    # thunder_engagement_sweep job. Kill switches: this flag, and the global pause on the
-    # Message Queue screen (stops every queue send at once).
+    # Thunder first engagement (CEO 2026-12-10, #666): every candidate not turned off by a person or by their own
+    # request is reached by the thunder_engagement_sweep job (every 30 minutes). It trickles: at most
+    # THUNDER_FIRST_TOUCH_PER_DAY first emails a day, spread evenly over the runs, never a bulk send (the domain's
+    # reputation); the cadence's own hourly and daily caps still apply on top. Kill switches: this flag, and the
+    # global pause on the Message Queue screen (stops every queue send at once).
     THUNDER_ENGAGEMENT_ENABLED: bool = os.getenv("THUNDER_ENGAGEMENT_ENABLED", "true").lower() == "true"
-    THUNDER_ENGAGEMENT_LOOKBACK_DAYS: int = int(os.getenv("THUNDER_ENGAGEMENT_LOOKBACK_DAYS", "30"))
     THUNDER_ENGAGEMENT_BATCH: int = int(os.getenv("THUNDER_ENGAGEMENT_BATCH", "50"))
+    # half the daily send cap by default, leaving the rest for follow-ups and replies
+    THUNDER_FIRST_TOUCH_PER_DAY: int = int(os.getenv("THUNDER_FIRST_TOUCH_PER_DAY", "100"))
     # Mailbox intake: an email a staff member forwards to THUNDER_MAILBOX becomes a candidate (with
     # its resume), a note on the candidate / job / employee it is about, or a task for the forwarder
     # (app.services.thunder_mail.forward_intake_service). Read by the mail_sync_worker poll.

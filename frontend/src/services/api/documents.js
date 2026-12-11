@@ -86,7 +86,8 @@ export const getCandidateDocuments = async (candidateId) => {
 
 export const verifyDocument = async (documentId, isVerified, notes) => {
   const params = new URLSearchParams();
-  params.set("is_verified", String(isVerified));
+  // the server takes verification_status (Verified / Rejected / Pending); is_verified was never read (#709)
+  params.set("verification_status", isVerified ? "Verified" : "Rejected");
   if (notes) params.set("notes", notes);
   const { data } = await apiRequest(
     `/documents/verify/${encodeURIComponent(documentId)}?${params.toString()}`,
@@ -137,4 +138,16 @@ export const viewDocument = async (documentId) => {
   const contentType =
     response.headers.get("content-type") || "application/octet-stream";
   return { blob, contentType };
+};
+
+// #709: the candidate's identity check (Aadhaar and PAN against the profile): status, score, checks and reasons
+export const getIdentityCheck = async (candidateId) => {
+  const { data } = await apiRequest(`/documents/identity-check/${encodeURIComponent(candidateId)}`);
+  return data;
+};
+
+// #709: check again now, reading the cards again
+export const rerunIdentityCheck = async (candidateId) => {
+  const { data } = await apiRequest(`/documents/identity-check/${encodeURIComponent(candidateId)}`, { method: "POST" });
+  return data;
 };

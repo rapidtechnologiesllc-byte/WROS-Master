@@ -55,6 +55,7 @@ import { getCandidatePipeline } from "../services/api/hiringPipeline";
 import PreviousOfferModal from "./PreviousOfferModal";
 import { alertDialog } from "../utils/dialogs";
 import { useSoftRefresh } from "../utils/softRefresh";
+import BookingReadiness from "../components/interviews/BookingReadiness";
 
 // the time zone the times on the booking form were entered in, named in the history note (#669)
 const bookerZone = () => {
@@ -1948,6 +1949,11 @@ ${jobDescription}
                             : " The transcript comes back to this interview after it ends."}
                         </div>
                       ) : null}
+                      <BookingReadiness
+                        candidateId={candidate?.id}
+                        level={roundLevels[scheduleForm?.roundName || ""]}
+                        jobId={selectedJobId}
+                      />
                       <FormField
                         label="Candidate ID"
                         value={candidate?.id || ""}

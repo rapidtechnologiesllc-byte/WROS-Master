@@ -5,8 +5,8 @@ whole: the header row is found wherever it is, every useful column is mapped, an
 candidates in batches through candidate_service.create_candidate (the one sanctioned path: duplicate check by
 email / phone / LinkedIn, and the client / test-address guard). Per-row problems are reported, never fatal.
 
-Imported candidates start with Thunder off: an import is the existing database, not consent to a cold cadence;
-a recruiter switches Thunder on (one candidate, or a Bulk Launch of up to 200).
+Imported candidates start with Thunder on (CEO 2026-12-10, #666): Thunder reaches everyone not turned off by a
+person or by their own request, a few at a time (thunder_engagement_sweep), and writes it on their history.
 """
 import csv
 import gzip
@@ -331,7 +331,7 @@ def _one(db: Session, job: CandidateImportJob, item: Dict, password_hash: str, r
         linkedin = None
     candidate, is_new = create_candidate(
         db, email=item["email"], mobile=item["mobile"], linkedin_url=linkedin, tenant_id=job.tenant_id,
-        password_hash=password_hash, thunder_enabled=False, created_by_user_id=job.created_by_user_id,
+        password_hash=password_hash, thunder_enabled=True, created_by_user_id=job.created_by_user_id,
         created_by_name=job.created_by_name, recruitment_source="bulk_import",
         assigned_recruiter_id=recruiters.get(_key(item["recruiter"])) if item["recruiter"] else None,
         **item["fields"],

@@ -349,7 +349,9 @@ def stop(db: Session, state: Optional[ThunderCadenceState], candidate: Candidate
     if state is not None:
         state.stage, state.stop_reason = "STOPPED", reason
         state.next_step, state.next_action_at = None, None
-    candidate.thunder_enabled = False
+    from app.services.candidate_contact_policy import set_thunder
+
+    set_thunder(db, candidate, False, f"the candidate asked not to be contacted ({reason})"[:300])
     db.add(ConsentRecord(
         subject_type="candidate", subject_id=candidate.candidateID, tenant_id=candidate.tenant_id,
         consent_type="email_outreach", consent_given=False, captured_by=captured_by,

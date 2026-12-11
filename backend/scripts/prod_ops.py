@@ -35,6 +35,8 @@ OPS_COMMAND:
   issue-note       write a progress note on one reported issue (OPS_REFERENCE = its ticket number, OPS_NOTE = the
                    text); an OPEN issue moves to IN_PROGRESS. The status never moves past that here: a fix goes to
                    READY_FOR_RETEST from the Reported issues screen, where the reporter confirms it
+  prod-query       read only: one SELECT/WITH statement in OPS_NOTE, in a READ ONLY transaction, 20 s timeout,
+                   200 rows; secrets, emails and phone numbers are masked (#664)
   approver-why     read only: why an employee's timesheet goes to its approver (OPS_NOTE = part of the employee's
                    name): the org-chart walk seat by seat, absences, BU head and partner, the reminder log (#663)
   interview-rename  rename one candidate's interview round and update its Teams event (OPS_REFERENCE = the candidate
@@ -907,6 +909,27 @@ def interview_history_repair(apply: bool) -> int:
         db.close()
 
 
+def prod_query(sql: str) -> int:
+    """#664: any read-only question about production, without a new command and release each time."""
+    from app.core.database import SessionLocal
+    from app.core.prod_readonly_query import QueryRefused, run
+
+    db = SessionLocal()
+    try:
+        try:
+            columns, rows, truncated = run(db, sql)
+        except QueryRefused as exc:
+            say(f"refused: {exc}")
+            return 2
+        say(" | ".join(columns))
+        for row in rows:
+            say(" | ".join(row))
+        say(f"{len(rows)} row(s)" + (" (more not shown: the first 200)" if truncated else ""))
+        return 0
+    finally:
+        db.close()
+
+
 def approver_why(name: str) -> int:
     from datetime import date
 
@@ -1174,6 +1197,8 @@ def main() -> int:
         return import_status()
     if command == "interview-history-repair":
         return interview_history_repair(os.getenv("OPS_REFERENCE", "").strip() == "apply")
+    if command == "prod-query":
+        return prod_query(os.getenv("OPS_NOTE", ""))
     if command == "approver-why":
         if not os.getenv("OPS_NOTE", "").strip():
             say("approver-why needs OPS_NOTE = part of the employee's name")

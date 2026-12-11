@@ -39,7 +39,7 @@ from app.models.user import Users, Jobs, Interview, CandidateAssignment, Intervi
 from app.models.document import CandidateDocument
 from app.models.checklist import CandidateChecklist, CandidateChecklistItem
 from app.models.candidate_history import CandidateHistory
-from app.models.candidate_profile_extras import CandidateCertification, CandidateProfileSkill
+from app.models.candidate_profile_extras import CandidateCertification, CandidateLicense, CandidateProfileSkill
 from app.models.candidate_ai import CandidateConversation, CandidateAIAssignment, ConversationEvent
 from app.models.offer_letter import OfferLetter
 from app.models.internal_note import InternalNote
@@ -49,7 +49,7 @@ from app.models.candidate_ownership import CandidateOwnership
 
 from app.core.dependencies import get_current_user, require_role_template_permission
 
-from app.schemas.candidate import ( CandidateMergeRequest, HrEducationItem, HrExperienceItem, HrSkillItem, HrCertificationItem, CandidateCompleteResponse,
+from app.schemas.candidate import ( CandidateMergeRequest, HrEducationItem, HrExperienceItem, HrSkillItem, HrCertificationItem, HrLicenseItem, CandidateCompleteResponse,
 CandidateEducationResponse, CandidateExperienceResponse,
 CandidateInfoResponse, CandidatePanResponse,
 CandidateAadharResponse, DeleteResponse,
@@ -228,6 +228,31 @@ def _build_candidate_response(
         status=candidate_status.status if candidate_status else None,
         pipline_status=candidate_status.piplineStatus if candidate_status else None
     )
+
+@router.get(
+    "/certification-options",
+    dependencies=[Depends(require_role_template_permission("candidates", "can_view"))],
+)
+def certification_options(q: str = "", db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """Type-ahead for a candidate's certification name: catalogue entries whose words start with what was typed,
+    with how many candidates and employees hold each (#667)."""
+    from app.services.certification_catalog import search
+
+    return {"options": search(db, user.tenant_id, q)}
+
+
+@router.get(
+    "/license-options",
+    dependencies=[Depends(require_role_template_permission("candidates", "can_view"))],
+)
+def license_options():
+    """The Licenses & designations form's choices, from the backend's own lists (#668)."""
+    from app.models.candidate_profile_extras import LICENSE_KINDS, LICENSE_STATUSES
+
+    label = lambda value: value.replace("_", " ").capitalize()  # noqa: E731
+    return {"kinds": [{"value": k, "label": label(k)} for k in LICENSE_KINDS],
+            "statuses": [{"value": v, "label": label(v)} for v in LICENSE_STATUSES]}
+
 
 @router.get(
     "/employment-types",
@@ -440,9 +465,17 @@ def get_candidate_by_id(
     response.certifications = [
         {"name": c.name, "organization": c.organization,
          "issue_date": c.issue_date.isoformat() if c.issue_date else None,
-         "expiry_date": c.expiry_date.isoformat() if c.expiry_date else None, "credential_id": c.credential_id}
+         "expiry_date": c.expiry_date.isoformat() if c.expiry_date else None, "credential_id": c.credential_id,
+         "certification_id": c.certification_id}
         for c in db.query(CandidateCertification).filter(CandidateCertification.candidate_id == candidate_id)
         .order_by(CandidateCertification.id).all()
+    ]
+    response.licenses = [
+        {"kind": x.kind, "name": x.name, "issuer": x.issuer, "regions": x.regions, "status": x.status,
+         "license_number": x.license_number, "issue_date": x.issue_date.isoformat() if x.issue_date else None,
+         "expiry_date": x.expiry_date.isoformat() if x.expiry_date else None}
+        for x in db.query(CandidateLicense).filter(CandidateLicense.candidate_id == candidate_id)
+        .order_by(CandidateLicense.id).all()
     ]
     return response
 
@@ -549,12 +582,45 @@ def replace_candidate_certifications(
     candidate = get_candidate_by_id_with_bu_scope(db, candidate_id, user)
     if not candidate:
         raise HTTPException(status_code=404, detail=f"Candidate with ID {candidate_id} not found")
+    from app.services.certification_catalog import CertificationRefused, resolve
+
+    # every certification is the catalogue's entry (#667): resolved before anything is removed
+    try:
+        with db.begin_nested():  # a refusal undoes any entry this save added to the catalogue, nothing else
+            entries = [resolve(db, candidate.tenant_id, item.name, item.certification_id,
+                               added_by=user.UserName or user.UserEmail) for item in items]
+    except CertificationRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     db.query(CandidateCertification).filter(CandidateCertification.candidate_id == candidate_id).delete()
-    for item in items:
-        db.add(CandidateCertification(candidate_id=candidate_id, name=item.name.strip(),
-                                      organization=item.organization, issue_date=item.issue_date,
+    for item, cert in zip(items, entries):
+        db.add(CandidateCertification(candidate_id=candidate_id, name=cert.cert_name[:255], certification_id=cert.id,
+                                      organization=item.organization or cert.issuer, issue_date=item.issue_date,
                                       expiry_date=item.expiry_date, credential_id=item.credential_id))
     _record_profile_edit(db, candidate_id, user, f"Certifications updated ({len(items)} entries)")
+    db.commit()
+    return {"status": "success", "count": len(items)}
+
+
+@router.put(
+    "/{candidate_id}/licenses",
+    dependencies=[Depends(require_role_template_permission("candidates", "can_edit"))],
+)
+def replace_candidate_licenses(
+    candidate_id: str, items: list[HrLicenseItem], db: Session = Depends(get_db), user = Depends(get_current_user)
+):
+    """Replace the candidate's licenses and professional designations (#668)."""
+    candidate = get_candidate_by_id_with_bu_scope(db, candidate_id, user)
+    if not candidate:
+        raise HTTPException(status_code=404, detail=f"Candidate with ID {candidate_id} not found")
+    if any(not item.name.strip() for item in items):
+        raise HTTPException(status_code=400, detail="Each license or designation needs a name.")
+    db.query(CandidateLicense).filter(CandidateLicense.candidate_id == candidate_id).delete()
+    for item in items:
+        db.add(CandidateLicense(candidate_id=candidate_id, kind=item.kind, name=item.name.strip()[:255],
+                                issuer=item.issuer, regions=item.regions, status=item.status,
+                                license_number=item.license_number, issue_date=item.issue_date,
+                                expiry_date=item.expiry_date))
+    _record_profile_edit(db, candidate_id, user, f"Licenses & designations updated ({len(items)} entries)")
     db.commit()
     return {"status": "success", "count": len(items)}
 
@@ -1004,7 +1070,10 @@ def update_thunder_config(
         )
 
     old_value = candidate.thunder_enabled
-    candidate.thunder_enabled = bool(body["thunder_enabled"])
+    from app.services.candidate_contact_policy import set_thunder
+
+    set_thunder(db, candidate, bool(body["thunder_enabled"]), "switched by hand on the candidate screen",
+                by_id=user.UserID, by_name=user.UserName or user.UserEmail)
 
     try:
         db.commit()

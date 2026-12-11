@@ -130,6 +130,8 @@ def _core_value_missing(candidate: Candidate, field: str, db: Session) -> bool:
 
         return not candidate.candidateSkills and not db.query(CandidateProfileSkill.id).filter(
             CandidateProfileSkill.candidate_id == candidate.candidateID).first()
+    if field == "candidateExperience":  # a figure from the resume counts: never asked again (#681)
+        return candidate.candidateExperience in (None, "") and not candidate.total_experience_months
     return getattr(candidate, field, None) in (None, "")
 
 
@@ -227,6 +229,9 @@ def _core_value(field: str, value: str) -> Any:
         return askable_employment_type(value)
     if field in SALARY_TYPE_FIELDS.values():
         return value if value in SALARY_RATE_TYPES else None
+    if field == "candidateExperience":  # "8" -> "8 years", as the resume and work history store it (#681)
+        years = _years_in(value)
+        return f"{years:g} years" if years is not None and 0 < years <= 60 else None
     return value
 
 
@@ -263,6 +268,10 @@ def merge_fields_to_db(candidate_id: str, extracted: Dict[str, Any], db: Session
                 skipped.append(field)
                 continue
             setattr(candidate, field, stored)
+            if field == "candidateExperience":  # the 5-year rule reads the months (#681)
+                years = _years_in(stored)
+                if years is not None:
+                    candidate.total_experience_months = round(years * 12)
             updated.append(field)
         elif field in info_fields:
             if info is None:
@@ -662,6 +671,24 @@ def _normalised_answer(field: str, answer: str) -> Dict[str, Any]:
     return {field: answer}
 
 
+def _years_in(text: str) -> Optional[float]:
+    found = re.search(r"\d+(?:\.\d+)?", str(text or ""))
+    return float(found.group(0)) if found else None
+
+
+# "I have 8+ years of experience", "around 7.5 yrs", "total exp: 9 years" -- one figure, said as years (#681)
+_YEARS_SAID = re.compile(r"(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\b", re.IGNORECASE)
+
+
+def _experience_said(reply: str) -> Optional[str]:
+    """The total years a reply gives in its own words, when it gives exactly one figure and talks about
+    experience; None when it is unclear (several figures: "5 years in Java, 3 in .NET")."""
+    if not re.search(r"\bexp(?:erience|\.)?\b|\bexperienced\b", reply, re.IGNORECASE):
+        return None
+    figures = {m.group(1) for m in _YEARS_SAID.finditer(reply)}
+    return figures.pop() if len(figures) == 1 else None
+
+
 def parse_labelled_answers(reply_text: str, missing_fields: List[Dict[str, str]]) -> Dict[str, Any]:
     """Answers given against our own labels, read without any AI. Our emails list each missing
     detail by label ("Notice Period (in days)"); a reply that keeps the label and adds the answer
@@ -683,6 +710,10 @@ def parse_labelled_answers(reply_text: str, missing_fields: List[Dict[str, str]]
                 answer = lines[index + 1]
             found.update(_normalised_answer(field, answer))
             break
+    if "candidateExperience" in heads and "candidateExperience" not in found:
+        said = _experience_said(" ".join(lines))
+        if said:
+            found["candidateExperience"] = said
     return found
 
 

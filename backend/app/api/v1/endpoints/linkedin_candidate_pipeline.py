@@ -454,7 +454,10 @@ def complete_linkedin_import(
                        f"{no_contact_until.isoformat()}. Cannot enable Thunder until it expires.",
             )
 
-        candidate.thunder_enabled = True
+        from app.services.candidate_contact_policy import set_thunder
+
+        set_thunder(db, candidate, True, "LinkedIn pipeline import step", by_id=current_user.UserID,
+                    by_name=current_user.UserName or current_user.UserEmail)
         db.add(candidate)
 
         # Phone collected through outreach = consent for WhatsApp follow-up,

@@ -89,8 +89,12 @@ class ResumeSLM:
         "experience": ("professional experience", "work experience", "experience", "employment history", "employment",
                        "work history", "career history", "relevant experience", "previous experience"),
         "education": ("education", "academic background", "academic qualifications", "qualifications", "education & training"),
-        "certifications": ("certifications", "certification", "certificates", "licenses", "licenses & certifications",
+        "certifications": ("certifications", "certification", "certificates", "licenses & certifications",
                            "certifications & licenses", "professional certifications", "credentials"),
+        # licenses and professional designations (#668: "LICENSES & PROFESSIONAL DESIGNATIONS")
+        "licenses": ("licenses", "license", "licensure", "professional licenses", "licenses & professional designations",
+                     "licenses and professional designations", "licenses & designations", "licenses and designations",
+                     "professional designations", "designations", "designations & licenses"),
         "skills": ("skills", "core skills", "technical skills", "key skills", "core competencies", "competencies", "expertise",
                    "skills & tools", "technologies", "technical expertise"),
         "other": ("professional summary", "summary", "profile", "objective", "projects", "languages", "awards", "references",
@@ -190,7 +194,7 @@ class ResumeSLM:
                 sections.setdefault(kind, []).append(inline.group(2))
                 current = None if kind == "skills" else kind
                 continue
-            if current in ("certifications", "skills") and len(line) <= 140 and len(ResumeSLM.DATE_RANGE.findall(line)) == 1:
+            if current in ("certifications", "skills", "licenses") and len(line) <= 140 and len(ResumeSLM.DATE_RANGE.findall(line)) == 1:
                 current = "experience"  # a job's dates: that heading's list is over
                 sections.setdefault(current, [])
             if current and line:
@@ -324,6 +328,50 @@ class ResumeSLM:
                     found.append({"name": name[:255], "issuer": issuer, "year": int(year.group(1)) if year else None})
         return found[:20]
 
+    LICENSE_LABELS = {"designations": ("DESIGNATION", "ACTIVE"), "designation": ("DESIGNATION", "ACTIVE"),
+                      "licenses": ("LICENSE", "ACTIVE"), "license": ("LICENSE", "ACTIVE"),
+                      "previously held": (None, "PREVIOUSLY_HELD"), "past": (None, "PREVIOUSLY_HELD"),
+                      "in progress": (None, "IN_PROGRESS"), "pursuing": (None, "IN_PROGRESS")}
+    LICENSE_WORDS = re.compile(r"\b(?:licen[sc]e[ds]?|broker|agent|producer|series\s+\d+|finra|casualty|life,|health|"
+                               r"adjuster|notary|bar\b|cpa\b)", re.IGNORECASE)
+
+    @staticmethod
+    def _section_licenses(lines: List[str]) -> List[Dict]:
+        """A Licenses / Designations section: "Designations: ASLI (...) • CPCU (in progress)", "Licenses: Surplus Lines
+        Broker • Property & Casualty (20 states)", "Previously held: FINRA Series 6 & 63"."""
+        joined: List[str] = []
+        for line in lines:
+            line = line.strip()
+            if joined and (line.startswith("(") or line[:1].islower()):
+                joined[-1] += " " + line  # a wrapped line ("CRIS" / "(Construction Risk ...)")
+            elif line:
+                joined.append(line)
+        found: List[Dict] = []
+        for line in joined:
+            line = re.sub(rf"^[{ResumeSLM.BULLETS}]+", "", line)
+            kind, status = None, "ACTIVE"
+            label = re.match(r"^([A-Za-z ]{3,25}):\s*(.+)$", line)
+            if label and label.group(1).strip().lower() in ResumeSLM.LICENSE_LABELS:
+                kind, status = ResumeSLM.LICENSE_LABELS[label.group(1).strip().lower()]
+                line = label.group(2)
+            for item in re.split(r"\s*[\u2022\u25cf\u25aa;|]\s*", line):
+                item = item.strip(" ,.")
+                if len(item) < 2:
+                    continue
+                item_status = status
+                if re.search(r"\(\s*(?:in progress|pursuing|ongoing)\s*\)", item, re.IGNORECASE):
+                    item_status = "IN_PROGRESS"
+                    item = re.sub(r"\s*\(\s*(?:in progress|pursuing|ongoing)\s*\)", "", item, flags=re.IGNORECASE)
+                regions = None
+                where = re.search(r"\(([^)]*\b(?:states?|provinces?|nationwide|[A-Z]{2}(?:,\s*[A-Z]{2})+)\b[^)]*)\)", item)
+                if where:
+                    regions = where.group(1).strip()
+                    item = (item[:where.start()] + item[where.end():]).strip()
+                item_kind = kind or ("LICENSE" if ResumeSLM.LICENSE_WORDS.search(item) else "DESIGNATION")
+                if item and not any(f["name"].lower() == item.lower() for f in found):
+                    found.append({"kind": item_kind, "name": item[:255], "status": item_status, "regions": regions})
+        return found[:30]
+
     @staticmethod
     def _certifications_mentioned(text: str) -> List[Dict]:
         """No certifications heading: a resume can still say it in its summary ("achieved Guidewire ACE Certification")."""
@@ -426,6 +474,7 @@ class ResumeSLM:
         - education: List of education entries
         - skills: List of skills
         - certifications: List of certifications
+        - licenses: List of licenses and professional designations
         - languages: List of languages
         """
         slm = ResumeSLM()
@@ -447,6 +496,7 @@ class ResumeSLM:
             "skills": slm._section_skills(sections.get("skills") or []) or slm._extract_skills(raw_text),
             "certifications": (slm._section_certifications(sections.get("certifications") or []) or slm._certifications_mentioned(raw_text)
                                or slm._extract_certifications(raw_text)),
+            "licenses": slm._section_licenses(sections.get("licenses") or []),
             "languages": slm._extract_languages(raw_text),
             "location": slm._extract_location(raw_text),
             "total_experience_years": slm._extract_total_years(raw_text),

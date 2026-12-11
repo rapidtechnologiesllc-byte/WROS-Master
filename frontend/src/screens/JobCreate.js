@@ -60,7 +60,8 @@ export default function JobCreate({
   const [resolvedBuHead, setResolvedBuHead] = useState(null);
   const [hiringManagers, setHiringManagers] = useState([]);
   const [current, setCurrent] = useState(0);
-  const [isInternalRole, setIsInternalRole] = useState(null); // null = auto-detect, true = internal, false = external
+  // Who the job is for (CEO 2026-12-10, #665): required. INTERNAL = our own hire (no client); CLIENT = a client's role.
+  const [hiringFor, setHiringFor] = useState("");
   const canCreateJobDirectly = hasPermission("jobs", "create");
 
   const [draftJobId, setDraftJobId] = useState(null);
@@ -178,16 +179,15 @@ export default function JobCreate({
           job_location_city: locationValue?.city || "",
           is_remote: isJobLocationRemote,
           company_type: companyType?.trim() || "",
-          company_name: companyClient?.trim() || "",
+          company_name: hiringFor === "INTERNAL" ? "" : companyClient?.trim() || "",
           contact_person: contactPerson || null,
           job_status: "draft",
           no_of_positions: Number(noOfPositions || 1),
           start_date: startDate || new Date().toISOString().split('T')[0],
           hiring_manager_id: hmUserId || null,
           salary_range: payAmount ? `${payAmount} ${payRateType}` : null,
-          client_id: clientList?.find((c) => c?.company_name === companyClient)?.id || "",
+          client_id: hiringFor === "INTERNAL" ? "" : clientList?.find((c) => c?.company_name === companyClient)?.id || "",
           billing_rate_usd_cents: billRate ? Math.round(parseFloat(billRate) * 100) : 0,
-          is_internal_role: isInternalRole,
         };
 
         await updateJob(draftJobId, payload);
@@ -200,7 +200,7 @@ export default function JobCreate({
     }, 2000); // Auto-save 2 seconds after last change
 
     return () => clearTimeout(saveTimer);
-  }, [title, internalJD, skills, selectedSkills, experienceLevel, locationValue, isJobLocationRemote, companyClient, companyType, contactPerson, isInternalRole, payAmount, payRateType, billRate, clientList, startDate, hmUserId, noOfPositions, draftJobId, mode, isReadOnly]);
+  }, [title, internalJD, skills, selectedSkills, experienceLevel, locationValue, isJobLocationRemote, companyClient, companyType, contactPerson, hiringFor, payAmount, payRateType, billRate, clientList, startDate, hmUserId, noOfPositions, draftJobId, mode, isReadOnly]);
 
   // Selecting a client auto-resolves its Business Unit -- one less
   // manual step, matching the agentic-first "fewer clicks" mandate.
@@ -287,6 +287,7 @@ export default function JobCreate({
     setPositionType(initialJob.company_type || "");
     setPriority(initialJob.priority || "");
     setCompanyClient(initialJob.company_name || "");
+    setHiringFor(initialJob.client_id ? "CLIENT" : "INTERNAL");
     setCompanyType(initialJob.company_type || "");
     setContactPerson(initialJob.contact_person || "");
     setLocation(initialJob.job_location || "");
@@ -334,25 +335,6 @@ export default function JobCreate({
     loadClients();
   }, []);
 
-  // Role Type (Internal/External) is no longer picked on this screen --
-  // derived automatically from the selected client: blitzenx.com's own
-  // website domain (or, failing that, "BlitzenX" in the company name,
-  // for the rare client record with no website on file) means Internal;
-  // everything else is External.
-  useEffect(() => {
-    if (!companyClient) return;
-    const selectedClient = clientList?.find((c) => c?.company_name === companyClient);
-    const domain = String(selectedClient?.website || "")
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, "")
-      .replace(/^www\./, "")
-      .replace(/\/$/, "");
-    const isInternal = domain
-      ? domain === "blitzenx.com"
-      : String(companyClient).toLowerCase().includes("blitzenx");
-    setIsInternalRole(isInternal);
-  }, [companyClient, clientList]);
 
   const clientOptions = [
     { label: "Select client", value: "", disabled: true },
@@ -417,7 +399,8 @@ export default function JobCreate({
       { label: "Job Title", value: title },
       { label: "Internal Job Description", value: internalJD },
       { label: "Location", value: location },
-      { label: "Company / Client", value: companyClient },
+      { label: "Internal or external", value: hiringFor },
+      ...(hiringFor === "CLIENT" ? [{ label: "Client", value: companyClient }] : []),
       { label: "Job Status", value: jobStatus },
       { label: "No. of Positions", value: noOfPositions },
       { label: "Start Date", value: startDate },
@@ -456,9 +439,10 @@ export default function JobCreate({
         job_experience: String(experienceLevel ?? "").trim(),
         job_location: pickedLocationLabel() || location?.trim(),
         company_type: companyType?.trim(),
-        company_name: companyClient?.trim(),
-        // Link the job to the client record itself (not just its name)
-        client_id: selectedClientRecord?.id || null,
+        company_name: hiringFor === "INTERNAL" ? "" : companyClient?.trim(),
+        // Link the job to the client record itself (not just its name); an internal hire has none
+        client_id: hiringFor === "INTERNAL" ? null : selectedClientRecord?.id || null,
+        hiring_for: hiringFor,
         billing_rate_usd_cents: billRate ? Math.round(parseFloat(billRate) * 100) : null,
         contact_person: contactPerson || null,
         job_status: normalizeJobStatusForApi(jobStatus),
@@ -467,7 +451,6 @@ export default function JobCreate({
         hiring_manager_id: hmUserId || null,
         salary_range: payRangeString,
         business_unit: selectedBusinessUnit ? Number(selectedBusinessUnit) : null,
-        is_internal_role: isInternalRole, // true = internal (BU Head), false = external (Partner)
       };
       // Use existing draft job ID or create new one
       let jobId = draftJobId;
@@ -585,6 +568,7 @@ export default function JobCreate({
           ? clientList.find((c) => c.company_name?.toLowerCase() === data.client_name.toLowerCase())
           : clientList.find((c) => c.company_name && text.includes(c.company_name.toLowerCase()));
         if (named) {
+          setHiringFor("CLIENT");  // a client named in the one-liner: an external job
           setCompanyClient(named.company_name);
           if (named.line_type) setCompanyType(named.line_type);
           if (named.business_unit_id && !selectedBusinessUnit) setSelectedBusinessUnit(String(named.business_unit_id));
@@ -730,7 +714,21 @@ export default function JobCreate({
                 options={["Low", "High"]}
               />
               <Select
-                label="Company / Client *"
+                label="Internal or external *"
+                value={hiringFor}
+                onChange={(value) => {
+                  setHiringFor(value);
+                  if (value === "INTERNAL") setCompanyClient("");
+                }}
+                options={[
+                  { label: "Select...", value: "", disabled: true },
+                  { label: "Internal: our own hire", value: "INTERNAL" },
+                  { label: "External: for a client", value: "CLIENT" },
+                ]}
+              />
+              {hiringFor === "CLIENT" && (
+              <Select
+                label="Client *"
                 value={companyClient}
                 onChange={(value) => {
                   setCompanyClient(value);
@@ -741,7 +739,8 @@ export default function JobCreate({
                 }}
                 options={clientOptions}
               />
-              {clientLoadError && (
+              )}
+              {hiringFor === "CLIENT" && clientLoadError && (
                 <p className="text-xs text-red-600 md:col-span-2" role="alert">{clientLoadError}</p>
               )}
               <Select

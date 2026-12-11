@@ -453,5 +453,7 @@ __all__ = [
 
 from app.models.requisition_links import (AllocationSubmission, EmployeeEarmark,  # noqa: E402,F401
                                            MigrationMove, RequisitionDemand, SubmissionClientRound)
+from app.models.interview_attendee_response import InterviewAttendeeResponse  # noqa: E402,F401  (#684)
+from app.models.candidate_identity_check import CandidateIdentityCheck  # noqa: E402,F401  (#709)
 # every write to a business record is audited (app.core.audit: after_flush listener)
 import app.core.audit  # noqa: E402,F401

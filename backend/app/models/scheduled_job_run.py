@@ -19,3 +19,7 @@ class ScheduledJobRun(Base):
     run_count = Column(Integer, nullable=False, default=0)
     consecutive_failures = Column(Integer, nullable=False, default=0)
     first_enabled_at = Column(DateTime, nullable=True)
+    # paused from System > Background Jobs (#672): a paused job does not run until resumed
+    paused_at = Column(DateTime, nullable=True)
+    paused_by = Column(String(255), nullable=True)
+    paused_reason = Column(String(500), nullable=True)

@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.tenant_context import tenant_id_of
 from app.core.dependencies import get_current_user, require_resource_permission
-from app.schemas.candidate import EducationRecord, ExperienceRecord, HrCertificationItem, HrSkillItem
+from app.schemas.candidate import EducationRecord, ExperienceRecord, HrCertificationItem, HrLicenseItem, HrSkillItem
 from app.services.message_queue_service import MessageQueueService
 
 # CandidateEducationForm.percentage is String(10); an over-length value would
@@ -76,6 +76,7 @@ class CreateCandidateRequest(BaseModel):
     experience_records: Optional[List[ExperienceRecord]] = None
     skill_records: Optional[List[HrSkillItem]] = None
     certification_records: Optional[List[HrCertificationItem]] = None
+    license_records: Optional[List[HrLicenseItem]] = None  # licenses & professional designations (#668)
     # Employee referral: who referred the candidate (Employee.id, required when the source is
     # an employee referral) and the job they were referred for, if one was picked
     referring_employee_id: Optional[str] = None
@@ -232,6 +233,20 @@ def create_candidate(
             if holder is not None and holder.tenant_id == tenant_id:
                 raise HTTPException(status_code=409, detail=f"This LinkedIn profile already belongs to candidate {holder.candidateID}")
 
+        # every certification is the catalogue's entry, checked before anything is queued (#667)
+        from app.services.certification_catalog import CertificationRefused, resolve
+
+        try:
+            with db.begin_nested():  # a refusal undoes any entry this request added to the catalogue
+                for record in request.certification_records or []:
+                    cert = resolve(db, tenant_id, record.name, record.certification_id,
+                                   added_by=getattr(current_user, "UserName", None))
+                    record.name, record.certification_id = cert.cert_name, cert.id
+                    record.organization = record.organization or cert.issuer
+        except CertificationRefused as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        db.commit()  # a certification new to the catalogue is there before the candidate is
+
         logger.info(f"[CANDIDATE_CREATE] Queueing candidate: {email} ({first_name} {last_name})")
 
         # Generate task_id BEFORE enqueue to ensure returned ID matches queued message
@@ -270,6 +285,7 @@ def create_candidate(
             "experience_records": [r.model_dump(mode="json") for r in request.experience_records or []],
             "skill_records": [r.model_dump(mode="json") for r in request.skill_records or []],
             "certification_records": [r.model_dump(mode="json") for r in request.certification_records or []],
+            "license_records": [r.model_dump(mode="json") for r in request.license_records or []],
             "created_by_user_id": getattr(current_user, 'UserID', None),
             "tenant_id": tenant_id,
             "referring_employee_id": request.referring_employee_id,

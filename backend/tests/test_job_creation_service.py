@@ -80,3 +80,73 @@ def test_the_endpoint_is_a_thin_wrapper_around_submit_job():
     source = inspect.getsource(create_job_endpoint.create_job)
     assert "submit_job(db, user, request)" in source
     assert "MessageQueueService" not in source
+
+
+# #665 (CEO 2026-12-10): "When we open a job it has to be internal or external ... if internal client field shouldn't
+# be there it has to be BlitzenX, if external then we ask for the client".
+
+def _client(db, name):
+    from app.models.client import Client
+
+    client = Client(tenant_id=1, company_name=name)
+    db.add(client)
+    db.flush()
+    return client
+
+
+def _queued_job(queued):
+    return next(c for c in queued if c.task_name == "job_created_flash").data
+
+
+def test_an_internal_job_never_takes_a_client_and_is_our_company(db, creator, queued):
+    acme = _client(db, f"Acme {creator.UserID[-4:]}")
+    submit_job(db, creator, _request(hiring_for="INTERNAL", client_id=acme.id, company_name=acme.company_name))
+    data = _queued_job(queued)
+    assert data["client_id"] is None and data["company_name"] == db.get(Tenant, 1).name
+
+
+def test_an_external_job_needs_a_real_client(db, creator, queued):
+    with pytest.raises(HTTPException) as exc:
+        submit_job(db, creator, _request(hiring_for="CLIENT"))
+    assert exc.value.status_code == 400 and "client" in exc.value.detail
+    ourselves = _client(db, db.get(Tenant, 1).name)  # our own company kept as a "client" record
+    with pytest.raises(HTTPException):
+        submit_job(db, creator, _request(hiring_for="CLIENT", client_id=ourselves.id))
+    assert queued == []
+    acme = _client(db, f"Acme {creator.UserID[-4:]}")
+    submit_job(db, creator, _request(hiring_for="CLIENT", client_id=acme.id))
+    data = _queued_job(queued)
+    assert data["client_id"] == acme.id and data["company_name"] == acme.company_name
+
+
+def test_our_own_company_as_a_client_record_is_an_internal_hire(db, creator, queued):
+    ourselves = _client(db, db.get(Tenant, 1).name)
+    submit_job(db, creator, _request(client_id=ourselves.id, company_name=ourselves.company_name))
+    assert _queued_job(queued)["client_id"] is None
+
+
+def test_the_recorded_kind_follows_a_client_change_on_edit(db, creator):
+    from app.models.job_kind import CLIENT_DEMAND, REQUISITION, JobKind
+    from app.schemas.user import JobUpdateRequest
+    from tests import factories as f
+
+    job = f.job(db)
+    assert db.get(JobKind, job.jobID).kind == REQUISITION
+    acme = _client(db, f"Acme {creator.UserID[-4:]}")
+    create_job_endpoint.update_job(job.jobID, JobUpdateRequest(client_id=acme.id), db, creator)
+    assert db.get(JobKind, job.jobID).kind == CLIENT_DEMAND
+    create_job_endpoint.update_job(job.jobID, JobUpdateRequest(client_id=""), db, creator)
+    assert db.get(JobKind, job.jobID).kind == REQUISITION
+
+
+def test_the_fallback_description_fits_any_role():
+    from app.tools.job_description_generator import generate_description_node
+
+    with patch("app.tools.job_description_generator.get_llm", return_value=(None, None)):
+        state = generate_description_node({"job_title": "Guidewire Recruiter", "job_description_oneliner": "",
+                                           "experience": "3 years", "location": "Chennai",
+                                           "generated_description": "", "skills_needed": [], "ai_generated": False})
+    text = state["generated_description"]
+    assert "Guidewire Recruiter" in text and not state["ai_generated"]
+    for engineering in ("code review", "scalable", "technical initiatives"):
+        assert engineering not in text

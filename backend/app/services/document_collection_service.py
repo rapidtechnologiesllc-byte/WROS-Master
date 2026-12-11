@@ -91,7 +91,11 @@ JOB_BATCH_SIZE = 100
 GEMINI_MODEL_URL = gemini_model_url()
 
 def _infer_country_code(candidate: Candidate) -> str:
-    """BR-02 -- see module docstring on the real fallback chain."""
+    """BR-02 -- see module docstring on the real fallback chain. The country on the profile wins when it is set
+    (#709: the ID rule read only the phone and time zone)."""
+    country = (getattr(candidate, "country", None) or "").strip().upper()
+    if country:
+        return "IN" if country in ("IN", "IND", "INDIA") else "OTHER"
     mobile = (candidate.candidateMobile or "").strip()
     if mobile.startswith("+91"):
         return "IN"

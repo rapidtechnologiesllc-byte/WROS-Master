@@ -16,7 +16,8 @@
 // link tap on a phone.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dateInZone, timeInZone } from "../utils/zonedTime";
-import { Calendar, ClipboardCheck, FileText, MessageSquare, User as UserIcon, Zap, Home as HomeIcon } from "lucide-react";
+import { Calendar, ClipboardCheck, FileText, IdCard, MessageSquare, User as UserIcon, Zap, Home as HomeIcon } from "lucide-react";
+import PortalIdentityTab from "../components/portal/PortalIdentityTab";
 import cx from "../utils/cx";
 import {
   downloadPortalInterviewIcs,
@@ -46,6 +47,7 @@ const TABS = [
   { key: "home", label: "Home", icon: HomeIcon },
   { key: "messages", label: "Messages", icon: MessageSquare },
   { key: "profile", label: "Profile", icon: UserIcon },
+  { key: "identity", label: "Identity", icon: IdCard }, // #709: Aadhaar and PAN before the L1
   { key: "interviews", label: "Interviews", icon: Calendar },
   { key: "offer", label: "Offer", icon: FileText },
   { key: "onboarding", label: "Joining", icon: ClipboardCheck },
@@ -53,7 +55,11 @@ const TABS = [
 
 export default function CandidatePortalScreen({ token }) {
   const [status, setStatus] = useState("loading"); // loading | expired | ready
-  const [tab, setTab] = useState("home");
+  const [tab, setTab] = useState(() => {
+    // a link can open a tab directly: ?tab=identity from the identity email (#709)
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    return TABS.some((t) => t.key === wanted) ? wanted : "home";
+  });
   const [home, setHome] = useState(null);
 
   useEffect(() => {
@@ -111,6 +117,7 @@ export default function CandidatePortalScreen({ token }) {
         {tab === "home" ? <HomeTab home={home} onNavigate={setTab} /> : null}
         {tab === "messages" ? <MessagesTab token={token} conversationId={home?.conversation_id} /> : null}
         {tab === "profile" ? <ProfileTab token={token} onProgress={() => {}} /> : null}
+        {tab === "identity" ? <PortalIdentityTab token={token} /> : null}
         {tab === "interviews" ? <InterviewsTab token={token} /> : null}
         {tab === "offer" ? <OfferTab token={token} /> : null}
         {tab === "onboarding" ? <OnboardingTab token={token} /> : null}

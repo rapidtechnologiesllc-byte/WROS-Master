@@ -22,6 +22,7 @@ from app.models.user import InterviewPanel, Jobs, Users
 from app.services import employment_type_policy as policy
 from app.services.submission_service import check_employment_type_rule
 from tests.hiring_fixtures import full_access_role
+from tests.l1_ready import ready_for_l1
 
 
 def _uid():
@@ -161,6 +162,7 @@ def test_an_unknown_type_is_interviewed(db, world):
     from app.services.interview_scheduling_service import create_panel
 
     world.candidate.employment_type, world.candidate.country = "UNKNOWN", None
+    ready_for_l1(db, world.candidate)
     created = create_panel(db, world.user, candidate_id=world.candidate.candidateID, job_id=None, round_name="L1")
     assert created.panel.id is not None
 

@@ -138,6 +138,10 @@ def log_completed_interview(db: Session, actor: Users, candidate: Candidate, *, 
     except HTTPException as exc:
         unverified, note = True, str(exc.detail)[:512]
 
+    from app.services.interview_verdict_service import infer_level
+    from app.services.l1_readiness import readiness_note
+
+    unmet = readiness_note(db, candidate, infer_level(interview_type), job_id)  # #709: kept, and noted
     panel = InterviewPanel(candidate_id=candidate.candidateID, job_id=job_id or None, round_name=interview_type[:50])
     db.add(panel)
     db.flush()
@@ -160,7 +164,8 @@ def log_completed_interview(db: Session, actor: Users, candidate: Candidate, *, 
     db.add(CandidateHistory(candidateID=candidate.candidateID, event_type="Interview Completed",
                             note=f"{interview_type} interview on {start:%d %b %Y} ({meeting_platform}, {minutes} min) "
                                  f"logged by {actor.UserName or actor.UserEmail}: {recommendation}."
-                                 + (" Candidate's 5+ years not verified." if unverified else ""),
+                                 + (" Candidate's 5+ years not verified." if unverified else "")
+                                 + (f" Requirements {unmet}" if unmet else ""),
                             performed_by_id=actor.UserID, performed_by_name=actor.UserName, job_id=job_id,
                             interview_id=interview.id))
     db.commit()
