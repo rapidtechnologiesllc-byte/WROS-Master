@@ -915,6 +915,9 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
             || panelMembersMap[interviews.find((item) => item.id === selectedInterviewId)?.panel_id]
             || []
           }
+          onEditPanel={canEditInterviews && selectedInterviewDetails?.status === "Scheduled"
+            ? () => setEditInviteFor(interviews.find((item) => item.id === selectedInterviewId) || selectedInterviewDetails)
+            : undefined}
         />
       )}
 
@@ -1373,7 +1376,7 @@ function PanelMembers({ members }) {
   );
 }
 
-function InterviewDetailsModal({ open, onClose, loading, error, interview, flashAnalysis, panelMembers }) {
+function InterviewDetailsModal({ open, onClose, loading, error, interview, flashAnalysis, panelMembers, onEditPanel }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center px-4 py-6">
@@ -1463,7 +1466,15 @@ function InterviewDetailsModal({ open, onClose, loading, error, interview, flash
               )}
 
               <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-                <div className="text-sm font-semibold text-gray-900 mb-3">Panel Members</div>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="text-sm font-semibold text-gray-900">Panel Members</div>
+                  {onEditPanel && (
+                    <button type="button" onClick={onEditPanel}
+                      className="rounded-lg border border-blue-200 bg-white px-3 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50">
+                      Add / remove
+                    </button>
+                  )}
+                </div>
                 <PanelMembers members={panelMembers} />
               </div>
               <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm space-y-4">

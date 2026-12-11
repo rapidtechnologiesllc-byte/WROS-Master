@@ -204,6 +204,7 @@ from app.models.system_config import SystemConfig
 from app.models.activity_timeline import ActivityTimeline
 from app.models.file_upload import FileUpload
 from app.models.interview_rehire_review import InterviewRehireReview
+from app.models.interview_invite import InterviewInvite  # noqa: E402,F401  one Teams invitation per person (#718)
 from app.models.candidate_desire_signal import CandidateDesireSignal
 from app.models.candidate_desire_profile import CandidateDesireProfile
 from app.models.motivation import MotivationContentLibrary, MotivationOutcome

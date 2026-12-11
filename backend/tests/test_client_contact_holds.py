@@ -407,16 +407,15 @@ def test_a_client_interviewer_waits_then_is_invited(db, world, monkeypatch):
     interview = _interview(db, interviewer_email=f"judge-{uid()}@acme-sentinel.example")
     graph = FakeGraph()
     meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
-    created = graph.posts[0][1]
-    assert not any("acme-sentinel" in a["emailAddress"]["address"] for a in created["attendees"])
+    assert not any("acme-sentinel" in a for _tx, people in graph.invites() for a in people)
     held = transport.pending_for_entity(db, "interview", interview.id)
     assert len(held) == 1 and held[0].replay["kind"] == "interview_attendees"
     holds.approve(db, held[0].id, world.manager)
     assert queued and queued[-1]["action"] == "attendees" and queued[-1][transport.DECISION_KEY] == held[0].id
     with transport.context(decision_id=held[0].id, tenant_id=1):
         meetings.change_meeting(db, interview.id, "attendees", http=graph, token="t")
-    added = graph.patches[-1][1]["attendees"]
-    assert any("acme-sentinel" in a["emailAddress"]["address"] for a in added)
+    assert [people for _tx, people in graph.invites() if any("acme-sentinel" in a for a in people)] == [
+        [f"{held[0].recipients[0]}".lower()]]  # their own invitation, to them alone (#718)
 
 
 def test_a_queued_handler_thread_keeps_who_is_sending(db, world):

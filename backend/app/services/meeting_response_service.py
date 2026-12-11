@@ -82,7 +82,8 @@ def store_replies(db: Session, interview: Interview, replies: List[Dict], now: O
 
 
 def refresh(db: Session, interview: Interview, *, http=requests, token: Optional[str] = None) -> bool:
-    """Read and store this interview's replies. False when there is nothing to read (no Teams event, meetings off)."""
+    """Read and store this interview's replies, from each person's own invitation (#718). False when there is nothing
+    to read (no Teams event, meetings off)."""
     from app.services.interview_meeting_service import meetings_enabled
 
     if not interview.outlook_event_id or not meetings_enabled():
@@ -91,8 +92,19 @@ def refresh(db: Session, interview: Interview, *, http=requests, token: Optional
         from app.services.interview_transcript_service import _token
 
         token = _token()
-    replies = read_event_replies(http, token, interview.outlook_event_id)
-    if replies is None:
+    from app.models.interview_invite import InterviewInvite
+
+    # #718: each person has their own invitation; an interview booked before it has one shared event
+    events = [event_id for (event_id,) in db.query(InterviewInvite.event_id).filter(
+        InterviewInvite.interview_id == interview.id, InterviewInvite.cancelled_at.is_(None),
+        InterviewInvite.event_id.isnot(None)).distinct()] or [interview.outlook_event_id]
+    replies, found = [], False
+    for event_id in events:
+        read = read_event_replies(http, token, event_id)
+        if read is not None:
+            found = True
+            replies += read
+    if not found:
         return False
     store_replies(db, interview, replies)
     return True

@@ -113,3 +113,27 @@ def test_the_interview_check_refreshes_the_replies(db, monkeypatch):
         else SimpleNamespace(status_code=200, json=lambda: event_start, text="")))
     sweep.check_interview(db, interview, datetime.utcnow(), graph=True, http=calendar, token="t")
     assert db.query(InterviewAttendeeResponse).filter_by(interview_id=interview.id).one().response == "tentativelyAccepted"
+
+
+def test_each_persons_own_invitation_is_read(db):
+    """#718: the candidate and each interviewer have their own invitation; each one's reply comes from it."""
+    from app.models.interview_invite import InterviewInvite
+
+    interview = _interview(db)
+    db.add_all([InterviewInvite(interview_id=interview.id, email="panel.one@example.org", role="PANEL", event_id="inv-1"),
+                InterviewInvite(interview_id=interview.id, email="candidate@example.org", role="CANDIDATE",
+                                event_id="inv-2")])
+    db.commit()
+    answers = {"inv-1": [_attendee("panel.one@example.org", "accepted")],
+               "inv-2": [_attendee("candidate@example.org", "declined")]}
+    urls = []
+
+    def get(url, headers=None, params=None, timeout=None):
+        urls.append(url)
+        event = url.rsplit("/", 1)[-1]
+        return SimpleNamespace(status_code=200, json=lambda: {"attendees": answers[event]}, text="")
+
+    shown = replies.replies_for(db, interview, http=SimpleNamespace(get=get), token="t")
+    assert sorted(u.rsplit("/", 1)[-1] for u in urls) == ["inv-1", "inv-2"]  # never the attendee-free meeting
+    assert shown["replies"]["panel.one@example.org"]["label"] == "Accepted"
+    assert shown["replies"]["candidate@example.org"]["label"] == "Declined"

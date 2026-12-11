@@ -5,6 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from urllib.parse import quote
+
+from app.models.interview_invite import InterviewInvite
 from app.models.user import Interview, InterviewPanel, PanelMember
 from app.services import interview_meeting_service as meetings
 from app.services.interview_transcript_service import analysis_for
@@ -12,18 +15,32 @@ from tests import factories as f
 
 
 class FakeGraph:
-    def __init__(self, status=201):
-        self.status, self.posts, self.patches, self.gets = status, [], [], []
+    def __init__(self, status=201, shared=None):
+        self.status, self.posts, self.patches, self.gets, self.deletes = status, [], [], [], []
+        self.made, self.shared = 0, shared  # shared: the attendees of an old shared event (before #718)
 
     def _response(self, status, body):
         return SimpleNamespace(status_code=status, json=lambda: body, text=str(body))
+
+    def delete(self, url, headers=None, timeout=None):
+        self.deletes.append(url)
+        return self._response(204, {})
+
+    def invites(self):
+        """The per-person invitations sent: (transactionId, [attendee emails])."""
+        return [(body["transactionId"], [a["emailAddress"]["address"] for a in body["attendees"]])
+                for url, body in self.posts if body and str(body.get("transactionId", "")).startswith("wros-invite-")]
 
     def post(self, url, headers=None, json=None, timeout=None):
         self.posts.append((url, json))
         if url.endswith("/cancel"):
             return self._response(202, {})
-        return self._response(self.status, {"id": "AAMk/evt==", "onlineMeeting": {
-            "joinUrl": "https://teams.microsoft.com/l/meetup-join/abc"}} if self.status < 300 else {"error": {"code": "Forbidden"}})
+        if self.status >= 300:
+            return self._response(self.status, {"error": {"code": "Forbidden"}})
+        self.made += 1
+        event_id = "AAMk/evt==" if self.made == 1 else f"AAMk/inv-{self.made}=="
+        return self._response(self.status, {"id": event_id, "onlineMeeting": {
+            "joinUrl": "https://teams.microsoft.com/l/meetup-join/abc"}})
 
     def patch(self, url, headers=None, json=None, timeout=None):
         self.patches.append((url, json))
@@ -33,6 +50,8 @@ class FakeGraph:
         self.gets.append(url)
         if "/onlineMeetings" in url:
             return self._response(200, {"value": [{"id": "m1"}]})
+        if "attendees" in url and self.shared is not None:
+            return self._response(200, {"attendees": [{"emailAddress": {"address": a}} for a in self.shared]})
         return self._response(200, {"id": "mailbox-id"})
 
 
@@ -64,8 +83,11 @@ def test_one_recorded_meeting_even_when_asked_twice(db):
     link = meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
     again = meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
     assert link.startswith("https://teams.microsoft.com/") and again is None
-    assert len(graph.posts) == 1
-    assert graph.posts[0][1]["transactionId"] == f"wros-interview-{interview.id}"  # Graph dedupes retries too
+    meetings_made = [body for _url, body in graph.posts if body["transactionId"].startswith("wros-interview-")]
+    assert len(meetings_made) == 1
+    assert meetings_made[0]["transactionId"] == f"wros-interview-{interview.id}"  # Graph dedupes retries too
+    assert meetings_made[0]["attendees"] == []  # #718: the mailbox's event holds the meeting, nobody is on it
+    assert len(graph.invites()) == 2  # the candidate and the interviewer, each on their own
     assert graph.patches and graph.patches[0][1] == {"recordAutomatically": True, "allowTranscription": True}
     db.refresh(interview)
     assert interview.meeting_link == link and interview.outlook_event_id
@@ -104,10 +126,14 @@ def test_reschedule_moves_and_cancel_cancels_the_mailbox_event(db):
     interview = _interview(db)
     graph = FakeGraph()
     meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
+    graph.patches.clear()
     assert meetings.change_meeting(db, interview.id, "move", http=graph, token="t") == "move"
-    assert "%2F" in graph.patches[-1][0]  # the event id is URL-encoded
+    assert "%2F" in graph.patches[0][0]  # the event id is URL-encoded
+    assert len(graph.patches) == 3  # the meeting and both invitations follow the new time
+    graph.posts.clear()
     assert meetings.change_meeting(db, interview.id, "cancel", http=graph, token="t") == "cancel"
-    assert graph.posts[-1][0].endswith("/cancel")
+    assert len([u for u, _ in graph.posts if u.endswith("/cancel")]) == 2  # each person told on their own invitation
+    assert graph.deletes and "evt%3D%3D" in graph.deletes[0]  # the attendee-free meeting is removed
 
 
 def test_every_interview_has_a_decision_state(db):
@@ -175,7 +201,7 @@ def test_a_renamed_round_updates_the_teams_event_title_and_text(db):
     assert "get to know you" not in sent["body"]["content"]
     notes = [h.note for h in db.query(CandidateHistory).filter_by(candidateID=interview.candidate_id)]
     assert "Round renamed from Screening call to Onboarding touch base." in notes
-    assert "Teams meeting title and text updated." in notes
+    assert "Teams meeting title and text updated on every invitation." in notes
     with pytest.raises(ValueError):
         scheduling.rename_round(db, interview, "  ", by="tester")
 
@@ -247,12 +273,20 @@ def test_an_interviewer_added_or_removed_on_the_round_changes_the_teams_invitati
     assert queued == [(interview.id, "attendees", f"add-{member.id}"), (interview.id, "attendees", "remove-9")]
     monkeypatch.undo()
 
+    graph.posts.clear()
+    graph.patches.clear()
     assert meetings.change_meeting(db, interview.id, "attendees", http=graph, token="t") == "attendees"
-    assert added.UserEmail in [a["emailAddress"]["address"] for a in graph.patches[-1][1]["attendees"]]
+    assert [people for _tx, people in graph.invites()] == [[added.UserEmail.lower()]]  # only the person added
+    assert not graph.patches  # nobody else's invitation was touched
+    added_event = [r.event_id for r in db.query(InterviewInvite).filter_by(interview_id=interview.id,
+                                                                            email=added.UserEmail.lower())][0]
     db.delete(member)
     db.commit()
+    graph.posts.clear()
     meetings.change_meeting(db, interview.id, "attendees", http=graph, token="t")
-    assert added.UserEmail not in [a["emailAddress"]["address"] for a in graph.patches[-1][1]["attendees"]]
+    cancels = [u for u, _ in graph.posts if u.endswith("/cancel")]
+    assert len(cancels) == 1 and quote(added_event, safe="") in cancels[0]  # only the person removed hears
+    assert not graph.patches
 
     # two different edits on the same meeting are two updates, not one swallowed by the once-only queue
     sent = []
@@ -261,3 +295,44 @@ def test_an_interviewer_added_or_removed_on_the_round_changes_the_teams_invitati
     meetings.queue_meeting_change(interview, 1, "attendees", change="add-1")
     meetings.queue_meeting_change(interview, 1, "attendees", change="remove-1")
     assert len(set(sent)) == 2
+
+
+def test_the_candidate_never_sees_the_panel(db):
+    """#718 (CEO 2026-12-11): the candidate's invitation must not carry the interviewers' addresses (a candidate would
+    chase them for feedback). Each invitation names its one person and carries the join link."""
+    interview = _interview(db)
+    graph = FakeGraph()
+    meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
+    from app.models.candidate import Candidate
+
+    candidate = db.query(Candidate).filter_by(candidateID=interview.candidate_id).one()
+    sent = dict((people[0], body) for (_tx, people), (_u, body) in zip(
+        graph.invites(), [p for p in graph.posts if p[1] and p[1].get("transactionId", "").startswith("wros-invite-")]))
+    assert all(len(people) == 1 for _tx, people in graph.invites())
+    assert "https://teams.microsoft.com/l/meetup-join/abc" in sent[candidate.candidateEmail.lower()]["body"]["content"]
+    rows = db.query(InterviewInvite).filter_by(interview_id=interview.id).all()
+    assert sorted(r.role for r in rows) == ["CANDIDATE", "PANEL"] and all(r.event_id for r in rows)
+
+
+def test_an_interview_booked_before_718_keeps_its_shared_invitation(db):
+    """Before #718 everyone was on one event. Someone added later gets their own invitation; someone removed is taken
+    off the shared event (the only way Graph offers)."""
+    interview = _interview(db)
+    interview.outlook_event_id = "AAMk/old=="
+    interview.meeting_link = "https://teams.microsoft.com/l/meetup-join/old"
+    db.commit()
+    member = db.query(PanelMember).filter_by(panel_id=interview.panel_id).one()
+    from app.models.candidate import Candidate
+    from app.models.user import Users
+
+    old_email = db.get(Users, member.interviewer_id).UserEmail.lower()
+    candidate_email = db.query(Candidate).filter_by(candidateID=interview.candidate_id).one().candidateEmail.lower()
+    graph = FakeGraph(shared=[candidate_email, old_email])
+    added = f.user(db, UserEmail=f"late-{f.uid()}@blitzenx.com")
+    db.add(PanelMember(panel_id=interview.panel_id, interviewer_id=added.UserID))
+    db.delete(member)
+    db.commit()
+    assert meetings.change_meeting(db, interview.id, "attendees", http=graph, token="t") == "attendees"
+    assert [people for _tx, people in graph.invites()] == [[added.UserEmail.lower()]]
+    shared_patch = [body for url, body in graph.patches if "old%3D%3D" in url]
+    assert [a["emailAddress"]["address"] for a in shared_patch[-1]["attendees"]] == [candidate_email]
