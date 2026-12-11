@@ -1467,28 +1467,8 @@ def update_interview(
                                 interview_id=interview.id))
         db.commit()
     elif interview.start_time != previous_start:
-        # an interview whose Teams meeting was lost (the old reschedule cancelled it first) gets a new one
-        if not queue_meeting_change(interview, tenant_id, "move"):
-            from app.services.interview_meeting_service import queue_meeting
-            queue_meeting(interview, tenant_id)
-    if interview.start_time != previous_start:
-        from app.models.candidate_history import CandidateHistory
-
-        from app.core.config import settings
-        from app.services.interview_wording import local_time
-
-        # in the candidate's own time, with the old time and when the new invitation goes (#669)
-        candidate_row = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
-        was = f" (was {local_time(candidate_row, previous_start)})" if previous_start else ""
-        invite_minutes = max(1, round(settings.INTERVIEW_INVITE_DELAY_SECONDS / 60))
-        db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Rescheduled",
-                                note=f"Moved to {local_time(candidate_row, interview.start_time)}{was}. The candidate's "
-                                     f"new invitation goes out within {invite_minutes} minutes."
-                                     + (f" Reason: {request.reason.strip()}" if (request.reason or "").strip() else ""),
-                                performed_by_id=user.UserID, performed_by_name=user.UserName or user.UserEmail,
-                                interview_id=interview.id))
-        db.commit()
-        scheduling.queue_invite(db, interview)
+        scheduling.after_move(db, interview, previous_start, by_id=user.UserID,
+                              by_name=user.UserName or user.UserEmail, reason=request.reason, tenant_id=tenant_id)
     from app.services.action_emails.interviews import notify_interview_changed
 
     notify_interview_changed(db, interview, actor=user, rescheduled=interview.start_time != previous_start,

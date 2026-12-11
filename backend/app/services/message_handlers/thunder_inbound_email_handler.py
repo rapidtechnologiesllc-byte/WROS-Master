@@ -163,8 +163,14 @@ class ThunderInboundEmailHandler:
             from app.services.thunder_mail.reply_classifier import candidate_words
             record_reply_signals(db, conversation_tenant_key(row.tenant_id), row.candidate_id,
                                  candidate_words(row.body_text or "", own_texts))
-        draft = ThunderInboundEmailHandler._draft_reply(db, candidate, row, result.intent, task, job)
-        done = autonomy.act_on_reply(db, candidate, result.intent, words, task, draft)
+        done = None
+        if result.intent not in STOP_INTENTS:
+            from app.services.call_coordination import act_on_pick
+
+            done = act_on_pick(db, candidate, row, words, task)  # they chose one of the times offered (#733)
+        if done is None:
+            draft = ThunderInboundEmailHandler._draft_reply(db, candidate, row, result.intent, task, job)
+            done = autonomy.act_on_reply(db, candidate, result.intent, words, task, draft)
         if done is None and task is not None and autonomy.will_answer(result.intent, words):
             logger.warning(f"[ThunderInbound] {row.candidate_id}: Thunder could not answer; the task stands")
 

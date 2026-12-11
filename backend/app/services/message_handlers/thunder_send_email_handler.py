@@ -72,6 +72,13 @@ class ThunderSendEmailHandler:
             role_outreach.status, role_outreach.note = "DISCARDED", "Superseded by a newer approved reply"
             db.commit()
             return _done("superseded", candidate_id, step)
+        from app.services.call_coordination import overtaken
+
+        if is_reply and overtaken(db, role_outreach):
+            # a reply about a call time, overtaken by a call booked or moved since: it would contradict it (#733)
+            role_outreach.status, role_outreach.note = "DISCARDED", "A call was booked; this reply about a time was not sent"
+            db.commit()
+            return _done("superseded", candidate_id, step)
         if role_outreach is not None and getattr(role_outreach, "job_id", None) and cadence.job_is_closed(
                 db, role_outreach.job_id):
             # a role email held (window, gap, a refused mailbox) past the role's close never goes out (#680)

@@ -28,14 +28,21 @@ logger = logging.getLogger(__name__)
 ANSWERED_INTENTS = ("QUESTION_COMP", "QUESTION_ROLE", "INTERESTED")
 
 
+def _asks_to_move(words: str) -> bool:
+    from app.services.call_coordination import MOVE_WORDS
+
+    return bool(MOVE_WORDS.search(words or ""))
+
+
 def needs_nobody(intent: str, words: str) -> bool:
-    """A reply that gives what we asked for, or thanks, with no question in it."""
-    return settings.THUNDER_AUTO_REPLY and intent == "OTHER" and "?" not in (words or "")
+    """A reply that gives what we asked for, or thanks, with no question in it (and no call to move)."""
+    return settings.THUNDER_AUTO_REPLY and intent == "OTHER" and "?" not in (words or "") and not _asks_to_move(words)
 
 
 def will_answer(intent: str, words: str) -> bool:
     """Thunder answers this itself, so the holding acknowledgement would be a second email."""
-    return settings.THUNDER_AUTO_REPLY and (intent in ANSWERED_INTENTS or (intent == "OTHER" and "?" in (words or "")))
+    return settings.THUNDER_AUTO_REPLY and (intent in ANSWERED_INTENTS or (
+        intent == "OTHER" and ("?" in (words or "") or _asks_to_move(words))))
 
 
 def _recruiter(db: Session, candidate: Candidate) -> Optional[Users]:
@@ -58,7 +65,8 @@ def _recruiter(db: Session, candidate: Candidate) -> Optional[Users]:
     return db.get(Users, chosen["recruiter_id"]) if chosen and chosen.get("recruiter_id") else None
 
 
-def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional[datetime] = None):
+def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional[datetime] = None, *,
+              slot=None, confirmed: bool = False):
     """A screening call at the first free time for the recruiter; the candidate and the recruiter get the invite. The
     Interview, or None when it cannot be booked (no free time; a hiring rule such as 5 years' experience), or when the
     candidate is already screened: their next step is an interview round, not another screening call."""
@@ -68,7 +76,7 @@ def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional
 
     from app.models.hiring_pipeline import HiringPipeline
 
-    if not scheduling.is_employee(db, candidate.candidateID):
+    if not confirmed and not scheduling.is_employee(db, candidate.candidateID):  # #659; a time they chose is booked
         logger.info(f"[ThunderAutonomy] {candidate.candidateID} is external: the call is coordinated, not booked")
         return None
     if screening_done(db, candidate.candidateID):
@@ -81,7 +89,7 @@ def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional
         return None
     now = now or datetime.utcnow()
     try:
-        slot = next_free_slot(db, recruiter, candidate, now=now)
+        slot = slot or next_free_slot(db, recruiter, candidate, now=now)
     except Exception as exc:
         logger.error(f"[ThunderAutonomy] free time for {recruiter.UserID} not read: {exc}", exc_info=True)
         return None
@@ -115,14 +123,20 @@ def act_on_reply(db: Session, candidate: Candidate, intent: str, words: str, tas
             return None
         from app.services.interview_scheduling_service import is_employee
 
-        done = "answered"
-        coordinate = intent == "INTERESTED" and not is_employee(db, candidate.candidateID)
+        from app.services import call_coordination as calls
+
+        done, offered = "answered", []
+        moving = calls.wants_call_time(intent, words) and calls.call_to_move(db, candidate.candidateID) is not None
+        coordinate = moving or (intent == "INTERESTED" and not is_employee(db, candidate.candidateID))
         if coordinate:
-            done = "asked for a time"  # the reply asks what time suits them; their recruiter agrees it (#659)
+            # times read from the calendars of the people on the call; their choice is booked (#733)
+            offered = calls.offer_times(db, candidate, recruiter, draft, moving=moving)
+            done = "offered times" if offered else "asked for a time"  # no calendar time: they are asked (#659)
         elif intent == "INTERESTED":
             interview = book_call(db, candidate, recruiter)
             if interview is not None:
                 done = "call booked"
+                draft.note = calls.BOOKED_NOTE  # this reply reports the booking: it is not overtaken by it
                 from app.services.interview_wording import local_time
 
                 when = local_time(candidate, interview.start_time)  # their own time zone, named (#657)
@@ -133,10 +147,20 @@ def act_on_reply(db: Session, candidate: Candidate, intent: str, words: str, tas
         approve_draft(db, draft, SimpleNamespace(UserID=None, UserName=name), draft_text(draft) if done == "answered" else None)
         if task is not None and coordinate:
             person = " ".join(p for p in (candidate.candidateFirstName, candidate.candidateLastName) if p) or "the candidate"
-            task.title = f"Coordinate a call time with {person}"[:300]
-            task.description = (f"{person} wants to talk. Thunder replied asking what time suits them; agree the time "
-                                f"and book the call on their Interview tab. External candidates are not booked "
-                                f"automatically.\n\n{task.description or ''}")[:8000]
+            if offered:
+                from app.services.interview_wording import local_time
+
+                times = "; ".join(local_time(candidate, start) for start, _ in offered)
+                task.title = f"Confirm a call time with {person}"[:300]
+                task.description = (f"{person} wants to {'move their call' if moving else 'talk'}. Thunder offered "
+                                    f"times free in the calendars: {times}. When they choose one, Thunder books it "
+                                    f"and this closes; if they ask for another time, book it on their Interview tab."
+                                    f"\n\n{task.description or ''}")[:8000]
+            else:
+                task.title = f"Coordinate a call time with {person}"[:300]
+                task.description = (f"{person} wants to talk. No free time could be read from the calendars, so "
+                                    f"Thunder asked what time suits them; agree the time and book the call on their "
+                                    f"Interview tab.\n\n{task.description or ''}")[:8000]
             task.assigned_to_user_id = task.assigned_to_user_id or recruiter.UserID
         elif task is not None:
             task.status, task.completed_at = "COMPLETED", datetime.utcnow()
