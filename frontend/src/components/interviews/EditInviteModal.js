@@ -24,15 +24,14 @@ export default function EditInviteModal({ interview, members = [], onClose, onCh
     return () => { alive = false; };
   }, []);
 
-  const onInvite = new Set(members.map((m) => String(m.interviewer_id)));
   const matches = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return [];
+    const onInvite = new Set(members.map((m) => String(m.interviewer_id)));
     return directory
       .filter((u) => u?.user_id && !onInvite.has(String(u.user_id)))
       .filter((u) => `${u.user_name || ""} ${u.user_email || ""} ${u.job_title || ""}`.toLowerCase().includes(term))
       .slice(0, 8);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, directory, members]);
 
   const run = async (work, done) => {

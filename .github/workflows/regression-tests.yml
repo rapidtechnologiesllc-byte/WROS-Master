@@ -25,6 +25,9 @@ jobs:
       run: |
         npm ci --no-audit --no-fund
         CI=true npx react-scripts test --watchAll=false
+    - name: Production build (the same build the deploy runs, so a build error fails here, not on main)
+      working-directory: frontend
+      run: npm run build
 
   regression-tests:
     runs-on: ubuntu-latest
