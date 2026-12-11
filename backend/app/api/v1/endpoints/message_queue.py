@@ -68,6 +68,9 @@ def get_message_queue_display(
 
     # Get recent messages (newest first)
     messages = query.order_by(ChannelQueueItem.created_at.desc()).limit(limit).all()
+    from app.services.delivery_tracking import by_queue_message
+
+    deliveries = by_queue_message(db, [msg.id for msg in messages])  # #684: sent / bounced per email
 
     # Format for display
     return {
@@ -84,6 +87,7 @@ def get_message_queue_display(
                 "error": scrub_for_viewer(db, msg.error),
                 "payload": scrub_for_viewer(db, msg.payload),
                 "retry_count": msg.retry_count or 0,  # Include retry count for UI display
+                "delivery": deliveries.get(msg.id),
             }
             for msg in messages
         ],

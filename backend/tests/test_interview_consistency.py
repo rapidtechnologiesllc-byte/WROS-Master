@@ -139,12 +139,23 @@ def test_one_failing_interview_does_not_stop_the_sweep(db, queued, monkeypatch):
 
 
 def test_the_sweep_is_a_scheduled_job_that_is_on():
-    from app.core.config import settings
-    from app.core.scheduled_jobs import JOBS
+    from app.core.scheduled_jobs import JOBS, enabled_names
     from app.workers.scheduled_jobs_worker import enabled_jobs
 
-    assert "interview_consistency" in settings.SCHEDULED_JOBS_ENABLED.split(",")
-    assert JOBS["interview_consistency"] in enabled_jobs(settings.SCHEDULED_JOBS_ENABLED, JOBS)
+    assert "interview_consistency" in enabled_names()
+    assert JOBS["interview_consistency"] in enabled_jobs(",".join(enabled_names()), JOBS)
+
+
+def test_a_deployments_own_job_list_adds_to_the_defaults_and_never_drops_one(monkeypatch):
+    """Production's list predates the newer jobs: they never ran (#680, found 11 Dec 2026)."""
+    from app.core.config import settings
+    from app.core.scheduled_jobs import enabled_names
+
+    monkeypatch.setattr(settings, "SCHEDULED_JOBS_ENABLED", "timesheet_reminders,thunder_engagement_sweep")
+    names = enabled_names()
+    assert "interview_consistency" in names and "client_contact_hold_sweep" in names
+    assert "thunder_engagement_sweep" in names
+    assert len(names) == len(set(names))
 
 
 def test_tasks_waiting_over_an_hour_turn_the_queue_degraded(db):

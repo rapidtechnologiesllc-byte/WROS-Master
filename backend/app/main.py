@@ -8,7 +8,7 @@ from fastapi import FastAPI
 import os
 
 from app.core.config import settings
-from app.core.database import engine
+from app.core.database import engine, startup_engine
 from app.core.logging import logger
 from app.models.base import Base  # noqa: F401  (model registration)
 from app.core import tenant_context as _tenant_context  # noqa: F401  (side effects)
@@ -90,8 +90,9 @@ async def startup_event():
         # Initialize database: create schema, tables, roles, permissions, users
         # one worker at a time: several processes starting together must not race to create the same rows
         from sqlalchemy import text as _sql
-        if engine.dialect.name == "postgresql":
-            with engine.connect() as lock:
+        if startup_engine.dialect.name == "postgresql":
+            # the startup engine: no lock_timeout, so a worker waits its turn instead of failing after 5s (#721)
+            with startup_engine.connect() as lock:
                 lock.execute(_sql("select pg_advisory_lock(627001)"))
                 try:
                     initialize_database()

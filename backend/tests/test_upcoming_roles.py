@@ -246,3 +246,25 @@ def test_a_job_without_an_upcoming_role_gets_no_personal_email(db, w):
     with patch(ENQUEUE) as enqueue:
         assert queue_role_outreach(db, job, [{"candidate_id": candidate.candidateID}], brain=FakeBrain()) == 0
     assert enqueue.call_count == 0
+
+
+def test_a_role_email_held_past_the_roles_close_is_dropped(db, w):
+    """#680: role emails waited weeks behind a refused mailbox; one for a filled role must never go out."""
+    job, _ = _role(db, w)
+    candidate = _candidate(db)
+    cadence.start_cadence(db, candidate)
+    db.commit()
+    brain = FakeBrain({"subject": "Priya, a BillingCenter role", "why_fit": "fit", "paragraphs": ["Hello again."]})
+    with patch(ENQUEUE, return_value={"message_id": "x", "task_id": "x"}):
+        queue_role_outreach(db, job, [{"candidate_id": candidate.candidateID, "recency_score": 88}], brain=brain)
+    outreach = db.query(RoleOutreach).filter_by(job_id=job.jobID).one()
+    job.demand_status = "FILLED"
+    db.commit()
+    mailbox = FakeMailbox()
+    message = SimpleNamespace(id="m1", payload={"candidate_id": candidate.candidateID, "cadence_seq": 1,
+                                                "step": f"ROLE-{outreach.id}", "tenant_id": 1})
+    with patch.object(cadence, "next_send_slot", return_value=None), patch(ENQUEUE):
+        result = ThunderSendEmailHandler.process(message, db, mailbox=mailbox, rng=random.Random(1))
+    assert result["status"] == "skipped_role_closed" and not mailbox.drafts
+    db.refresh(outreach)
+    assert outreach.status == "SKIPPED"

@@ -112,6 +112,16 @@ def get_thunder_analytics(db: Session, tenant_id: str, *, date_from: Optional[da
     avg_messages_per_candidate = round(sum(r.total_messages_exchanged for r in engagement_rows) / len(engagement_rows), 1) if engagement_rows else 0
 
     trends = _build_trends(db, tenant_id, from_dt, to_dt)
+    email = email_activity(db, tenant_id, from_dt, to_dt)
+    by_day = email_trends(db, tenant_id, from_dt, to_dt)
+    for point in trends:
+        point.update(by_day.get(point["date"], {"emails_sent": 0, "replies": 0}))
+    # Thunder's own emails count as Thunder's actions; an approved reply or a role email as a person's
+    thunder_actions += email["thunder_emails"]
+    human_actions += email["personal_emails"]
+    total_actions = thunder_actions + human_actions
+    human_intervention_rate = round(100 * human_actions / total_actions, 1) if total_actions else 0
+    thunder_pct = round(100 * thunder_actions / total_actions, 1) if total_actions else 0
 
     top_risk_rows = (
         db.query(CandidateDropRisk)
@@ -136,7 +146,11 @@ def get_thunder_analytics(db: Session, tenant_id: str, *, date_from: Optional[da
             "avg_messages_per_candidate": avg_messages_per_candidate,
             "human_intervention_rate": human_intervention_rate,
             "human_dependency_target_pct": HUMAN_DEPENDENCY_TARGET_PCT,
+            "candidates_reached": email["candidates_reached"],
+            "candidates_responded": email["candidates_responded"],
+            "jobs_connected_to_thunder": email["jobs_connected"],
         },
+        "email": email,
         "trends": trends,
         "top_risk_candidates": top_risk_candidates,
         "agent_actions_breakdown": {"thunder_actions": thunder_actions, "human_actions": human_actions, "thunder_pct": thunder_pct},
@@ -180,3 +194,73 @@ def _build_trends(db: Session, tenant_id: str, from_dt: datetime, to_dt: datetim
         )
         trends.append({"date": day.isoformat(), "qualifications": qualifications, "escalations": escalations, "ghostings": ghostings, "new_candidates": new_candidates})
     return trends
+
+
+# ---- Thunder by email (#680, 11 Dec 2026) ---------------------------------------------------------------
+# Thunder now writes by email (thunder_email_messages); the chat tables above stay empty for it, so the page
+# showed nothing while Thunder sent dozens of emails a day. These counts read the emails themselves.
+
+def _tenant_int(tenant_id) -> Optional[int]:
+    return int(tenant_id) if str(tenant_id).isdigit() else None
+
+
+def email_activity(db: Session, tenant_id, from_dt: datetime, to_dt: datetime) -> Dict:
+    from sqlalchemy import func
+
+    from app.models.channel_queue import ChannelQueueItem
+    from app.models.email_delivery import EmailDelivery
+    from app.models.thunder_email import ThunderCadenceState, ThunderEmailMessage
+
+    tenant = _tenant_int(tenant_id)
+    sent = db.query(ThunderEmailMessage).filter(
+        ThunderEmailMessage.tenant_id == tenant, ThunderEmailMessage.direction == "OUT",
+        ThunderEmailMessage.status == "SENT", ThunderEmailMessage.sent_at.between(from_dt, to_dt))
+    received = db.query(ThunderEmailMessage).filter(
+        ThunderEmailMessage.tenant_id == tenant, ThunderEmailMessage.direction == "IN",
+        func.coalesce(ThunderEmailMessage.received_at, ThunderEmailMessage.created_at).between(from_dt, to_dt))
+    reached = {c for (c,) in sent.with_entities(ThunderEmailMessage.candidate_id).distinct()}
+    responded = {c for (c,) in received.with_entities(ThunderEmailMessage.candidate_id).distinct()}
+    personal = sent.filter(ThunderEmailMessage.variant_id.is_(None)).count()  # approved replies, role emails
+    emails_sent = sent.count()
+    held = db.query(func.split_part(ChannelQueueItem.error, ":", 2), func.count()).filter(
+        ChannelQueueItem.tenant_id == tenant, ChannelQueueItem.type == "thunder_send_email",
+        ChannelQueueItem.status == "PENDING", ChannelQueueItem.error.like("NOT_SENT:%"),
+    ).group_by(func.split_part(ChannelQueueItem.error, ":", 2)).all() if db.bind.dialect.name == "postgresql" else []
+    jobs = db.query(func.count(func.distinct(ThunderCadenceState.job_id))).filter(
+        ThunderCadenceState.tenant_id == tenant, ThunderCadenceState.job_id.isnot(None),
+        ThunderCadenceState.stage != "STOPPED").scalar() or 0
+    bounced = db.query(EmailDelivery).filter(
+        EmailDelivery.tenant_id == tenant, EmailDelivery.status == "BOUNCED",
+        EmailDelivery.bounced_at.between(from_dt, to_dt)).count()
+    return {
+        "emails_sent": emails_sent,
+        "replies_received": received.count(),
+        "candidates_reached": len(reached),
+        "candidates_responded": len(responded),
+        "reply_rate": round(100 * len(responded & reached) / len(reached), 1) if reached else 0,
+        "bounced": bounced,
+        "jobs_connected": jobs,
+        "thunder_emails": emails_sent - personal,
+        "personal_emails": personal,
+        "held_now": sorted(({"reason": (reason or "").strip() or "held", "count": n} for reason, n in held),
+                           key=lambda r: -r["count"]),
+    }
+
+
+def email_trends(db: Session, tenant_id, from_dt: datetime, to_dt: datetime) -> Dict[str, Dict[str, int]]:
+    from sqlalchemy import func
+
+    from app.models.thunder_email import ThunderEmailMessage
+
+    tenant = _tenant_int(tenant_id)
+    when = func.coalesce(ThunderEmailMessage.sent_at, ThunderEmailMessage.received_at, ThunderEmailMessage.created_at)
+    rows = db.query(func.date(when), ThunderEmailMessage.direction, func.count()).filter(
+        ThunderEmailMessage.tenant_id == tenant, when.between(from_dt, to_dt),
+        ((ThunderEmailMessage.direction == "OUT") & (ThunderEmailMessage.status == "SENT"))
+        | (ThunderEmailMessage.direction == "IN"),
+    ).group_by(func.date(when), ThunderEmailMessage.direction).all()
+    by_day: Dict[str, Dict[str, int]] = {}
+    for day, direction, n in rows:
+        key = day.isoformat() if hasattr(day, "isoformat") else str(day)
+        by_day.setdefault(key, {"emails_sent": 0, "replies": 0})["emails_sent" if direction == "OUT" else "replies"] = n
+    return by_day

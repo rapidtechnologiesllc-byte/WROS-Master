@@ -209,6 +209,18 @@ def is_personal_step(step: str) -> bool:
     return (step or "").startswith((ROLE_STEP_PREFIX, REPLY_STEP_PREFIX))
 
 
+def is_reply(personal) -> bool:
+    return isinstance(personal, ReplyDraft)
+
+
+def newer_reply_exists(db: Session, draft: ReplyDraft) -> bool:
+    """A later reply to the same candidate, approved or sent, answers their latest email."""
+    return db.query(ReplyDraft.id).filter(
+        ReplyDraft.candidate_id == draft.candidate_id, ReplyDraft.id > draft.id,
+        ReplyDraft.status.in_(("APPROVED", "SENT")),
+    ).first() is not None
+
+
 def ready_to_send(personal) -> bool:
     return personal.status == ("APPROVED" if isinstance(personal, ReplyDraft) else "QUEUED")
 
