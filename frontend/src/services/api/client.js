@@ -197,6 +197,12 @@ export const announceFailure = (message) => {
   window.dispatchEvent(new CustomEvent(REQUEST_FAILED_EVENT, { detail: { message: `Not saved: ${message}` } }));
 };
 
+// An error a screen raises itself (a check before saving, a step that failed), shown as written in the same place
+// as a refused request: the open pop-up, else the page (#706).
+export const showError = (message) => {
+  window.dispatchEvent(new CustomEvent(REQUEST_FAILED_EVENT, { detail: { message } }));
+};
+
 const sendAndAnnounce = async (url, init) => {
   const method = String(init.method || "GET").toUpperCase();
   let response;

@@ -1,6 +1,6 @@
 import { browserTimeZone, timeZoneOptions, zonedToDate } from "../utils/zonedTime";
 import ZonePreview from "../components/ZonePreview";
-import { apiFetch } from "../services/api/client";
+import { apiFetch, showError } from "../services/api/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
 import CandidateThunderSwitch from "../components/CandidateThunderSwitch";
@@ -33,6 +33,7 @@ import {
 } from "../services/api/interviews";
 import { sendPlainEmail } from "../services/api/email";
 import { getUserDirectory } from "../services/api/users";
+import InPopupOrPage from "../components/InPopupOrPage";
 import { deleteCandidate, updateCandidate } from "../services/api/candidates";
 import {
   getOnlineInterviewEmailTemplate,
@@ -280,6 +281,7 @@ export default function CandidateDetailsScreen({
   candidate,
   onBack,
   onUpdateCandidate,
+  onReloadCandidate,
   onRefreshCandidates,
   setSelectedCandidate,
   limitedMode = false,
@@ -312,8 +314,6 @@ export default function CandidateDetailsScreen({
   const [scheduleType, setScheduleType] = useState("");
   const [scheduleForm, setScheduleForm] = useState(initialScheduleForm);
   const [scheduleErrors, setScheduleErrors] = useState({});
-  // why the last booking was refused, shown inside the form next to its button (#699)
-  const [scheduleSubmitError, setScheduleSubmitError] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -563,6 +563,12 @@ export default function CandidateDetailsScreen({
   }, [limitedMode]);
 
   const showNotice = (message, type = "success", duration = 3000) => {
+    if (type === "error") {
+      // one place for every error, shown where the person is working: the open pop-up, else the page; the newest
+      // replaces the last, so a refused request is never said twice (#706)
+      showError(message);
+      return;
+    }
     setNotice(message);
     setNoticeType(type);
     if (noticeTimerRef.current) {
@@ -591,19 +597,6 @@ export default function CandidateDetailsScreen({
       loadCandidateJobs();
     }
   }, [candidate?.id, candidate?.candidate_id, candidate?._id, limitedMode]);
-
-  // Load full candidate details to populate all form fields (commented out - CandidateDetailsWrapper already loads this)
-  //     try {
-  //           onUpdateCandidate(fullCandidate);  // This was calling onUpdateCandidate(fullCandidate) with 1 arg instead of 2
-  //         }
-  //       }
-  //     } catch (error) {
-  //       console.error("Failed to fetch full candidate details:", error);
-  //     }
-  //   };
-  //     loadFullCandidateDetails();
-  //   }
-  // }, [candidate?.id, limitedMode, onUpdateCandidate]);
 
   const buildTemplateValues = (templateName, type) => {
     const candidateName = candidate?.name || "Candidate";
@@ -667,7 +660,6 @@ export default function CandidateDetailsScreen({
     } finally {
       setLoadingCandidateJobs(false);
     }
-    setScheduleSubmitError("");
     setShowScheduleModal(true);
   };
 
@@ -687,7 +679,6 @@ export default function CandidateDetailsScreen({
     setShowScheduleModal(false);
     setScheduleType("");
     setScheduleErrors({});
-    setScheduleSubmitError("");
     setPanelSearch("");
     setShowPanelMemberDropdown(false);
     setCandidateJobs([]);
@@ -935,8 +926,7 @@ ${jobDescription}
     const type = scheduleType;
     try {
       setScheduling(true);
-      setScheduleSubmitError("");
-      const candidateId =
+        const candidateId =
         candidate?.candidate_id || candidate?.id || candidate?._id || null;
       if (selectedJobId) {
         const applicationRes = await getCandidateApplications(candidateId);
@@ -976,9 +966,8 @@ ${jobDescription}
     } catch (err) {
       console.error("[Schedule] not booked", err);
       setScheduling(false);
-      const reason = `${what} not booked: ${err?.message || "the server did not answer"}. Nothing was sent.`;
-      setScheduleSubmitError(reason);
-      showNotice(`${reason} Try again.`, "error", 8000);
+      showNotice(`${what} not booked: ${err?.message || "the server did not answer"}. Nothing was sent; try again.`,
+        "error", 8000);
       return;
     }
 
@@ -1223,17 +1212,20 @@ ${jobDescription}
           error={screenError}
           onDismiss={() => setScreenError(null)}
         />
-        {notice && (
-          <div
-            className={`rounded-xl border px-4 py-3 text-sm font-medium ${
-              noticeType === "error"
-                ? "border-red-200 bg-red-50 text-red-700"
-                : "border-green-200 bg-green-50 text-green-700"
-            }`}
-          >
-            {notice}
-          </div>
-        )}
+        <InPopupOrPage show={notice}>
+          {notice ? (
+            <div
+              role={noticeType === "error" ? "alert" : "status"}
+              className={`rounded-xl border px-4 py-3 text-sm font-medium ${
+                noticeType === "error"
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : "border-green-200 bg-green-50 text-green-700"
+              }`}
+            >
+              {notice}
+            </div>
+          ) : null}
+        </InPopupOrPage>
 
         <div className="bg-white border border-gray-200 rounded-2xl shadow-sm">
           <div className="px-6 py-5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-6 overflow-visible">
@@ -1635,7 +1627,8 @@ ${jobDescription}
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-5">
           <div className="p-5 bg-white border rounded-2xl shadow-sm">
             {activeTab === "profile" && !limitedMode && (
-              <ProfileTabEditable candidateId={candidate?.id} candidate={candidate} onRefresh={onUpdateCandidate} />
+              <ProfileTabEditable candidateId={candidate?.id} candidate={candidate} onRefresh={onUpdateCandidate}
+                onReload={onReloadCandidate} />
             )}
 
             {activeTab === "feedback" && limitedMode && (
@@ -1682,10 +1675,9 @@ ${jobDescription}
               {/* Users & BU Details Panel */}
               <UsersBUDetailsPanel
                 candidate={candidate}
-                onUpdate={async (updates) => {
-                  if (onUpdateCandidate) {
-                    await onUpdateCandidate({ ...candidate, ...updates });
-                  }
+                onUpdate={async () => {
+                  // the panel saved the recruiter itself; this only shows it (#707)
+                  await onReloadCandidate?.();
                 }}
               />
 
@@ -2214,11 +2206,6 @@ ${jobDescription}
               </div>
             </div>
 
-            {scheduleSubmitError ? (
-              <div role="alert" className="border-t border-red-200 bg-red-50 px-8 py-3 text-sm text-red-700">
-                {scheduleSubmitError}
-              </div>
-            ) : null}
             <div className="border-t bg-white px-8 py-5 flex items-center justify-end gap-3">
               <Button
                 variant="ghost"

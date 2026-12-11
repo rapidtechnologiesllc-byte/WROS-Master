@@ -85,6 +85,12 @@ export default function CandidateDetailsWrapper({
         onRefreshCandidates={refreshCandidates}
         autoOpenSchedule={autoOpenSchedule}
         defaultTab={defaultTab}
+        // shows the candidate as saved now; saves nothing (#707: a resume upload "refreshed" through the save and
+        // showed "Update payload is required")
+        onReloadCandidate={async () => {
+          const reloaded = await fetchCandidateById(candidateId);
+          if (reloaded && Object.keys(reloaded).length > 0) setCandidate(reloaded);
+        }}
         onUpdateCandidate={async (id, payload) => {
           setActionError(null);
           setActionSuccess(null);
