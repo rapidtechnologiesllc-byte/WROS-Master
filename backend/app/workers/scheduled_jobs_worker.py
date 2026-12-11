@@ -4,7 +4,7 @@ under flock (scripts/deploy_backend.sh):
     python -m app.workers.scheduled_jobs_worker
 
 Replaces the in-process APScheduler (app/core/scheduler.py), which production
-never starts. Only jobs named in SCHEDULED_JOBS_ENABLED run. A row lock on
+never starts. The default jobs and those named in SCHEDULED_JOBS_ENABLED run (scheduled_jobs.enabled_names). A row lock on
 scheduled_job_runs makes each job run at most once per interval even if two
 hosts or two overlapping cron runs start together.
 """
@@ -117,14 +117,14 @@ def _jsonable(result):
 def run_once(session_factory=None, now: Optional[datetime] = None, enabled: Optional[str] = None,
              registry: Optional[Dict] = None, run_with_timeout: Optional[Callable] = None) -> Dict:
     from app.core.config import settings
-    from app.core.scheduled_jobs import JOBS
+    from app.core.scheduled_jobs import JOBS, enabled_names
     from app.workers.message_queue_worker import HandlerTimeoutError, with_timeout
 
     if session_factory is None:
         from app.core.database import SessionLocal
         session_factory = SessionLocal
     registry = registry if registry is not None else JOBS
-    jobs = enabled_jobs(settings.SCHEDULED_JOBS_ENABLED if enabled is None else enabled, registry)
+    jobs = enabled_jobs(",".join(enabled_names()) if enabled is None else enabled, registry)
     run_with_timeout = run_with_timeout or (lambda fn, seconds, *args: with_timeout(seconds)(fn)(*args))
     outcomes: Dict[str, str] = {}
 

@@ -414,7 +414,7 @@ def test_renewal_job_is_registered_and_enabled_by_default():
 
     job = JOBS["renewal_alerts"]
     assert job.target == "app.services.allocation_renewal_service:run_renewal_alerts" and not job.sends_external
-    assert "renewal_alerts" in settings.SCHEDULED_JOBS_ENABLED
+    assert "renewal_alerts" in __import__("app.core.scheduled_jobs", fromlist=["x"]).enabled_names()
 
 
 # --------------------------------------------------------------------------- rate card admin

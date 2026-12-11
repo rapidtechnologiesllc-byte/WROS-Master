@@ -1,6 +1,6 @@
 // #678: a large upload's pieces go to the backend's own /api/v1/uploads/parts whatever the upload's path, and every
 // failed save says why on screen.
-import { REQUEST_FAILED_EVENT, sendForm } from "./client";
+import { REQUEST_FAILED_EVENT, getApiBaseUrl, sendForm } from "./client";
 
 const ok = () => Promise.resolve(new Response("{}", { status: 200 }));
 const shown = [];
@@ -32,7 +32,7 @@ test("a large resume upload sends its pieces to /api/v1/uploads/parts, not under
   const urls = global.fetch.mock.calls.map(([url]) => url);
   const pieces = urls.filter((u) => u.includes("uploads/parts"));
   expect(pieces.length).toBeGreaterThan(1);
-  pieces.forEach((u) => expect(u.startsWith("http://localhost:8080/api/v1/uploads/parts?")).toBe(true));
+  pieces.forEach((u) => expect(u.startsWith(`${getApiBaseUrl()}/api/v1/uploads/parts?`)).toBe(true));
   expect(urls[urls.length - 1]).toBe("http://localhost:8080/documents/upload/resume?candidate_id=C1");
 });
 

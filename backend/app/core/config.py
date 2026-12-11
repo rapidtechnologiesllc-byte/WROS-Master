@@ -501,13 +501,16 @@ class Settings:
     SUB_VENDOR_ROLE_WINDOW_DAYS: int = int(os.getenv("SUB_VENDOR_ROLE_WINDOW_DAYS", "7"))
     # a reported issue marked ready for retest closes itself (as fixed) when its reporter has not answered in this many days
     RETEST_AUTO_CLOSE_DAYS: int = int(os.getenv("RETEST_AUTO_CLOSE_DAYS", "7"))
-    SCHEDULED_JOBS_ENABLED: str = os.getenv(
-        "SCHEDULED_JOBS_ENABLED",
+    # #680/#718: the jobs every deployment runs. A deployment's own SCHEDULED_JOBS_ENABLED adds to these and never
+    # removes one (production's older list left each newer job off for weeks); a job is stopped by pausing it on
+    # System > Background Jobs (#672).
+    SCHEDULED_JOBS_DEFAULT: str = (
         "timesheet_draft_creation,timesheet_reminders,ar_follow_up,expire_bu_ownerships,expense_escalations,"
         "daily_revenue_scan,engagement_metrics,hiring_pipeline_sweep,client_start_date,auto_invoicing,"
         "utilization_snapshot,renewal_alerts,po_expiry_alerts,performance_reviews,task_due_reminders,"
-        "notification_release,certification_expiry,reconciliation_scan,sub_vendor_new_roles,interview_transcripts,flash_auto_missions,welcome_followup,m365_license_check,occasion_emails,interview_feedback,resume_refresh,submitted_candidates_backfill,client_contact_hold_sweep,reported_issue_retest_close,interview_consistency",
+        "notification_release,certification_expiry,reconciliation_scan,sub_vendor_new_roles,interview_transcripts,flash_auto_missions,welcome_followup,m365_license_check,occasion_emails,interview_feedback,resume_refresh,submitted_candidates_backfill,client_contact_hold_sweep,reported_issue_retest_close,interview_consistency"
     )
+    SCHEDULED_JOBS_ENABLED: str = os.getenv("SCHEDULED_JOBS_ENABLED", "")
     SCHEDULED_JOB_LEASE_GRACE_SECONDS: int = int(os.getenv("SCHEDULED_JOB_LEASE_GRACE_SECONDS", "120"))
 
     @classmethod

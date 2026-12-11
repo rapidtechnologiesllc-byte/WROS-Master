@@ -344,3 +344,61 @@ def test_an_own_email_about_no_one_we_know_is_set_aside_not_a_task(db, people):
     assert result["status"] == "ignored"
     assert db.query(MailboxIntakeMessage).filter_by(id=intake_id).one().status == "IGNORED"
     assert db.query(Task).filter(Task.title.like("%Dinner?%")).count() == 0
+
+
+# --- #680: a connection Microsoft refuses mail access to is not used to send ---------------------------------------
+
+def _session(db, user_id, mail_access=None):
+    from app.models.msgraph_session import MsgraphSession
+
+    db.add(MsgraphSession(user_id=user_id, account_id=f"acc-{uid()}", access_token="t", is_active=True,
+                          mail_access=mail_access))
+    db.commit()
+
+
+def test_a_refused_connection_is_not_a_sending_mailbox(db, people):
+    _session(db, people.recruiter.UserID, mail_access=False)
+    _session(db, people.colleague.UserID, mail_access=None)  # not checked yet: still tried
+    with patch("app.core.msgraph_session_store.get_access_token", return_value="t"):
+        assert mail_sender.connected_mailbox(db, people.recruiter.UserID) is None
+        assert mail_sender.connected_mailbox(db, people.colleague.UserID).mailbox == people.colleague.UserEmail
+        assert mail_sender.sender_for(db, f"k-{uid()}", [people.recruiter.UserID]).mailbox == HELPDESK
+
+
+def test_a_refused_send_marks_the_connection_and_the_retry_uses_the_shared_mailbox(db, people):
+    from app.models.msgraph_session import MsgraphSession
+    from app.services.delivery_errors import DeliveryDeferred
+
+    _session(db, people.recruiter.UserID)
+    denied = SimpleNamespace(status_code=403, content=b"", headers={}, text="", json=lambda: {})
+    key = f"k-{uid()}"
+    with patch("app.core.msgraph_session_store.get_access_token", return_value="t"), \
+            patch("app.core.database.SessionLocal", return_value=db), patch.object(db, "close"):
+        mine = mail_sender.sender_for(db, key, [people.recruiter.UserID])
+        assert mine.mailbox == people.recruiter.UserEmail
+        mine.http = SimpleNamespace(request=lambda *a, **k: denied)
+        with pytest.raises(DeliveryDeferred) as held:
+            mine.create_draft("candidate@example.com", "Hello", "<p>Hi</p>", "ref")
+        assert held.value.retry_at <= datetime.utcnow() + timedelta(minutes=2)  # tried again soon, not in 15 min
+        assert db.query(MsgraphSession).filter_by(user_id=people.recruiter.UserID).one().mail_access is False
+        db.commit()  # a choice pinned before the refusal is chosen again (nothing was sent from it)
+        assert mail_sender.sender_for(db, key, [people.recruiter.UserID]).mailbox == HELPDESK
+    assert db.get(OutboundEmailSender, key).mailbox == HELPDESK
+
+
+def test_a_held_thunder_email_goes_out_when_the_window_opens_even_if_the_recruiters_outlook_is_refused(db, candidate):
+    from app.services.delivery_errors import DeliveryDeferred
+
+    _session(db, candidate.candidate.assigned_recruiter_id, mail_access=False)
+    message = SimpleNamespace(id=f"m-{uid()}", payload={"candidate_id": candidate.candidate.candidateID,
+                                                       "cadence_seq": 1, "step": "1", "tenant_id": 1})
+    opening = datetime.utcnow() + timedelta(hours=3)
+    with patch.object(cadence, "next_send_slot", return_value=opening), pytest.raises(DeliveryDeferred) as held:
+        ThunderSendEmailHandler.process(message, db, rng=random.Random(1))
+    assert held.value.retry_at == opening
+    db.rollback()
+    helpdesk = FakeMailbox(HELPDESK)
+    with patch("app.core.msgraph_session_store.get_access_token", return_value="t"), \
+            patch(f"{THUNDER}.GraphMailbox", return_value=helpdesk):
+        assert _send(db, candidate, "1")["status"] == "sent"  # the window is open
+    assert len(helpdesk.sent) == 1

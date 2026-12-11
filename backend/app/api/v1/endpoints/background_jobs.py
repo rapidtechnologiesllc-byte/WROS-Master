@@ -41,12 +41,11 @@ def _who(user) -> str:
 
 @router.get("", dependencies=[Depends(require_role_template_permission("system-health", "view"))])
 def list_background_jobs(db: Session = Depends(get_db), user=Depends(get_current_internal_user)) -> dict:
-    from app.core.config import settings
-    from app.core.scheduled_jobs import ABOUT, JOBS
+    from app.core.scheduled_jobs import ABOUT, JOBS, enabled_names
     from app.models.scheduled_job_run import ScheduledJobRun
     from app.services.thunder_pause_service import is_thunder_paused
 
-    enabled = {n.strip() for n in (settings.SCHEDULED_JOBS_ENABLED or "").split(",") if n.strip()}
+    enabled = set(enabled_names())
     rows = {r.name: r for r in db.query(ScheduledJobRun).all()}
     jobs = [{
         "name": THUNDER, "about": "Thunder: all automated candidate outreach (emails, follow-ups, replies)",

@@ -72,6 +72,10 @@ SEED_VARIANTS = [
     ("ack_fields", "ACK_FIELDS", "Re: thanks for getting back to me",
      "<p>Hi {first_name},</p><p>Thanks for your reply. A member of our team will follow up with you "
      "shortly.</p>"),
+    # the first email to someone we have not written to yet (added by one of our people): nothing to follow up on
+    ("details_first", "DETAILS_FIRST", "{first_name}, a few details to complete your profile",
+     "<p>Hi {first_name},</p><p>Thank you for your interest in working with BlitzenX. To put your profile forward "
+     "for the right roles, we need a few more details.</p>"),
     ("details_reminder", "DETAILS", "Re: a few details to complete your profile",
      "<p>Hi {first_name},</p><p>Following up on our conversation: we are still missing a few details "
      "to put your profile forward for the right roles.</p>"),

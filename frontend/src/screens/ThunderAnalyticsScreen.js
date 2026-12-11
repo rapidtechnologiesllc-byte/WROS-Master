@@ -40,14 +40,17 @@ function TrendChart({ trends }) {
   const height = 200;
   const pad = 30;
   if (!trends.length) return null;
-  const maxVal = Math.max(1, ...trends.flatMap((t) => [t.qualifications, t.escalations, t.ghostings]));
+  const maxVal = Math.max(1, ...trends.flatMap((t) => [t.qualifications, t.escalations, t.ghostings,
+    t.emails_sent || 0, t.replies || 0]));
   const xStep = (width - pad * 2) / (trends.length - 1 || 1);
   const toY = (v) => height - pad - (v / maxVal) * (height - pad * 2);
-  const line = (key) => trends.map((t, i) => `${pad + i * xStep},${toY(t[key])}`).join(" ");
+  const line = (key) => trends.map((t, i) => `${pad + i * xStep},${toY(t[key] || 0)}`).join(" ");
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-48">
       <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} stroke="#e5e7eb" />
+      <polyline points={line("emails_sent")} fill="none" stroke="#2563eb" strokeWidth="2" />
+      <polyline points={line("replies")} fill="none" stroke="#9333ea" strokeWidth="2" />
       <polyline points={line("qualifications")} fill="none" stroke="#16a34a" strokeWidth="2" />
       <polyline points={line("escalations")} fill="none" stroke="#dc2626" strokeWidth="2" />
       <polyline points={line("ghostings")} fill="none" stroke="#6b7280" strokeWidth="2" />
@@ -101,7 +104,7 @@ export default function ThunderAnalyticsScreen() {
 
   if (!data) return <div className="p-6 text-center text-sm text-gray-500">Loading...</div>;
 
-  const { summary, trends, top_risk_candidates: topRisk, agent_actions_breakdown: breakdown } = data;
+  const { summary, trends, top_risk_candidates: topRisk, agent_actions_breakdown: breakdown, email } = data;
 
   return (
     <div className="space-y-5">
@@ -143,6 +146,29 @@ export default function ThunderAnalyticsScreen() {
         </div>
       </div>
 
+      {email && (
+        <div className="rounded-2xl border bg-white p-4 shadow-sm">
+          <h3 className="mb-3 text-sm font-semibold text-gray-900">Thunder emails</h3>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            <KpiCard label="Emails Sent" value={email.emails_sent} suffix="" colorClass="border-blue-200 bg-blue-50 text-blue-800"
+              subtext={`${email.thunder_emails} by Thunder, ${email.personal_emails} approved by a person`} />
+            <KpiCard label="Replies Received" value={email.replies_received} suffix="" colorClass="border-green-200 bg-green-50 text-green-800" />
+            <KpiCard label="Reply Rate" value={email.reply_rate} suffix="%" colorClass="border-gray-200 bg-gray-50 text-gray-800"
+              subtext="Candidates emailed in the period who wrote back" />
+            <KpiCard label="Bounced" value={email.bounced} suffix="" colorClass={email.bounced ? "border-red-200 bg-red-50 text-red-800" : "border-gray-200 bg-gray-50 text-gray-700"} />
+            <KpiCard label="Held Now" value={email.held_now.reduce((n, r) => n + r.count, 0)} suffix="" colorClass="border-amber-200 bg-amber-50 text-amber-800"
+              subtext="Waiting to send; reasons below" />
+          </div>
+          {email.held_now.length > 0 && (
+            <ul className="mt-3 space-y-1 text-xs text-gray-700">
+              {email.held_now.map((r) => (
+                <li key={r.reason}><span className="font-semibold">{r.count}</span> {r.reason}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <KpiCard label="Candidates Reached" value={summary.candidates_reached} suffix="" colorClass="border-blue-200 bg-blue-50 text-blue-800" />
         <KpiCard label="Candidates Responded" value={summary.candidates_responded} suffix="" colorClass="border-green-200 bg-green-50 text-green-800" />
@@ -165,6 +191,8 @@ export default function ThunderAnalyticsScreen() {
       <div className="rounded-2xl border bg-white p-4 shadow-sm">
         <h3 className="mb-2 text-sm font-semibold text-gray-900">Daily Trends</h3>
         <div className="mb-2 flex gap-4 text-xs">
+          <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-blue-600" /> Emails sent</span>
+          <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-purple-600" /> Replies</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-green-600" /> Qualifications</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-600" /> Escalations</span>
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-gray-500" /> Ghostings</span>
