@@ -101,12 +101,13 @@ def enforce_interview_sequencing_gate(db: Session, candidate_id: str, level: str
     earlier = db.query(InterviewPanel).filter(InterviewPanel.candidate_id == candidate_id)
     if before_panel is not None:
         earlier = earlier.filter(InterviewPanel.id < before_panel.id)
-    # a round whose interviews were all cancelled never took place: it does not stand in the way (#673: a cancelled
-    # screening blocked every new booking for the candidate)
+    # a round that never took place does not stand in the way: all its interviews cancelled (#673: a cancelled
+    # screening blocked every new booking), or none left at all -- deleted, or a booking that failed after the round
+    # was created (#699: Parbeen's deleted screening blocked his L1). A round recorded as passed always counts.
     held = db.query(Interview.id).filter(Interview.panel_id == InterviewPanel.id, Interview.status != "Cancelled")
-    cancelled_only = db.query(Interview.id).filter(Interview.panel_id == InterviewPanel.id).exists() & ~held.exists()
-    most_recent = (earlier.filter(~cancelled_only)
-                   .order_by(InterviewPanel.created_at.desc(), InterviewPanel.id.desc()).first())
+    most_recent = next((panel for panel in earlier.order_by(InterviewPanel.created_at.desc(), InterviewPanel.id.desc())
+                        if db.query(held.filter(Interview.panel_id == panel.id).exists()).scalar()
+                        or _round_has_passed(db, panel)), None)
     if most_recent is None:
         return  # first round -- nothing to sequence against
 

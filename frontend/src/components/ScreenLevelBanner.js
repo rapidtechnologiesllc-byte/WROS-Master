@@ -64,7 +64,7 @@ export function ScreenLevelBanner({ type, message, onDismiss, onRetry, autoDismi
   const hoverClass = isSuccess ? "hover:bg-emerald-600" : "hover:bg-red-600";
 
   return (
-    <div role={isSuccess ? "status" : "alert"} className={`fixed top-16 left-0 right-0 ${bgClass} z-50 px-4 py-2.5 animate-slide-down`}>
+    <div role={isSuccess ? "status" : "alert"} className={`fixed top-16 left-0 right-0 ${bgClass} z-[10000] px-4 py-2.5 animate-slide-down`}>
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-white">
         <div className="flex items-center gap-2.5 flex-1 min-w-0">
           {isSuccess ? (
