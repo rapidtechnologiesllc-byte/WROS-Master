@@ -267,7 +267,11 @@ def matching_open_jobs(db: Session, candidate: Candidate, limit: int = MAX_NURTU
     if candidate.tenant_id is not None:  # never another organisation's roles
         jobs = jobs.filter(or_(Jobs.tenant_id == candidate.tenant_id, Jobs.tenant_id.is_(None)))
     scored = []
+    from app.services.thunder_mail.first_contact import role_fits
+
     for job in jobs.order_by(Jobs.jobCreatedAt.desc()).limit(200):
+        if not role_fits(candidate.candidateJobTitle, job.jobTitle):
+            continue  # a Business Analyst is not offered an Architect role because both say Guidewire (#726)
         overlap = len(skills & (_tokens(job.jobSkills) | _tokens(job.jobTitle)))
         if overlap:
             scored.append((overlap + (1 if location & _tokens(job.jobLocation) else 0), job))
