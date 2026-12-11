@@ -56,6 +56,7 @@ def _optional_candidate_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
         "candidateCurrentSalaryType": payload.get("candidate_current_salary_type"),
         "candidate_notice_period": payload.get("candidate_notice_period"),
         "created_by_user_id": payload.get("created_by_user_id"),
+        "created_by_name": payload.get("created_by_name"),
         "assigned_recruiter_id": payload.get("assigned_recruiter_id"),  # LinkedIn pipeline should pass assigned_recruiter_id, not assigned_hr_manager_id
     }
     return {k: v for k, v in fields.items() if v not in (None, "")}

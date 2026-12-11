@@ -14,6 +14,7 @@ SECRET_COLUMN = re.compile(r"(password|passwd|hash|token|secret|api_?key|otp|sal
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE_COLUMN = re.compile(r"(phone|mobile|whatsapp)", re.IGNORECASE)
 COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+LITERAL = re.compile(r"'(?:[^']|'')*'")  # a quoted string, '' inside it included
 
 
 class QueryRefused(ValueError):
@@ -25,7 +26,7 @@ def checked(sql: str) -> str:
     statement = COMMENT.sub(" ", sql or "").strip().rstrip(";").strip()
     if not statement:
         raise QueryRefused("No query given")
-    if ";" in statement:
+    if ";" in LITERAL.sub("''", statement):  # a ; inside quotes (e.g. a string_agg separator) is data (#721)
         raise QueryRefused("One statement only")
     if not re.match(r"(?is)^(select|with)\b", statement):
         raise QueryRefused("Only SELECT or WITH queries are allowed")
