@@ -316,6 +316,36 @@ def after_commit(db: Session, interview: Interview, panel: InterviewPanel) -> No
 
     queue_meeting(interview, candidate.tenant_id if candidate else None)  # before the invite: it waits for the link
     queue_invite(db, interview)
+    from app.services.call_coordination import call_booked
+
+    call_booked(db, interview.candidate_id, interview.start_time, "a booking")  # the call-time task closes (#733)
+
+
+def after_move(db: Session, interview: Interview, previous_start: Optional[datetime], *, by_id: Optional[str],
+               by_name: str, reason: Optional[str] = None, tenant_id: Optional[int] = None) -> None:
+    """A committed interview moved to a new time: its Teams meeting moves (or a lost one is made again), the history
+    says from and to which time in the candidate's own time, the candidate is invited again and the call-time task
+    closes (#669, #733)."""
+    from app.core.config import settings
+    from app.models.candidate_history import CandidateHistory
+    from app.services.call_coordination import call_booked
+    from app.services.interview_meeting_service import queue_meeting, queue_meeting_change
+    from app.services.interview_wording import local_time
+
+    candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
+    tenant_id = tenant_id if tenant_id is not None else (candidate.tenant_id if candidate else None)
+    if not queue_meeting_change(interview, tenant_id, "move"):
+        queue_meeting(interview, tenant_id)  # an interview whose Teams meeting was lost gets a new one
+    was = f" (was {local_time(candidate, previous_start)})" if previous_start else ""
+    invite_minutes = max(1, round(settings.INTERVIEW_INVITE_DELAY_SECONDS / 60))
+    db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Rescheduled",
+                            note=f"Moved to {local_time(candidate, interview.start_time)}{was}. The candidate's "
+                                 f"new invitation goes out within {invite_minutes} minutes."
+                                 + (f" Reason: {reason.strip()}" if (reason or "").strip() else ""),
+                            performed_by_id=by_id, performed_by_name=by_name, interview_id=interview.id))
+    db.commit()
+    queue_invite(db, interview)
+    call_booked(db, interview.candidate_id, interview.start_time, by_name)
 
 
 def invite_ref(interview: Interview) -> str:
@@ -495,3 +525,6 @@ def after_commit_outlook_meeting(db: Session, interview: Interview) -> None:
     }, candidate.tenant_id if candidate else None)
     notify(interview.candidate_id, "interview_scheduled", interview.id, candidate.tenant_id if candidate else None)
     sync_pending_feedback_tasks_for_interview(db, interview)
+    from app.services.call_coordination import call_booked
+
+    call_booked(db, interview.candidate_id, interview.start_time, "an Outlook meeting")  # #733
