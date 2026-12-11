@@ -221,3 +221,43 @@ def test_without_graph_the_meeting_waits(db, monkeypatch):
     monkeypatch.setattr(GraphServiceAuth, "is_configured", staticmethod(lambda: False))
     with pytest.raises(DeliveryDeferred):
         meetings.InterviewMeetingHandler.process(SimpleNamespace(payload={"interview_id": 1, "action": "move"}), db)
+
+
+def test_an_interviewer_added_or_removed_on_the_round_changes_the_teams_invitation(db, monkeypatch):
+    """#704 (CEO 2026-12-10): "I don't see edit invite to add a new recipient". Adding someone to the round invites them
+    to each upcoming Teams meeting of the round; removing them takes them off (Exchange sends the cancellation). Each
+    edit is its own update; a past interview's meeting is left alone."""
+    interview = _interview(db)
+    graph = FakeGraph()
+    meetings.ensure_online_meeting(db, interview.id, http=graph, token="t")
+    past = Interview(panel_id=interview.panel_id, candidate_id=interview.candidate_id, status="Scheduled",
+                     start_time=datetime.utcnow() - timedelta(days=1), end_time=datetime.utcnow() - timedelta(hours=23),
+                     mode="ONLINE", outlook_event_id="old-event")
+    db.add(past)
+    added = f.user(db, UserEmail=f"new-{f.uid()}@blitzenx.com")
+    member = PanelMember(panel_id=interview.panel_id, interviewer_id=added.UserID)
+    db.add(member)
+    db.commit()
+
+    queued = []
+    monkeypatch.setattr(meetings, "queue_meeting_change",
+                        lambda iv, tenant, action, decision_id=None, change=None: queued.append((iv.id, action, change)) or True)
+    assert meetings.queue_attendee_update(db, interview.panel_id, f"add-{member.id}") == 1
+    assert meetings.queue_attendee_update(db, interview.panel_id, "remove-9") == 1
+    assert queued == [(interview.id, "attendees", f"add-{member.id}"), (interview.id, "attendees", "remove-9")]
+    monkeypatch.undo()
+
+    assert meetings.change_meeting(db, interview.id, "attendees", http=graph, token="t") == "attendees"
+    assert added.UserEmail in [a["emailAddress"]["address"] for a in graph.patches[-1][1]["attendees"]]
+    db.delete(member)
+    db.commit()
+    meetings.change_meeting(db, interview.id, "attendees", http=graph, token="t")
+    assert added.UserEmail not in [a["emailAddress"]["address"] for a in graph.patches[-1][1]["attendees"]]
+
+    # two different edits on the same meeting are two updates, not one swallowed by the once-only queue
+    sent = []
+    from app.services.thunder_mail import cadence_service
+    monkeypatch.setattr(cadence_service, "enqueue_once", lambda task, key, data, tenant: sent.append(key) or True)
+    meetings.queue_meeting_change(interview, 1, "attendees", change="add-1")
+    meetings.queue_meeting_change(interview, 1, "attendees", change="remove-1")
+    assert len(set(sent)) == 2

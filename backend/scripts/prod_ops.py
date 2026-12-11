@@ -907,6 +907,64 @@ def interview_history_repair(apply: bool) -> int:
         db.close()
 
 
+
+# #695: every timeline entry a screen wrote failed (500) from #671's release until #695's (10 Dec 2026, UTC)
+HISTORY_OUTAGE = ("2026-12-10 15:30", "2026-12-10 21:45")
+
+
+def history_rebuild(apply: bool) -> int:
+    """#705: put back the timeline entries the screens could not write during the #695 outage. Bookings (a round
+    created in the window with an interview and no 'Interview Scheduled' entry) and job submissions (an application
+    made in the window with no 'Applied' entry) are rebuilt from their records. Typed activity notes kept no copy and
+    cannot be rebuilt: they are counted. Idempotent. Dry run unless OPS_REFERENCE=apply."""
+    from datetime import datetime
+
+    from app.core.database import SessionLocal
+    from app.models.candidate import CandidateJobApplication
+    from app.models.candidate_history import CandidateHistory
+    from app.models.user import Interview, InterviewPanel
+
+    start, end = (datetime.strptime(t, "%Y-%m-%d %H:%M") for t in HISTORY_OUTAGE)
+    db = SessionLocal()
+    try:
+        written = []
+        booked = (db.query(Interview, InterviewPanel).join(InterviewPanel, Interview.panel_id == InterviewPanel.id)
+                  .filter(InterviewPanel.created_at >= start, InterviewPanel.created_at < end).all())
+        noted = {i for (i,) in db.query(CandidateHistory.interview_id).filter(
+            CandidateHistory.event_type == "Interview Scheduled", CandidateHistory.interview_id.isnot(None))}
+        for interview, panel in booked:
+            if interview.id in noted:
+                continue
+            note = (f"{panel.round_name or 'Interview'} booked for {interview.start_time:%Y-%m-%d %H:%M} to "
+                    f"{interview.end_time:%H:%M} UTC ({(interview.mode or 'online').lower()}). Restored: the entry "
+                    "could not be saved when it was booked.")
+            written.append(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Scheduled",
+                                            interview_id=interview.id, performed_by_name="System (restored)",
+                                            event_at=panel.created_at, note=note))
+        applied = db.query(CandidateJobApplication).filter(CandidateJobApplication.applied_at >= start,
+                                                           CandidateJobApplication.applied_at < end).all()
+        for application in applied:
+            if db.query(CandidateHistory.id).filter(CandidateHistory.candidateID == application.candidate_id,
+                                                    CandidateHistory.event_type == "Applied",
+                                                    CandidateHistory.job_id == application.job_id).first():
+                continue
+            written.append(CandidateHistory(candidateID=application.candidate_id, event_type="Applied",
+                                            job_id=application.job_id, performed_by_name="System (restored)",
+                                            event_at=application.applied_at,
+                                            note="Submitted to the job. Restored: the entry could not be saved at the time."))
+        for row in written:
+            say(f"{row.candidateID}: {row.event_type} at {row.event_at:%Y-%m-%d %H:%M} "
+                f"{'written' if apply else 'would be written'}: {row.note[:90]}")
+        if apply:
+            db.add_all(written)
+            db.commit()
+        say(f"{len(written)} timeline entries {'restored' if apply else 'to restore (dry run; reference=apply writes)'}. "
+            "Typed activity notes from that window kept no copy and cannot be restored.")
+        return 0
+    finally:
+        db.close()
+
+
 def approver_why(name: str) -> int:
     from datetime import date
 
@@ -1172,6 +1230,8 @@ def main() -> int:
         return ai_log_scrub(apply=os.getenv("OPS_REFERENCE", "").strip() == "apply")
     if command == "import-status":
         return import_status()
+    if command == "history-rebuild":
+        return history_rebuild(apply=os.getenv("OPS_REFERENCE", "") == "apply")
     if command == "interview-history-repair":
         return interview_history_repair(os.getenv("OPS_REFERENCE", "").strip() == "apply")
     if command == "approver-why":
