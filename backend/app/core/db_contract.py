@@ -2735,6 +2735,8 @@ def _migrate_company_partner_structure(db: Session):
          "ALTER TABLE app_schema.invoices ALTER COLUMN project_id DROP NOT NULL"),
         ("invoice_automation_decisions.project_id nullable",
          "ALTER TABLE app_schema.invoice_automation_decisions ALTER COLUMN project_id DROP NOT NULL"),
+        ("reply_drafts.offered_slots",  # #733: the call times a reply offered, for booking the one chosen
+         "ALTER TABLE IF EXISTS app_schema.reply_drafts ADD COLUMN IF NOT EXISTS offered_slots TEXT"),
         ("invoice_automation_decisions.client_id",
          "ALTER TABLE app_schema.invoice_automation_decisions ADD COLUMN IF NOT EXISTS client_id VARCHAR(512) "
          "REFERENCES app_schema.clients(id)"),

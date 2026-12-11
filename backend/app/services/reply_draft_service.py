@@ -42,7 +42,8 @@ SYSTEM_PROMPT = (
     "state a salary, rate or number that is not in the job record; if they asked about pay and none is "
     "given, say you would like to go through compensation with them on a short call. Never name a "
     "client. Warm, specific, short: 2 to 4 paragraphs, no bullet lists, no greeting line and no "
-    "sign-off (both are added). End with a clear next step, usually a call. Return JSON: paragraphs."
+    "sign-off (both are added). End with a clear next step, usually a call. Never propose a specific day or time for a call: "
+    "times are only offered from our calendars, which are added separately. Return JSON: paragraphs."
 )
 
 

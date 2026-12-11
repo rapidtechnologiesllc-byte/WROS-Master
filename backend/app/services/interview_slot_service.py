@@ -61,7 +61,8 @@ def graph_enabled() -> bool:
     return GraphServiceAuth.is_configured()
 
 
-def _db_busy(db: Session, interviewer: Users, candidate: Candidate, start: datetime, end: datetime) -> List[Span]:
+def _db_busy(db: Session, interviewer: Users, candidate: Candidate, start: datetime, end: datetime,
+             skip_interview_id: Optional[int] = None) -> List[Span]:
     naive_start, naive_end = start.replace(tzinfo=None), end.replace(tzinfo=None)
     theirs = (db.query(Interview.start_time, Interview.end_time)
               .join(PanelMember, PanelMember.panel_id == Interview.panel_id)
@@ -70,31 +71,60 @@ def _db_busy(db: Session, interviewer: Users, candidate: Candidate, start: datet
     candidates = (db.query(Interview.start_time, Interview.end_time)
                   .filter(Interview.candidate_id == candidate.candidateID, Interview.status == "Scheduled",
                           Interview.end_time > naive_start, Interview.start_time < naive_end))
+    if skip_interview_id is not None:  # the call being moved does not block its own new time
+        theirs = theirs.filter(Interview.id != skip_interview_id)
+        candidates = candidates.filter(Interview.id != skip_interview_id)
     return [(_aware(s), _aware(e)) for s, e in list(theirs) + list(candidates) if s and e]
 
 
-def next_free_slot(db: Session, interviewer: Users, candidate: Candidate, *, now: datetime,
-                   graph_call: Optional[Callable] = None) -> Optional[Span]:
+def free_slots(db: Session, people: List[Users], candidate: Candidate, *, now: datetime, count: int = 3,
+               graph_call: Optional[Callable] = None, skip_interview_id: Optional[int] = None,
+               one_per_day: bool = True) -> List[Span]:
+    """Up to `count` times free for everyone in `people` and the candidate, earliest first; with one_per_day,
+    on different days, so a candidate offered three times has a real choice (#733)."""
+    people = [p for p in people if p is not None]
+    if not people:
+        return []
     start = _aware(now) + timedelta(hours=settings.INTERVIEW_MIN_LEAD_HOURS)
     end = _aware(now) + timedelta(days=settings.INTERVIEW_HORIZON_DAYS)
     duration = timedelta(minutes=settings.INTERVIEW_DURATION_MINUTES)
     first_day, last_day = (start - timedelta(days=1)).date(), (end + timedelta(days=1)).date()
-    windows = _intersect(
-        _business_hour_windows_utc(first_day, last_day, interviewer.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE),
-        _business_hour_windows_utc(first_day, last_day, candidate.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE))
+    windows = _business_hour_windows_utc(first_day, last_day,
+                                         candidate.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE)
+    for person in people:
+        windows = _intersect(windows, _business_hour_windows_utc(
+            first_day, last_day, person.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE))
     windows = [(max(s, start), min(e, end)) for s, e in windows if max(s, start) < min(e, end)]
     if not windows:
-        return None
+        return []
 
-    busy = _db_busy(db, interviewer, candidate, start, end)
-    if graph_call is not None or graph_enabled():
-        busy += [(_aware(s), _aware(e)) for s, e in
-                 get_interviewer_busy_events(interviewer.UserEmail, start, end, graph_call=graph_call)]
+    busy: List[Span] = []
+    for person in people:
+        busy += _db_busy(db, person, candidate, start, end, skip_interview_id)
+        if graph_call is not None or graph_enabled():
+            busy += [(_aware(s), _aware(e)) for s, e in
+                     get_interviewer_busy_events(person.UserEmail, start, end, graph_call=graph_call)]
 
+    found: List[Span] = []
+    days = set()
     for window_start, window_end in windows:
         for free_start, free_end in invert_busy_to_free(busy, window_start, window_end):
             slot_start = _round_up(free_start, settings.INTERVIEW_SLOT_STEP_MINUTES)
-            if slot_start + duration <= free_end:
-                return (slot_start.astimezone(timezone.utc).replace(tzinfo=None),
-                        (slot_start + duration).astimezone(timezone.utc).replace(tzinfo=None))
-    return None
+            while slot_start + duration <= free_end and len(found) < count:
+                day = slot_start.date()
+                if not (one_per_day and day in days):
+                    found.append((slot_start.astimezone(timezone.utc).replace(tzinfo=None),
+                                  (slot_start + duration).astimezone(timezone.utc).replace(tzinfo=None)))
+                    days.add(day)
+                if one_per_day:
+                    break
+                slot_start += duration
+            if len(found) >= count:
+                return found
+    return found
+
+
+def next_free_slot(db: Session, interviewer: Users, candidate: Candidate, *, now: datetime,
+                   graph_call: Optional[Callable] = None) -> Optional[Span]:
+    slots = free_slots(db, [interviewer], candidate, now=now, count=1, graph_call=graph_call, one_per_day=False)
+    return slots[0] if slots else None

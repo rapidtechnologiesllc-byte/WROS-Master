@@ -178,7 +178,10 @@ def test_an_external_candidate_is_asked_for_a_time_and_the_recruiter_coordinates
     the task stays with their recruiter to agree it."""
     from app.models.user import Interview
 
+    from app.services import interview_slot_service
+
     monkeypatch.setattr(autonomy, "book_call", lambda *a, **k: pytest.fail("an external candidate was booked"))
+    monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: [])  # no calendar time read (#733)
     candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
     assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "asked for a time"
     db.expire_all()

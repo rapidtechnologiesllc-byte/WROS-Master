@@ -30,4 +30,5 @@ class ReplyDraft(Base):
     decided_at = Column(DateTime, nullable=True)
     thunder_message_id = Column(String(36), ForeignKey("thunder_email_messages.id"), nullable=True)
     sent_at = Column(DateTime, nullable=True)
+    offered_slots = Column(Text, nullable=True)  # #733: JSON [{start, end, interview_id}] of call times offered
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
