@@ -5,7 +5,7 @@ from functools import wraps
 
 logger = logging.getLogger(__name__)
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, HttpUrl
 from sqlalchemy.orm import Session
@@ -144,7 +144,7 @@ class CreateCandidateResponse(BaseModel):
 
 
 
-@router.post("/change_password", response_model=ChangePasswordResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/change_password", response_model=ChangePasswordResponse)
 def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Change candidate password after first login.
@@ -192,7 +192,7 @@ def change_password(request: ChangePasswordRequest, db: Session = Depends(get_db
         message="Password changed successfully"
     )
 
-@router.get("/my-info", response_model=CandidateCompleteResponse, dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/my-info", response_model=CandidateCompleteResponse)
 def get_my_info(db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Get complete information for the authenticated candidate.
@@ -358,7 +358,7 @@ def get_my_info(db: Session = Depends(get_db), user = Depends(get_current_candid
         pan=pan
     )
 
-@router.post("/candidate-form/", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/candidate-form/", response_model=candidateFormResponse)
 def candidate_info(request: candidateFormRequest, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Create or update candidate information form.
@@ -445,7 +445,7 @@ def candidate_info(request: candidateFormRequest, db: Session = Depends(get_db),
             message="Candidate form submitted successfully"
         )
 
-@router.post("/education-form/", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/education-form/", response_model=candidateFormResponse)
 def candidate_education(request: CandidateEducationForm, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Create or update candidate education forms (supports multiple records).
@@ -510,7 +510,7 @@ def candidate_education(request: CandidateEducationForm, db: Session = Depends(g
         message=f"{records_created} education record(s) submitted successfully"
     )
 
-@router.post("/experience-form/", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/experience-form/", response_model=candidateFormResponse)
 def candidate_experience(request: CandidateExperienceForm, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Create or update candidate experience forms (supports multiple records).
@@ -574,8 +574,8 @@ def candidate_experience(request: CandidateExperienceForm, db: Session = Depends
         message=f"{records_created} experience record(s) submitted successfully"
     )
 
-@router.post("/aadhar-form/", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
-def candidate_aadhar(request: CandidateAadharForm, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
+@router.post("/aadhar-form/", response_model=candidateFormResponse)
+def candidate_aadhar(request: CandidateAadharForm, background_tasks: BackgroundTasks, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Create or update candidate Aadhar form.
     
@@ -590,6 +590,9 @@ def candidate_aadhar(request: CandidateAadharForm, db: Session = Depends(get_db)
     Raises:
         HTTPException: If candidate not found or validation fails
     """
+    from app.services.identity_check_service import check_in_background
+
+    background_tasks.add_task(check_in_background, user.candidateID)  # after the save: re-check the ID (#709)
     # Verify candidate exists
     candidate = db.query(Candidate).filter(Candidate.candidateID == user.candidateID).first()
     if not candidate:
@@ -610,7 +613,7 @@ def candidate_aadhar(request: CandidateAadharForm, db: Session = Depends(get_db)
         existing_form.enrollment_number = request.enrollment_number
         existing_form.aadhar_is_submitted = request.aadhar_is_submitted
         existing_form.submittedAt = request.submitted_at
-        existing_form.is_verified = request.is_verified
+        # is_verified is HR's to set (document review), never the candidate's own request (#709)
         existing_form.document_id = request.document_id
 
         try:
@@ -635,7 +638,6 @@ def candidate_aadhar(request: CandidateAadharForm, db: Session = Depends(get_db)
                 enrollment_number=request.enrollment_number,
                 aadhar_is_submitted=request.aadhar_is_submitted,
                 submittedAt=request.submitted_at,
-                is_verified=request.is_verified,
                 document_id=request.document_id,
             )
 
@@ -652,9 +654,9 @@ def candidate_aadhar(request: CandidateAadharForm, db: Session = Depends(get_db)
             message="Aadhar form submitted successfully"
         )
 
-@router.post("/pan-form/", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/pan-form/", response_model=candidateFormResponse)
 @handle_db_errors
-def candidate_pan(request: CandidatePanForm, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
+def candidate_pan(request: CandidatePanForm, background_tasks: BackgroundTasks, db: Session = Depends(get_db), user = Depends(get_current_candidate)):
     """
     Create or update candidate PAN form.
     
@@ -669,6 +671,9 @@ def candidate_pan(request: CandidatePanForm, db: Session = Depends(get_db), user
     Raises:
         HTTPException: If candidate not found or validation fails
     """
+    from app.services.identity_check_service import check_in_background
+
+    background_tasks.add_task(check_in_background, user.candidateID)  # after the save: re-check the ID (#709)
     # Verify candidate exists
     candidate = db.query(Candidate).filter(Candidate.candidateID == user.candidateID).first()
     if not candidate:
@@ -689,7 +694,7 @@ def candidate_pan(request: CandidatePanForm, db: Session = Depends(get_db), user
         existing_form.father_name_in_pan = request.father_name_in_pan
         existing_form.pan_is_submitted = request.pan_is_submitted
         existing_form.submittedAt = request.submitted_at
-        existing_form.is_verified = request.is_verified
+        # is_verified is HR's to set (document review), never the candidate's own request (#709)
         existing_form.document_id = request.document_id
         
         db.commit()
@@ -708,7 +713,6 @@ def candidate_pan(request: CandidatePanForm, db: Session = Depends(get_db), user
             father_name_in_pan=request.father_name_in_pan,
             pan_is_submitted=request.pan_is_submitted,
             submittedAt=request.submitted_at,
-            is_verified=request.is_verified,
             document_id=request.document_id,
         )
         
@@ -726,7 +730,7 @@ def candidate_pan(request: CandidatePanForm, db: Session = Depends(get_db), user
 # ============================================
 
 # Individual Education Record Management
-@router.post("/education/add", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/education/add", response_model=candidateFormResponse)
 @handle_db_errors
 def add_education_record(
     request: EducationRecord,
@@ -766,7 +770,7 @@ def add_education_record(
         message=f"Education record added successfully with ID {new_education.formID}"
     )
 
-@router.put("/education/{education_id}", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "edit"))])
+@router.put("/education/{education_id}", response_model=candidateFormResponse)
 @handle_db_errors
 def update_education_record(
     education_id: int,
@@ -819,7 +823,7 @@ def update_education_record(
         message=f"Education record {education_id} updated successfully"
     )
 
-@router.delete("/education/{education_id}", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "delete"))])
+@router.delete("/education/{education_id}", response_model=candidateFormResponse)
 @handle_db_errors
 def delete_education_record(
     education_id: int,
@@ -859,7 +863,7 @@ def delete_education_record(
         message=f"Education record {education_id} deleted successfully"
     )
 
-@router.get("/education/list", dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/education/list")
 def list_education_records(
     db: Session = Depends(get_db),
     user = Depends(get_current_candidate)
@@ -895,7 +899,7 @@ def list_education_records(
     }
 
 # Individual Experience Record Management
-@router.post("/experience/add", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "create"))])
+@router.post("/experience/add", response_model=candidateFormResponse)
 @handle_db_errors
 def add_experience_record(
     request: ExperienceRecord,
@@ -934,7 +938,7 @@ def add_experience_record(
         message=f"Experience record added successfully with ID {new_experience.formID}"
     )
 
-@router.put("/experience/{experience_id}", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "edit"))])
+@router.put("/experience/{experience_id}", response_model=candidateFormResponse)
 @handle_db_errors
 def update_experience_record(
     experience_id: int,
@@ -986,7 +990,7 @@ def update_experience_record(
         message=f"Experience record {experience_id} updated successfully"
     )
 
-@router.delete("/experience/{experience_id}", response_model=candidateFormResponse, dependencies=[Depends(require_resource_permission("candidates", "delete"))])
+@router.delete("/experience/{experience_id}", response_model=candidateFormResponse)
 @handle_db_errors
 def delete_experience_record(
     experience_id: int,
@@ -1026,7 +1030,7 @@ def delete_experience_record(
         message=f"Experience record {experience_id} deleted successfully"
     )
 
-@router.get("/experience/list", dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/experience/list")
 def list_experience_records(
     db: Session = Depends(get_db),
     user = Depends(get_current_candidate)
@@ -1061,7 +1065,7 @@ def list_experience_records(
     }
 
 # Individual Form Retrieval
-@router.get("/personal-info", response_model=CandidateInfoResponse, dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/personal-info", response_model=CandidateInfoResponse)
 def get_personal_info(
     db: Session = Depends(get_db),
     user = Depends(get_current_candidate)
@@ -1096,7 +1100,7 @@ def get_personal_info(
         permanent_address=personal_info.permanent_address
     )
 
-@router.get("/aadhar", response_model=CandidateAadharResponse, dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/aadhar", response_model=CandidateAadharResponse)
 def get_aadhar_info(
     db: Session = Depends(get_db),
     user = Depends(get_current_candidate)
@@ -1128,7 +1132,7 @@ def get_aadhar_info(
         is_verified=aadhar_info.is_verified
     )
 
-@router.get("/pan", response_model=CandidatePanResponse, dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/pan", response_model=CandidatePanResponse)
 def get_pan_info(
     db: Session = Depends(get_db),
     user = Depends(get_current_candidate)
@@ -1161,7 +1165,7 @@ def get_pan_info(
     )
 
 # Onboarding Status Tracking
-@router.get("/onboarding-status", dependencies=[Depends(require_resource_permission("candidates", "view"))])
+@router.get("/onboarding-status")
 def get_onboarding_status(
     db: Session = Depends(get_db),
     user = Depends(get_current_candidate)

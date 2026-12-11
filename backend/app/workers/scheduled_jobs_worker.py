@@ -64,7 +64,7 @@ def claim(db, job, now: datetime, grace_s: int) -> Tuple[Optional[str], bool]:
     db.execute(insert(ScheduledJobRun).values(name=job.name, run_count=0, consecutive_failures=0)
                .on_conflict_do_nothing(index_elements=["name"]))
     row = db.query(ScheduledJobRun).filter_by(name=job.name).with_for_update().one()
-    if not _is_due(job, row, now):
+    if row.paused_at is not None or not _is_due(job, row, now):  # paused from System > Background Jobs (#672)
         db.commit()
         return None, False
     token = str(uuid.uuid4())
@@ -75,6 +75,13 @@ def claim(db, job, now: datetime, grace_s: int) -> Tuple[Optional[str], bool]:
         row.first_enabled_at = now
     db.commit()
     return token, first_run
+
+
+def is_paused(db, name: str) -> bool:
+    from app.models.scheduled_job_run import ScheduledJobRun
+
+    return db.query(ScheduledJobRun.paused_at).filter(ScheduledJobRun.name == name,
+                                                      ScheduledJobRun.paused_at.isnot(None)).first() is not None
 
 
 def finish(db, job, token: str, status: str, result=None, error: Optional[str] = None,
@@ -133,8 +140,8 @@ def run_once(session_factory=None, now: Optional[datetime] = None, enabled: Opti
             outcomes[job.name] = "CLAIM_FAILED"
             continue
         if token is None:
+            outcomes[job.name] = "PAUSED" if is_paused(db, job.name) else "NOT_DUE"
             db.close()
-            outcomes[job.name] = "NOT_DUE"
             continue
         logger.info(f"{job.name}: start")
 

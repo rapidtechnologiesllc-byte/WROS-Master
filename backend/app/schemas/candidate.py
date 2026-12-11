@@ -1,6 +1,6 @@
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, EmailStr
-from typing import Any, Dict, Optional, List
+from typing import Literal, Any, Dict, Optional, List
 from datetime import datetime, date
 import logging
 from pydantic import Field
@@ -208,6 +208,7 @@ class CandidateCompleteResponse(BaseModel):
     # HR profile Skills / Certifications modals (structured rows)
     profile_skills: list[dict] = []
     certifications: list[dict] = []
+    licenses: list[dict] = []
     aadhar: CandidateAadharResponse | None = None
     pan: CandidatePanResponse | None = None
     status: str | None = None
@@ -432,8 +433,22 @@ class HrSkillItem(BaseModel):
     is_primary: bool = False
 
 
+class HrLicenseItem(BaseModel):
+    """A license or professional designation (#668)."""
+    kind: Literal["LICENSE", "DESIGNATION"] = "LICENSE"
+    name: str
+    issuer: Optional[str] = None
+    regions: Optional[str] = None
+    status: Literal["ACTIVE", "IN_PROGRESS", "PREVIOUSLY_HELD"] = "ACTIVE"
+    license_number: Optional[str] = None
+    issue_date: Optional[date] = None
+    expiry_date: Optional[date] = None
+
+
 class HrCertificationItem(BaseModel):
     name: str
+    # the catalogue entry picked from the type-ahead (#667); without one the name is matched to the catalogue
+    certification_id: Optional[str] = None
     organization: Optional[str] = None
     issue_date: Optional[date] = None
     expiry_date: Optional[date] = None

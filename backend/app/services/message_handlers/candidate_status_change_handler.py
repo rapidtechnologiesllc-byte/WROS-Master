@@ -78,7 +78,9 @@ class CandidateStatusChangeHandler:
             from app.services.candidate_status_notifications import THUNDER_OFF_STATUSES, send_status_email
             actions_taken = []
             if new_status in THUNDER_OFF_STATUSES and candidate.thunder_enabled:
-                candidate.thunder_enabled = False
+                from app.services.candidate_contact_policy import set_thunder
+
+                set_thunder(db, candidate, False, f"status changed to {new_status}")
                 actions_taken.append("paused_thunder")
 
             # PHASE 2b: a referred candidate's referral follows their pipeline (My Referrals,

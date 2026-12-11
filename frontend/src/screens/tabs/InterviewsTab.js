@@ -28,6 +28,7 @@ import {
   getPanelMembers,
   updateInterview,
   resendInterviewInvite,
+  getInviteReplies,
   getInterviewById,
   getMyInterviews,
   getFlashAnalysisForInterview,
@@ -39,6 +40,7 @@ import {
 import { useSoftRefresh } from "../../utils/softRefresh";
 import { listAccountManagerOptions } from "../../services/api/clients";
 import { getCandidateApplications } from "../../services/api/jobs";
+import { interviewPhase, timeUntil, useNow } from "../../utils/interviewTiming";
 
 const SKIP_REASON_PREFIX = "[NOT_ATTENDED]";
 
@@ -275,7 +277,9 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
         return panelMembers.length > 0 && doneInterviewerIds.size >= panelMembers.length;
       },
       withFeedback: hasFeedback,
-      withoutFeedback: (interview) => !hasFeedback(interview),
+      // only an interview that is over can be "without feedback" (CEO 2026-12-10)
+      withoutFeedback: (interview) => !hasFeedback(interview) && !status(interview).includes("cancel")
+        && interviewPhase(interview?.start_time, interview?.end_time) === "ended",
     };
   }, [feedbackMap, panelMembersMap]);
   const shownInterviews = useMemo(
@@ -911,6 +915,9 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
             || panelMembersMap[interviews.find((item) => item.id === selectedInterviewId)?.panel_id]
             || []
           }
+          onEditPanel={canEditInterviews && selectedInterviewDetails?.status === "Scheduled"
+            ? () => setEditInviteFor(interviews.find((item) => item.id === selectedInterviewId) || selectedInterviewDetails)
+            : undefined}
         />
       )}
 
@@ -1070,9 +1077,26 @@ function InterviewRoundCard({
       : "";
   const meetingLink = interview?.meeting_link || "";
   const isOnline = Boolean(meetingLink) || interview?.mode === "ONLINE";
-  const isUpcoming =
-    interview?.status === "Scheduled" && new Date(interview?.start_time).getTime() > Date.now();
+  // where the interview is in time: before it starts nobody's feedback is pending (CEO 2026-12-10)
+  const now = useNow();
+  const phase = interviewPhase(interview?.start_time, interview?.end_time, now);
+  const isUpcoming = interview?.status === "Scheduled" && phase === "upcoming";
+  const feedbackDue = phase === "ended" || (feedbackList || []).length > 0;
   const [resend, setResend] = useState({ busy: false, note: "", error: false });
+  // each attendee's reply to the Teams invitation (#684): read when the card opens, refreshed by the server
+  const [invite, setInvite] = useState({ replies: {}, error: "" });
+  const hasEvent = Boolean(meetingLink) && interview?.status === "Scheduled";
+  useEffect(() => {
+    if (!hasEvent || !interviewId) return undefined;
+    let live = true;
+    getInviteReplies(interviewId)
+      .then((data) => { if (live) setInvite({ replies: data?.replies || {}, error: data?.error || "" }); })
+      .catch((err) => {
+        console.error("[InterviewRoundCard] invite replies failed", err);
+        if (live) setInvite({ replies: {}, error: `Could not read the invitation replies: ${err.message}` });
+      });
+    return () => { live = false; };
+  }, [hasEvent, interviewId]);
   const onResend = async () => {
     setResend({ busy: true, note: "", error: false });
     try {
@@ -1137,10 +1161,17 @@ function InterviewRoundCard({
             <div><span className="font-medium text-gray-800">Duration:</span> {calculateDuration(interview?.start_time, interview?.end_time)}</div>
             <div><span className="font-medium text-gray-800">Mode:</span> {interview?.meeting_platform || (meetingLink ? "Online (Teams)" : isOnline ? "Online (meeting being set up)" : "Offline / TBD")}</div>
           </div>
+          {interview?.status === "Scheduled" && phase !== "ended" ? (
+            <div className="text-sm font-medium text-purple-700">
+              {phase === "upcoming" ? `Interviewing in ${timeUntil(interview?.start_time, now)}` : "Interview in progress"}
+            </div>
+          ) : null}
+          {feedbackDue ? (
           <div className="text-sm text-gray-600">
             Feedback Progress: <span className="font-medium text-gray-800">{feedbackProgress.done} / {feedbackProgress.total || 0} done</span>
             <span className="ml-2 text-xs text-gray-500">({feedbackProgress.submitted} submitted, {feedbackProgress.skipped} not attended)</span>
           </div>
+          ) : null}
           {interview?.experience_unverified ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               Logged without verified 5+ years of experience: verify it before an offer or a client submission.
@@ -1191,7 +1222,7 @@ function InterviewRoundCard({
               Join Meeting
             </a>
           ) : null}
-          {canTakeAction && (
+          {canTakeAction && phase !== "upcoming" && (
             <>
               <button type="button" onClick={onSubmitClick} className="inline-flex items-center rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 transition hover:bg-blue-100">
                 Submit Feedback
@@ -1206,19 +1237,27 @@ function InterviewRoundCard({
 
       {panelMembers.length > 0 && (
         <div className="mt-4 rounded-xl border border-gray-200 bg-white p-3">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Panel Feedback Status</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            {feedbackDue ? "Panel Feedback Status" : "Panel"}
+          </div>
+          {invite.error ? <div className="mb-2 text-xs text-amber-700">{invite.error}</div> : null}
           <div className="grid gap-2 md:grid-cols-2">
             {panelMembers.map((member) => {
               const interviewerId = member?.interviewer_id;
               const panelFeedback = feedbackByInterviewerId.get(interviewerId);
               const hasSubmitted = submittedInterviewerIds.has(interviewerId);
               const hasSkipped = skippedInterviewerIds.has(interviewerId);
-              const statusLabel = hasSkipped ? "Not Attended" : hasSubmitted ? "Submitted" : "Pending";
+              // feedback is only pending once the interview is over; before that the person is simply booked
+              const notDue = !hasSkipped && !hasSubmitted && !feedbackDue;
+              const statusLabel = hasSkipped ? "Not Attended" : hasSubmitted ? "Submitted"
+                : notDue ? (phase === "in_progress" ? "In interview" : "Scheduled") : "Pending feedback";
               const statusStyles = hasSkipped
                 ? "border-orange-200 bg-orange-50 text-orange-700"
                 : hasSubmitted
                   ? "border-green-200 bg-green-50 text-green-700"
-                  : "border-yellow-200 bg-yellow-50 text-yellow-700";
+                  : notDue
+                    ? "border-purple-200 bg-purple-50 text-purple-700"
+                    : "border-yellow-200 bg-yellow-50 text-yellow-700";
               const roleAndBU = [member?.interviewer_role, member?.business_unit_name]
                 .filter(Boolean)
                 .join(" • ") || "";
@@ -1231,6 +1270,13 @@ function InterviewRoundCard({
                     </div>
                     <span className="text-xs font-semibold">{statusLabel}</span>
                   </div>
+                  {(() => {
+                    const reply = invite.replies[String(member?.interviewer_email || "").toLowerCase()];
+                    if (!hasEvent || !reply) return null;
+                    const tone = reply.response === "declined" ? "text-red-700"
+                      : reply.response === "accepted" ? "text-green-700" : "opacity-75";
+                    return <div className={`mt-1 text-xs ${tone}`}>Invitation: {reply.label}</div>;
+                  })()}
                   {hasSkipped && panelFeedback?.comments && (
                     <div className="mt-1 text-xs opacity-80">Reason: {panelFeedback.comments}</div>
                   )}
@@ -1245,9 +1291,11 @@ function InterviewRoundCard({
         {feedbackLoading ? (
           <div className="text-sm text-gray-500">Loading feedback...</div>
         ) : feedbackList.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-gray-300 bg-white px-4 py-3 text-sm text-gray-500">
-            No feedback submitted yet
-          </div>
+          feedbackDue && !cancelled ? (
+            <div className="rounded-xl border border-dashed border-gray-300 bg-white px-4 py-3 text-sm text-gray-500">
+              No feedback submitted yet
+            </div>
+          ) : null
         ) : (
           <div className="space-y-3">
             {feedbackList.map((feedback, index) => (
@@ -1328,7 +1376,7 @@ function PanelMembers({ members }) {
   );
 }
 
-function InterviewDetailsModal({ open, onClose, loading, error, interview, flashAnalysis, panelMembers }) {
+function InterviewDetailsModal({ open, onClose, loading, error, interview, flashAnalysis, panelMembers, onEditPanel }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center px-4 py-6">
@@ -1418,7 +1466,15 @@ function InterviewDetailsModal({ open, onClose, loading, error, interview, flash
               )}
 
               <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-                <div className="text-sm font-semibold text-gray-900 mb-3">Panel Members</div>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="text-sm font-semibold text-gray-900">Panel Members</div>
+                  {onEditPanel && (
+                    <button type="button" onClick={onEditPanel}
+                      className="rounded-lg border border-blue-200 bg-white px-3 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50">
+                      Add / remove
+                    </button>
+                  )}
+                </div>
                 <PanelMembers members={panelMembers} />
               </div>
               <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm space-y-4">

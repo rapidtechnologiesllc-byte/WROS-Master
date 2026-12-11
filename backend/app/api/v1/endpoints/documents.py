@@ -5,7 +5,7 @@ Uses service account authentication - candidates don't need Microsoft accounts.
 """
 
 from typing import Optional
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, UploadFile, File, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool  # #627: blocking work off the event loop
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ get_current_user = get_current_internal_user
 from app.schemas.document import DocumentUploadResponse
 from app.services.document_service import DocumentService, MULTI_UPLOAD_TYPES
 from app.services.virus_scan_service import scan_document_content
+from app.services.identity_check_service import check_in_background
 from app.core.logging import logger
 
 router = APIRouter(prefix="/documents", tags=["Documents uploads"])
@@ -193,21 +194,27 @@ async def upload_resume(
 
 @router.post("/upload/pan", response_model=DocumentUploadResponse)
 async def upload_pan(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="PAN card file (PDF, JPG, PNG)"),
     user = Depends(get_current_candidate),
     db: Session = Depends(get_db)
 ):
-    """Upload PAN card document to SharePoint with database tracking."""
-    return await run_in_threadpool(_upload_document_helper, file, "pan", user, db)
+    """Upload PAN card document to SharePoint with database tracking. The identity check reads it next (#709)."""
+    response = await run_in_threadpool(_upload_document_helper, file, "pan", user, db)
+    background_tasks.add_task(check_in_background, user.candidateID)
+    return response
 
 @router.post("/upload/aadhar", response_model=DocumentUploadResponse)
 async def upload_aadhar(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="Aadhar card file (PDF, JPG, PNG)"),
     user = Depends(get_current_candidate),
     db: Session = Depends(get_db)
 ):
-    """Upload Aadhar card document to SharePoint with database tracking."""
-    return await run_in_threadpool(_upload_document_helper, file, "aadhar", user, db)
+    """Upload Aadhar card document to SharePoint with database tracking. The identity check reads it next (#709)."""
+    response = await run_in_threadpool(_upload_document_helper, file, "aadhar", user, db)
+    background_tasks.add_task(check_in_background, user.candidateID)
+    return response
 
 @router.post("/upload/education", response_model=DocumentUploadResponse)
 async def upload_education_certificate(
@@ -526,6 +533,7 @@ def get_document_by_id(
 def update_document_verification(
     document_id: int,
     verification_status: str,
+    background_tasks: BackgroundTasks,
     notes: str = None,
     current_user = Depends(get_current_internal_user),
     db: Session = Depends(get_db)
@@ -589,6 +597,8 @@ def update_document_verification(
     sync_task_for_document_decision(
         db, document, verification_status, current_user.UserID, reason=notes,
     )
+    if document.document_type in ("aadhar", "pan"):  # HR's decision on an ID card counts in the check (#709)
+        background_tasks.add_task(check_in_background, document.candidate_id)
 
     return {
         "status": "success",
@@ -609,3 +619,40 @@ def update_document_verification(
 # Delete All Candidate Documents
 # ============================================
 
+
+
+@router.get(
+    "/identity-check/{candidate_id}",
+    dependencies=[Depends(require_resource_permission("candidates", "view"))],
+)
+def get_identity_check(candidate_id: str, current_user=Depends(get_current_internal_user), db: Session = Depends(get_db)):
+    """#709: the candidate's identity check (Aadhaar and PAN against the profile): status, score out of 100, each
+    check, and what is wrong or missing. Runs it when its inputs changed since the last run."""
+    from app.core.bu_scope import ensure_candidate_visible
+    from app.services.identity_check_service import identity_required, run_identity_check, summary
+
+    candidate = ensure_candidate_visible(db, candidate_id, current_user)
+    result = summary(run_identity_check(db, candidate))
+    db.commit()
+    return {**result, "required": identity_required(candidate)}
+
+
+@router.post(
+    "/identity-check/{candidate_id}",
+    dependencies=[Depends(require_resource_permission("candidates", "edit"))],
+)
+def rerun_identity_check(candidate_id: str, current_user=Depends(get_current_internal_user),
+                         db: Session = Depends(get_db)):
+    """#709: check again now, reading the cards again (after a new copy, or when the AI could not read one)."""
+    from app.core.bu_scope import ensure_candidate_visible
+    from app.models.candidate_identity_check import CandidateIdentityCheck
+    from app.services.identity_check_service import identity_required, run_identity_check, summary
+
+    candidate = ensure_candidate_visible(db, candidate_id, current_user)
+    row = db.query(CandidateIdentityCheck).filter(CandidateIdentityCheck.candidate_id == candidate_id).first()
+    if row is not None:
+        row.card_reads = {}  # read every card again
+    result = summary(run_identity_check(db, candidate, force=True))
+    db.commit()
+    logger.info(f"[IdentityCheck] {candidate_id} checked again by {current_user.UserEmail}: {result['status']}")
+    return {**result, "required": identity_required(candidate)}

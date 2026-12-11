@@ -202,3 +202,23 @@ export const getCandidateThunderStatus = async (candidateId) => {
   });
   return data;
 };
+
+// Certification type-ahead: catalogue entries matching what was typed, with holder counts (#667)
+export const searchCertificationOptions = async (q) => {
+  const { data } = await apiRequest(`/candidates/certification-options?q=${encodeURIComponent(q || "")}`, { method: "GET" });
+  return data?.options || [];
+};
+
+// Licenses & professional designations (#668)
+export const getLicenseOptions = async () => {
+  const { data } = await apiRequest(`/candidates/license-options`, { method: "GET" });
+  return data;
+};
+
+export const saveCandidateLicenses = async (candidateId, items) => {
+  const { data } = await apiRequest(`/candidates/${candidateId}/licenses`, {
+    method: "PUT",
+    body: JSON.stringify(items),
+  });
+  return data;
+};

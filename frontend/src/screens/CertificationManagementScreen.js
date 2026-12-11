@@ -23,6 +23,8 @@ export default function CertificationManagementScreen() {
     level: "Foundation",
     validity_months: 24,
     is_core_certification: false,
+    issuer: "",
+    aliases: "",
   });
 
   // Assign target form
@@ -124,6 +126,8 @@ export default function CertificationManagementScreen() {
         validity_months: 24,
         is_core_certification: false,
         guidewire_level: "",
+        issuer: "",
+        aliases: "",
       });
       setShowCreateCert(false);
       loadCertifications();
@@ -216,6 +220,26 @@ export default function CertificationManagementScreen() {
                 />
               </div>
               <div>
+                <label className="block text-sm font-medium mb-1">Issuer</label>
+                <input
+                  type="text"
+                  placeholder="e.g., Guidewire"
+                  value={certForm.issuer}
+                  onChange={(e) => setCertForm({ ...certForm, issuer: e.target?.value || "" })}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Other names people write (comma-separated)</label>
+                <input
+                  type="text"
+                  placeholder="e.g., GW PC Config ACE, PolicyCenter ACE"
+                  value={certForm.aliases}
+                  onChange={(e) => setCertForm({ ...certForm, aliases: e.target?.value || "" })}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div>
                 <label className="block text-sm font-medium mb-1">Certification Code</label>
                 <input
                   type="text"
@@ -298,7 +322,10 @@ export default function CertificationManagementScreen() {
                 <div key={cert.id} className="border rounded-lg p-3 flex justify-between items-start">
                   <div>
                     <div className="font-semibold">{cert.cert_name}</div>
-                    <div className="text-sm text-gray-600">{cert.cert_code}</div>
+                    <div className="text-sm text-gray-600">{[cert.issuer, cert.cert_code].filter(Boolean).join(" · ")}</div>
+                    <div className="text-xs text-gray-700 mt-1">
+                      Held by {cert.candidates || 0} candidate{cert.candidates === 1 ? "" : "s"} and {cert.employees || 0} employee{cert.employees === 1 ? "" : "s"}
+                    </div>
                     <div className="text-xs text-gray-500 mt-1">
                       Level: {cert.level} • Validity: {cert.validity_months || 24} months
                       {cert.is_core_certification && " • Direct Certification"}

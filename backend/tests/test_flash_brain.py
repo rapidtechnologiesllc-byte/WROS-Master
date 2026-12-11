@@ -236,13 +236,14 @@ def test_router_falls_back_from_small_to_large_then_to_nothing():
 @pytest.mark.parametrize("small,large,status,offline", [
     (True, True, "full", []),
     (False, True, "large_only", ["parsing model is offline because FLASH_SMALL_LLM_BASE_URL is not set"]),
-    (True, False, "small_only", ["planning brain (Claude) is offline because ANTHROPIC_API_KEY is not set"]),
-    (False, False, "rules", ["ANTHROPIC_API_KEY is not set", "FLASH_SMALL_LLM_BASE_URL is not set",
+    (True, False, "small_only", ["planning brain is offline because neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is set"]),
+    (False, False, "rules", ["nor GEMINI_API_KEY is set", "FLASH_SMALL_LLM_BASE_URL is not set",
                              "ask for each detail explicitly"]),
 ])
 def test_brain_status_and_offline_note_for_every_combination(monkeypatch, small, large, status, offline):
     monkeypatch.setattr(settings, "FLASH_AGENT_ENABLED", True)
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "sk-test" if large else "")
+    monkeypatch.setenv("GEMINI_API_KEY", "")  # #689: without it Flash would plan on Gemini
     monkeypatch.setattr(settings, "FLASH_SMALL_LLM_BASE_URL", "http://ollama:11434" if small else "")
     monkeypatch.setattr(settings, "FLASH_SMALL_LLM_MODEL", "qwen")
     brains = llm.get_brains()

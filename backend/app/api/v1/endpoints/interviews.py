@@ -482,6 +482,17 @@ def flash_calibration(db: Session = Depends(get_db), user=Depends(get_current_in
 
 
 @router.get(
+    "/{interview_id}/invite-replies",
+    dependencies=[Depends(require_resource_permission("interviews", "view"))],
+    summary="Each attendee's reply to the Teams invitation (#684)",
+)
+def invite_replies(interview_id: int, db: Session = Depends(get_db), user=Depends(get_current_internal_user)):
+    from app.services.meeting_response_service import replies_for
+
+    return replies_for(db, _visible_interview_or_404(db, user, interview_id, panel_member_ok=True))
+
+
+@router.get(
     "/{interview_id}/flash-comparison",
     dependencies=[Depends(require_resource_permission("interviews", "view"))],
     summary="Panel vs Flash for one interview",
@@ -643,6 +654,28 @@ def list_round_verdicts(candidate_id: str, job_id: Optional[str] = None, db: Ses
             if panel.id in visible]
     db.commit()  # verdicts computed for older panels on first read are kept
     return rows
+
+
+@router.get(
+    "/candidates/{candidate_id}/readiness",
+    dependencies=[Depends(require_resource_permission("interviews", "view"))],
+)
+def booking_readiness(candidate_id: str, level: str = "L1", job_id: Optional[str] = None,
+                      db: Session = Depends(get_db), user=Depends(get_current_internal_user)):
+    """#709: every requirement for booking this round and what is unmet, each with its reason. The schedule form
+    shows it before times are picked; the booking itself refuses with the same list."""
+    from app.models.candidate_identity_check import CandidateIdentityCheck
+    from app.services import l1_readiness
+    from app.services.identity_check_service import identity_required, summary
+
+    candidate = ensure_candidate_visible(db, candidate_id, user)
+    if job_id:
+        visible_job_or_404(db, user, job_id)
+    found = l1_readiness.blockers(db, candidate, level, job_id)
+    check = db.query(CandidateIdentityCheck).filter(CandidateIdentityCheck.candidate_id == candidate_id).first()
+    db.commit()  # the identity check run for this answer is kept
+    return {"level": (level or "").upper(), "ready": not found, "blockers": found,
+            "identity_required": identity_required(candidate), "identity": summary(check)}
 
 
 @router.put(

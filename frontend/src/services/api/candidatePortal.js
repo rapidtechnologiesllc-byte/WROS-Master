@@ -106,3 +106,42 @@ export const sendPortalReply = (token, conversationId, messageBody) =>
 // on a short interval for messages newer than after_id.
 export const pollPortalMessages = (token, conversationId, afterId) =>
   portalRequest(`/portal/conversations/${conversationId}/messages/poll?after_id=${afterId}`, token);
+
+// #709: the candidate's Aadhaar and PAN for the identity check before an L1. The details go to the candidate's own
+// forms and each card is uploaded to their documents, with the portal link's token as the candidate's sign-in.
+const ID_FORM_PATH = { aadhar: "/candidates/aadhar-form/", pan: "/candidates/pan-form/" };
+const ID_READ_PATH = { aadhar: "/candidates/aadhar", pan: "/candidates/pan" };
+
+export const getPortalIdCard = async (token, kind) => {
+  try {
+    return await portalRequest(ID_READ_PATH[kind], token);
+  } catch (error) {
+    if (error.status === 404) return null; // nothing saved yet
+    throw error;
+  }
+};
+
+export const uploadPortalIdCard = async (token, kind, file) => {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await sendForm(`${getApiBaseUrl()}/api/v1/documents/upload/${kind}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_) {
+    data = null;
+  }
+  if (!response.ok) {
+    const error = new Error(formatApiErrorMessage(data));
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+};
+
+export const savePortalIdCard = (token, kind, details) =>
+  portalRequest(ID_FORM_PATH[kind], token, { method: "POST", body: details });

@@ -185,6 +185,9 @@ class JobCreateRequest(BaseModel):
     billing_rate_usd_cents: Optional[int] = None
     # REMOTE / ONSITE / HYBRID (Jobs.work_location); omitted -> the job's default (REMOTE)
     work_location: Optional[Literal["REMOTE", "ONSITE", "HYBRID"]] = None
+    # Who the job is for (CEO 2026-12-10, #665; the Create Job screen requires it): INTERNAL = our own hire, never a
+    # client; CLIENT = a client's role, a real client required. Omitted (other callers): read from the client given.
+    hiring_for: Optional[Literal["INTERNAL", "CLIENT"]] = None
 
 class JobCreateResponse(BaseModel):
     job_id: str

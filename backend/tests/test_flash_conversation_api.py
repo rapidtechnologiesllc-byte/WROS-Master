@@ -78,7 +78,7 @@ def _pending(db, org, **kw):
 def test_the_conversation_is_kept_on_the_server_and_resumes(db, org, api):
     first = _ask(api, org.head, "what's on my plate")
     assert first["intent"] == "my_tasks" and first["brain_status"] == "rules"
-    assert first["reply"].startswith("Heads-up: my planning brain (Claude) is offline because ANTHROPIC_API_KEY "
+    assert first["reply"].startswith("Heads-up: my planning brain is offline because ANTHROPIC_API_KEY "
                                      "is not set; my parsing model is offline because FLASH_SMALL_LLM_BASE_URL")
     second = _ask(api, org.head, "did I submit my timesheets?")
     assert second["intent"] == "my_timesheets" and not second["reply"].startswith("Heads-up")  # said once

@@ -56,11 +56,13 @@ def test_the_sweep_queues_every_contactable_candidate_once(db):
 
     queued = []
     with patch("app.services.thunder_mail.cadence_service.enqueue_once",
-               side_effect=lambda task, task_id, data, tenant_id: queued.append((task, task_id)) or True):
+               side_effect=lambda task, task_id, data, tenant_id: queued.append((task, task_id)) or True), \
+            patch("app.core.config.settings.THUNDER_FIRST_TOUCH_PER_DAY", 100000):
         result = sweep.run_sweep(db)
     ids = {task_id for _, task_id in queued}
-    assert sweep.engage_task_id(fresh.candidateID) in ids
-    assert not ids & {sweep.engage_task_id(c.candidateID) for c in (placeholder, opted_out, old)}
+    # #666 (CEO 2026-12-10): everyone not switched off is reached, however old the record
+    assert {sweep.engage_task_id(fresh.candidateID), sweep.engage_task_id(old.candidateID)} <= ids
+    assert not ids & {sweep.engage_task_id(c.candidateID) for c in (placeholder, opted_out)}
     assert all(task == "engage_candidate_with_thunder" for task, _ in queued)
     assert result["status"] == "ok"
 

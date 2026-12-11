@@ -31,6 +31,9 @@ class CertificationRequest(BaseModel):
     is_core_certification: bool = False
     # One of GUIDEWIRE_CERT_LEVELS when holding this certificate gives that Guidewire level
     guidewire_level: Optional[str] = None
+    issuer: Optional[str] = None
+    # other ways people write it, comma-separated: the candidate type-ahead finds them (#667)
+    aliases: Optional[str] = None
 
 class CertificationResponse(BaseModel):
     id: str
@@ -40,6 +43,11 @@ class CertificationResponse(BaseModel):
     is_core_certification: bool
     validity_months: Optional[int] = None
     guidewire_level: Optional[str] = None
+    issuer: Optional[str] = None
+    aliases: Optional[str] = None
+    # how many hold it (#667: "we want to know how much in our DB we have with the same")
+    candidates: int = 0
+    employees: int = 0
 
     class Config:
         from_attributes = True
@@ -98,6 +106,8 @@ def create_certification(
         validity_months=request.validity_months,
         is_core_certification=request.is_core_certification,
         guidewire_level=request.guidewire_level,
+        issuer=request.issuer,
+        aliases=request.aliases,
         tenant_id=tenant_id_of(current_user),
     )
     db.add(cert)
@@ -121,9 +131,12 @@ def certification_catalog_options():
     dependencies=[Depends(require_resource_permission("certifications", "view"))],
 )
 def list_certifications(db: Session = Depends(get_db), current_user=Depends(get_current_internal_user)):
-    """The tenant's certification templates."""
+    """The tenant's certification templates, with how many candidates and employees hold each."""
+    from app.services.certification_catalog import holders
+
     certs = db.query(Certification).filter(_visible_to(current_user)).order_by(Certification.cert_name).all()
-    return certs
+    counts = holders(db, [c.id for c in certs])
+    return [CertificationResponse.model_validate(c).model_copy(update=counts[c.id]) for c in certs]
 
 @router.post(
     "/assign-target",

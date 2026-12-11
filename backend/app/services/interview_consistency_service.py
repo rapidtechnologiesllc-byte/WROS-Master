@@ -88,6 +88,10 @@ def check_interview(db: Session, interview: Interview, now: datetime, *, graph: 
                 (repaired if queued else unresolved).append(
                     f"{label}: calendar says {have} UTC, interview is at {wanted} UTC"
                     + (": move queued" if queued else ": a move was already queued and has not gone through"))
+    if graph and interview.outlook_event_id and interview.status == "Scheduled":
+        from app.services import meeting_response_service
+
+        meeting_response_service.refresh(db, interview, http=http, token=token)  # attendee replies (#684)
     if graph and needs_meeting(interview):
         db.commit()  # the meeting handler reads the row in its own session
         if queue_meeting(interview, _tenant(db, interview)):

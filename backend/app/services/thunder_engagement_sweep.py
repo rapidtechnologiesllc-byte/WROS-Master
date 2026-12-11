@@ -1,14 +1,19 @@
-"""Thunder first engagement (go-live 2026-10-13): make sure every contactable candidate is
-engaged, not only the ones whose creation path happened to queue it.
+"""Thunder first engagement: every candidate is reached unless a person turned Thunder off for them or they asked
+not to be contacted (CEO 2026-12-10, #666: "if the candidate is not manually turned off it has to reach out and update
+history"). Each switch on or off is on the candidate's history (candidate_contact_policy.set_thunder).
 
-Runs as the thunder_engagement_sweep scheduled job. Each run queues
-engage_candidate_with_thunder (ThunderEngagementHandler: email cadence first, WhatsApp when
-configured) for candidates who are contactable (candidate_contact_policy.is_contactable: real
-email, Thunder on, outside a post-rejection no-contact period), were created in the look-back
-window, and have no cadence yet. Idempotent: the queue task id is deterministic per candidate and
-attempt. A candidate whose engagement message ended FAILED (before 2026-10-24 a failed learning
-lookup aborted it before the cadence was saved) is queued again with the next attempt number,
-never while an engagement for them is still in flight.
+Runs as the thunder_engagement_sweep scheduled job every 30 minutes. Each run queues engage_candidate_with_thunder
+(ThunderEngagementHandler: email cadence first, WhatsApp when configured) for candidates who are contactable
+(candidate_contact_policy.is_contactable: real email, Thunder on, not archived, outside a post-rejection no-contact
+period), are not employees or closed, and have no cadence yet, and writes "Thunder started reaching out" on each one's
+history. Never a bulk send: at most THUNDER_FIRST_TOUCH_PER_DAY a day, spread over the runs (the domain's reputation).
+
+Imported candidates: until 2026-12-10 the bulk import created everyone with Thunder off (35,706 never contacted). An
+imported candidate whose Thunder is off and whose history shows no switch at all was never turned off by anyone, so
+the sweep switches Thunder on for them (on their history) when they are next in line.
+
+Idempotent: the queue task id is deterministic per candidate and attempt. A candidate whose engagement message ended
+FAILED is queued again with the next attempt number, never while an engagement for them is still in flight.
 Kill switches: THUNDER_ENGAGEMENT_ENABLED and the global queue pause.
 """
 import logging
@@ -46,17 +51,74 @@ def _next_attempt(db: Session, candidate_id: str):
     return len(earlier) + 1
 
 
+IMPORT_SOURCE = "bulk_import"
+CLOSED_STATUSES = ("archived", "inactive", "hired", "rejected", "blacklisted", "do not contact", "converted")
+
+
 def backlog_guard(db: Session, now: datetime) -> None:
-    """Nothing to expire: the sweep only ever looks THUNDER_ENGAGEMENT_LOOKBACK_DAYS back, so
-    enabling it can't reach an old backlog."""
+    """Nothing to expire: the sweep queues only THUNDER_FIRST_TOUCH_PER_DAY a day, so enabling it can never send a
+    backlog in bulk."""
     from app.core.config import settings
-    logger.info(f"[ThunderSweep] first run: candidates created before "
-                f"{now - timedelta(days=settings.THUNDER_ENGAGEMENT_LOOKBACK_DAYS):%Y-%m-%d} are never engaged")
+    logger.info(f"[ThunderSweep] first run: at most {settings.THUNDER_FIRST_TOUCH_PER_DAY} first emails a day")
+
+
+def per_run_limit(db: Session, now: datetime) -> int:
+    """First emails this run may queue: the day's allowance spread over the runs, never more than is left today."""
+    import math
+
+    from app.core.config import settings
+    from app.core.scheduled_jobs import SWEEP_INTERVAL
+    from app.models.channel_queue import ChannelQueueItem
+
+    per_day = settings.THUNDER_FIRST_TOUCH_PER_DAY
+    runs_a_day = max(1, int(timedelta(days=1) / SWEEP_INTERVAL))
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    queued_today = db.query(ChannelQueueItem.id).filter(
+        ChannelQueueItem.type == ENGAGE_TASK, ChannelQueueItem.created_at >= today).count()
+    return max(0, min(settings.THUNDER_ENGAGEMENT_BATCH, math.ceil(per_day / runs_a_day), per_day - queued_today))
+
+
+def _never_switched(db: Session, candidate_id: str) -> bool:
+    from app.models.candidate_history import CandidateHistory
+    from app.services.candidate_contact_policy import THUNDER_EVENT
+
+    return db.query(CandidateHistory.id).filter(CandidateHistory.candidateID == candidate_id,
+                                                CandidateHistory.event_type == THUNDER_EVENT).first() is None
+
+
+def _employee_or_closed(db: Session, candidate_id: str) -> str:
+    from app.models.candidate import CandidateStatus
+    from app.models.employee import Employee
+
+    if db.query(Employee.id).filter(Employee.candidate_id == candidate_id, Employee.status != "EXITED").first():
+        return "already an employee"
+    status = db.query(CandidateStatus.status).filter(CandidateStatus.candidateID == candidate_id).scalar()
+    if (status or "").strip().lower() in CLOSED_STATUSES:
+        return f"closed ({status})"
+    return ""
+
+
+def _ready(db: Session, candidate: Candidate):
+    """(ok, reason). An imported candidate nobody ever switched off is switched on here, on their history."""
+    from app.services.candidate_contact_policy import is_contactable, set_thunder
+
+    closed = _employee_or_closed(db, candidate.candidateID)
+    if closed:
+        return False, closed
+    if candidate.thunder_enabled:
+        return is_contactable(db, candidate)
+    candidate.thunder_enabled = True  # would they be contactable with Thunder on?
+    ok, reason = is_contactable(db, candidate)
+    candidate.thunder_enabled = False
+    if ok:
+        set_thunder(db, candidate, True, "imported candidate; nobody turned Thunder off")
+    return ok, reason
 
 
 def run_sweep(db: Session, now: datetime = None) -> Dict:
     from app.core.config import settings
-    from app.services.candidate_contact_policy import is_contactable
+    from app.models.candidate_history import CandidateHistory
+    from app.services.candidate_contact_policy import THUNDER_EVENT
     from app.services.thunder_mail.cadence_service import enqueue_once
     from app.services.thunder_pause_service import is_thunder_paused
 
@@ -65,23 +127,23 @@ def run_sweep(db: Session, now: datetime = None) -> Dict:
     if is_thunder_paused(db):
         return {"status": "paused"}
     now = now or datetime.utcnow()
-    since = now - timedelta(days=settings.THUNDER_ENGAGEMENT_LOOKBACK_DAYS)
+    limit = per_run_limit(db, now)
     queued = skipped = considered = 0
     after = None
-    # Walks every not-yet-engaged candidate, oldest first, until THUNDER_ENGAGEMENT_BATCH are queued.
-    # Until 2026-11-10 it looked at the oldest BATCH only: once that many could not be engaged (archived,
-    # in a no-contact period, three failed attempts) every run re-read the same ones and nobody newer
-    # was ever reached.
-    while queued < settings.THUNDER_ENGAGEMENT_BATCH:
-        page = _not_engaged(db, since, after).limit(settings.THUNDER_ENGAGEMENT_BATCH).all()
+    # Walks every not-yet-engaged candidate, oldest first, until `limit` are queued (until 2026-11-10 it looked at
+    # the oldest batch only, so once that many could not be engaged nobody newer was ever reached).
+    while queued < limit:
+        page = _not_engaged(db, after).limit(settings.THUNDER_ENGAGEMENT_BATCH).all()
         if not page:
             break
         after = (page[-1].candidateCreatedAt, page[-1].candidateID)
         for candidate in page:
-            if queued >= settings.THUNDER_ENGAGEMENT_BATCH:
+            if queued >= limit:
                 break
+            if not candidate.thunder_enabled and not _never_switched(db, candidate.candidateID):
+                continue  # switched off by a person, the candidate or the system: stays off
             considered += 1
-            ok, reason = is_contactable(db, candidate)
+            ok, reason = _ready(db, candidate)
             if not ok:
                 from app.services.thunder_mail import held_notes
                 held_notes.note(db, candidate.candidateID, f"not contacted: {reason}")
@@ -93,21 +155,25 @@ def run_sweep(db: Session, now: datetime = None) -> Dict:
             if enqueue_once(ENGAGE_TASK, engage_task_id(candidate.candidateID, attempt),
                             {"candidate_id": candidate.candidateID, "trigger": "engagement_sweep",
                              "tenant_id": candidate.tenant_id}, candidate.tenant_id):
+                db.add(CandidateHistory(
+                    candidateID=candidate.candidateID, event_type=THUNDER_EVENT, performed_by_name="Thunder",
+                    note="Thunder started reaching out: first email queued. It goes out inside the candidate's "
+                         "send window and the daily sending limit."))
                 queued += 1
-    logger.info(f"[ThunderSweep] queued {queued}, skipped {skipped} (of {considered} not yet engaged)")
-    return {"status": "ok", "queued": queued, "skipped": skipped, "considered": considered}
+    logger.info(f"[ThunderSweep] queued {queued} of {limit} allowed, skipped {skipped} (of {considered} not yet engaged)")
+    return {"status": "ok", "queued": queued, "allowed": limit, "skipped": skipped, "considered": considered}
 
 
-def _not_engaged(db: Session, since: datetime, after):
-    """Candidates created since `since` with Thunder on, a real email and no cadence yet, oldest
-    first; `after` = (created at, id) of the last one already looked at."""
-    from sqlalchemy import tuple_
+def _not_engaged(db: Session, after):
+    """Candidates with a real email and no cadence yet, oldest first, whose Thunder is on or who were imported with
+    it off; `after` = (created at, id) of the last one already looked at."""
+    from sqlalchemy import or_, tuple_
 
     from app.models.thunder_email import ThunderCadenceState
     from app.services.linkedin_pipeline_task_service import PLACEHOLDER_EMAIL_DOMAIN
 
     query = db.query(Candidate).filter(
-        Candidate.candidateCreatedAt >= since, Candidate.thunder_enabled.is_(True),
+        or_(Candidate.thunder_enabled.is_(True), Candidate.recruitment_source == IMPORT_SOURCE),
         Candidate.tenant_id.isnot(None), Candidate.candidateEmail.isnot(None), Candidate.candidateEmail != "",
         ~Candidate.candidateEmail.like(f"%@{PLACEHOLDER_EMAIL_DOMAIN}"),
         ~Candidate.candidateID.in_(db.query(ThunderCadenceState.candidate_id)))

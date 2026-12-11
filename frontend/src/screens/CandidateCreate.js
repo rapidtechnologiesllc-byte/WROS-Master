@@ -20,6 +20,7 @@ import {
 import RateField from "../components/ui/RateField";
 import {
   certificationRowsFrom,
+  licenseRowsFrom,
   educationRowsFrom,
   experienceRowsFrom,
   experienceYearsFrom,
@@ -35,6 +36,8 @@ import { handleApiError } from "../utils/apiErrorHandler";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
 import { getReferrers } from "../services/api/referrals";
 import { useSoftRefresh } from "../utils/softRefresh";
+import CertificationNameField from "../components/CertificationNameField";
+import LicensesEditor, { licensePayload } from "../components/LicensesEditor";
 
 // The source that records an employee referral (needs "Referred By")
 const EMPLOYEE_REFERRAL = "Employee Referral";
@@ -46,7 +49,7 @@ const EXPERIENCE_KEYS = ["company_name", "job_title", "start_date", "end_date", 
 const CERTIFICATION_KEYS = ["name", "organization", "issue_date", "expiry_date", "credential_id"];
 const EMPTY_EDUCATION_ROW = { education_level: "", education_institute: "", degree: "", field_of_study: "", starting_year: "", year_of_passing: "", percentage: "" };
 const EMPTY_EXPERIENCE_ROW = { company_name: "", job_title: "", start_date: "", end_date: "", responsibilities: "" };
-const EMPTY_CERTIFICATION_ROW = { name: "", organization: "", issue_date: "", expiry_date: "", credential_id: "" };
+const EMPTY_CERTIFICATION_ROW = { name: "", certification_id: null, organization: "", issue_date: "", expiry_date: "", credential_id: "" };
 
 // Added 2026-07-23 -- real bug: the Mobile input used to strip any
 // country code the candidate typed (removed a leading "91", hard-capped
@@ -92,6 +95,7 @@ export default function CandidateCreate({ onBack, onSave }) {
   const [educationRows, setEducationRows] = useState([]);
   const [experienceRows, setExperienceRows] = useState([]);
   const [certificationRows, setCertificationRows] = useState([]);
+  const [licenseRows, setLicenseRows] = useState([]);
   const [noticePeriod, setNoticePeriod] = useState("");
   const [errors, setErrors] = useState({});
   const today = new Date().toISOString().slice(0, 10);
@@ -274,6 +278,8 @@ export default function CandidateCreate({ onBack, onSave }) {
       if (experienceRows.length) setExperienceRows(experienceRows);
       const certifications = certificationRowsFrom(parsed);
       if (certifications.length) setCertificationRows(certifications);
+      const licenses = licenseRowsFrom(parsed);
+      if (licenses.length) setLicenseRows(licenses);
       const skills = skillsFrom(parsed);
       if (skills.length) setSelectedSkills(skills);
       setActionNotice(parseNotice(parsed));
@@ -316,6 +322,7 @@ export default function CandidateCreate({ onBack, onSave }) {
     }
 
     const filledCertificationRows = certificationRows.filter((row) => hasAnyValue(row, CERTIFICATION_KEYS));
+    const filledLicenseRows = licenseRows.filter((row) => String(row.name || "").trim());
     if (filledCertificationRows.some((row) => !String(row.name || "").trim())) {
       setActionNotice("Each certification row needs a name (or remove the row).");
       return;
@@ -398,12 +405,14 @@ export default function CandidateCreate({ onBack, onSave }) {
         certification_records: filledCertificationRows.length
           ? filledCertificationRows.map((row) => ({
               name: row.name.trim(),
+              certification_id: row.certification_id || null,
               organization: row.organization.trim() || null,
               issue_date: row.issue_date || null,
               expiry_date: row.expiry_date || null,
               credential_id: row.credential_id.trim() || null,
             }))
           : null,
+        license_records: filledLicenseRows.length ? filledLicenseRows.map(licensePayload) : null,
       });
 
       // The queue answers with the message id and where to poll (/message-queue/tasks/{id}/status);
@@ -1025,7 +1034,14 @@ export default function CandidateCreate({ onBack, onSave }) {
                     key={`cert-${idx}`}
                     className={`grid gap-2 rounded-lg border p-3 md:grid-cols-2 ${highlight ? "border-red-400 bg-red-50" : "border-gray-200 bg-white"}`}
                   >
-                    <Input label="Certification Name" value={row.name} onChange={setField("name")} />
+                    <CertificationNameField
+                      name={row.name}
+                      certificationId={row.certification_id}
+                      onChange={(picked) =>
+                        setCertificationRows((prev) => prev.map((r, i) => (i === idx
+                          ? { ...r, ...picked, organization: picked.organization ?? r.organization }
+                          : r)))}
+                    />
                     <Input label="Issuing Organization" value={row.organization} onChange={setField("organization")} />
                     <Input label="Issue Date" type="date" value={row.issue_date} onChange={setField("issue_date")} />
                     <Input label="Expiry Date" type="date" value={row.expiry_date} onChange={setField("expiry_date")} />
@@ -1041,6 +1057,13 @@ export default function CandidateCreate({ onBack, onSave }) {
               <Button variant="secondary" onClick={() => setCertificationRows((prev) => [...prev, { ...EMPTY_CERTIFICATION_ROW }])}>
                 Add Certification Row
               </Button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border bg-slate-50 p-3">
+            <div className="text-sm font-semibold text-slate-800">Licenses &amp; Professional Designations</div>
+            <div className="mt-3">
+              <LicensesEditor rows={licenseRows} onChange={setLicenseRows} />
             </div>
           </div>
         </div>

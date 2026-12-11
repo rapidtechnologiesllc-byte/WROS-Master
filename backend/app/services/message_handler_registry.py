@@ -364,7 +364,9 @@ def _pause_thunder_on_interview(message, db):
                 "collecting_details": [f.get("field") or f.get("label") for f in missing]}
     paused = bool(candidate.thunder_enabled)
     if paused:
-        candidate.thunder_enabled = False
+        from app.services.candidate_contact_policy import set_thunder
+
+        set_thunder(db, candidate, False, "a person took over the conversation")
         db.add(candidate)
         db.commit()
     return {"status": "success", "candidate_id": candidate.candidateID, "thunder_paused": paused}

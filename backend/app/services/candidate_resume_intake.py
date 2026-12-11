@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.candidate import Candidate, CandidateEducationForm, CandidateExperienceForm
-from app.models.candidate_profile_extras import CandidateCertification, CandidateProfileSkill
+from app.models.candidate_profile_extras import CandidateCertification, CandidateLicense, CandidateProfileSkill
 from app.models.document import CandidateDocument
 
 logger = logging.getLogger(__name__)
@@ -130,15 +130,51 @@ def fill_empty_sections(db: Session, candidate: Candidate, parsed: Dict[str, Any
     if certifications and not db.query(CandidateCertification.id).filter(
             CandidateCertification.candidate_id == candidate_id).first():
         for cert in certifications:
-            db.add(CandidateCertification(candidate_id=candidate_id, name=str(cert["name"])[:255],
-                                          organization=cert.get("issuer")))
+            db.add(_certification(db, candidate, cert))
         filled.append("Certifications")
+
+    licenses = [x for x in parsed.get("licenses") or [] if isinstance(x, dict) and x.get("name")]
+    if licenses and not db.query(CandidateLicense.id).filter(CandidateLicense.candidate_id == candidate_id).first():
+        for item in licenses:
+            db.add(_license(candidate_id, item))
+        filled.append("Licenses & designations")
 
     db.flush()
     if filled:
         logger.info(f"[ResumeIntake] {candidate_id}: filled {filled} from the resume")
     return filled
 
+
+
+def _certification(db: Session, candidate: Candidate, cert: Dict[str, Any]) -> CandidateCertification:
+    """A certification read from a resume, under the catalogue's name when it is the same certificate (#667);
+    otherwise kept as written and unlinked, for review (a resume never adds to the catalogue)."""
+    from app.services.certification_catalog import match
+
+    entry = match(db, candidate.tenant_id, cert["name"])
+    return CandidateCertification(candidate_id=candidate.candidateID,
+                                  name=(entry.cert_name if entry else str(cert["name"]))[:255],
+                                  certification_id=entry.id if entry else None,
+                                  organization=cert.get("issuer") or (entry.issuer if entry else None))
+
+
+def _held(db: Session, candidate: Candidate, present, name: str) -> bool:
+    """Already on the profile: the same text, or the same catalogue entry under its catalogue name."""
+    from app.services.certification_catalog import match
+
+    if any(_same(p.name, name) for p in present):
+        return True
+    entry = match(db, candidate.tenant_id, name)
+    return entry is not None and any(p.certification_id == entry.id for p in present)
+
+
+def _license(candidate_id: str, item: Dict[str, Any]) -> CandidateLicense:
+    from app.models.candidate_profile_extras import LICENSE_KINDS, LICENSE_STATUSES
+
+    return CandidateLicense(candidate_id=candidate_id, name=str(item["name"])[:255],
+                            kind=item.get("kind") if item.get("kind") in LICENSE_KINDS else "LICENSE",
+                            status=item.get("status") if item.get("status") in LICENSE_STATUSES else "ACTIVE",
+                            issuer=item.get("issuer"), regions=item.get("regions"))
 
 def fix_profile(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> List[str]:
     """What the resume settles on the profile itself (CEO 2026-12-09: "fix all the candidates"): a name that is a resume
@@ -273,9 +309,14 @@ def refresh_from_resume(db: Session, row) -> List[str]:
         candidate.candidateSkills = ", ".join(str(s) for s in parsed["skills"])
     present = db.query(CandidateCertification).filter(CandidateCertification.candidate_id == cid).all()
     for certificate in parsed.get("certifications") or []:
-        if isinstance(certificate, dict) and certificate.get("name") and not any(_same(p.name, certificate["name"]) for p in present):
-            db.add(CandidateCertification(candidate_id=cid, name=str(certificate["name"])[:255], organization=certificate.get("issuer")))
+        if isinstance(certificate, dict) and certificate.get("name") and not _held(db, candidate, present, certificate["name"]):
+            db.add(_certification(db, candidate, certificate))
             added.append("Certifications")
+    present_licenses = db.query(CandidateLicense).filter(CandidateLicense.candidate_id == cid).all()
+    for item in parsed.get("licenses") or []:
+        if isinstance(item, dict) and item.get("name") and not any(_same(p.name, item["name"]) for p in present_licenses):
+            db.add(_license(cid, item))
+            added.append("Licenses & designations")
     added += fix_profile(db, candidate, parsed)
     db.flush()
     return sorted(set(added))

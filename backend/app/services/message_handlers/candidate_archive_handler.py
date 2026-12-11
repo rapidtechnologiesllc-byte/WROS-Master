@@ -20,9 +20,10 @@ class CandidateArchiveHandler:
 
     MAX_RETRIES = 3
     RETRY_DELAY_MINUTES = 15
+    TIMEOUT_SECONDS = 15
 
     @staticmethod
-    @time_bound(timeout_seconds=15)
+    @time_bound(timeout_seconds=TIMEOUT_SECONDS)
     def process(message: Any, db: Session) -> Dict[str, Any]:
         """
         Archive candidate and disable Thunder engagement.
@@ -63,7 +64,9 @@ class CandidateArchiveHandler:
                 raise ValueError(f"Candidate {candidate_id} not found")
 
             # PHASE 2: Disable Thunder engagement
-            candidate.thunder_enabled = False
+            from app.services.candidate_contact_policy import set_thunder
+
+            set_thunder(db, candidate, False, "candidate archived")
 
             # PHASE 3: Record archive timestamp
             archived_at = datetime.utcnow()

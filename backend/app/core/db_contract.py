@@ -101,6 +101,9 @@ def initialize_database():
         logger.info("[Contract] Step 9: Reconciling the bench pool...")
         _initialize_bench_pool()
 
+        # Step 10: candidate certifications typed before the catalogue link the entry they match (#667, idempotent)
+        _initialize_certification_links()
+
         logger.info("[OK] Database contract validated - all systems ready")
 
     except Exception as e:
@@ -544,6 +547,21 @@ def _initialize_linkedin_outreach_tasks():
         logger.error(f"[Contract] LinkedIn outreach task backfill failed (startup continues): {e}", exc_info=True)
     finally:
         db.close()
+
+def _initialize_certification_links():
+    """Link free-text candidate certifications to the catalogue entry they match exactly (#667)."""
+    from app.services.certification_catalog import link_unlinked
+
+    db = SessionLocal()
+    try:
+        link_unlinked(db)
+    except Exception as e:
+        # an optional data backfill: never block startup over it (it runs again next start)
+        db.rollback()
+        logger.error(f"[Contract] certification link backfill failed (startup continues): {e}", exc_info=True)
+    finally:
+        db.close()
+
 
 def _initialize_bench_pool():
     from app.services.bench_service import reconcile_bench_pool
@@ -2650,6 +2668,17 @@ def _apply_schema_migrations(db: Session):
     # Migration 10: Demand merged into Jobs -- one requisition record.
     _merge_demands_into_jobs(db)
 
+    # candidate certifications pick from the one catalogue, so holders can be counted (CEO 2026-12-10, #667)
+    for column, kind in (("issuer", "VARCHAR(255) NULL"), ("aliases", "VARCHAR(1024) NULL")):
+        _migration_step(db, f"certifications.{column}",
+                        f"ALTER TABLE IF EXISTS app_schema.certifications ADD COLUMN IF NOT EXISTS {column} {kind}")
+    _migration_step(db, "candidate_certifications.certification_id",
+                    "ALTER TABLE IF EXISTS app_schema.candidate_certifications ADD COLUMN IF NOT EXISTS certification_id "
+                    "VARCHAR(512) NULL REFERENCES app_schema.certifications(id)")
+    _migration_step(db, "candidate_certifications.certification_id index",
+                    "CREATE INDEX IF NOT EXISTS ix_candidate_certifications_certification_id "
+                    "ON app_schema.candidate_certifications (certification_id)")
+
 
 def _migrate_company_partner_structure(db: Session):
     """Idempotent; each step commits or rolls back on its own."""
@@ -2726,6 +2755,9 @@ def _migrate_company_partner_structure(db: Session):
         ("reported_issues.failure_signature index",
          "CREATE INDEX IF NOT EXISTS ix_reported_issues_failure_signature "
          "ON app_schema.reported_issues (failure_signature)"),
+        # a background job can be paused from System > Background Jobs (#672)
+        *[(f"scheduled_job_runs.{col}", f"ALTER TABLE app_schema.scheduled_job_runs ADD COLUMN IF NOT EXISTS {col} {ddl}")
+          for col, ddl in (("paused_at", "TIMESTAMP"), ("paused_by", "VARCHAR(255)"), ("paused_reason", "VARCHAR(500)"))],
         # a failed request is recorded with who made it, so a report is checked against it (2026-12-04)
         *[(f"error_log.{col}", f"ALTER TABLE app_schema.error_log ADD COLUMN IF NOT EXISTS {col} {ddl}")
           for col, ddl in (("user_id", "VARCHAR(512)"), ("request_method", "VARCHAR(10)"),

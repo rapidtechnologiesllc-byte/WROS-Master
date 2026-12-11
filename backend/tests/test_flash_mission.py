@@ -29,6 +29,7 @@ from app.services.flash_brain.llm import Brains
 from app.services.interview_slot_service import next_free_slot
 from tests.flash_fakes import FakeLarge
 from tests.flash_world import make_world, queued, role_without, uid, user  # noqa: F401 -- fixture
+from tests.l1_ready import ready_for_l1
 
 OFFLINE = Brains(small_offline_reason="FLASH_SMALL_LLM_BASE_URL is not set",
                  large_offline_reason="ANTHROPIC_API_KEY is not set")
@@ -71,7 +72,7 @@ def world(db):
     return make_world(db)
 
 
-def _cand(db, skill="Ruby on Rails", *, months=72, name="Priya", tz="Asia/Kolkata"):
+def _cand(db, skill="Ruby on Rails", *, months=72, name="Priya", tz="Asia/Kolkata", ready=True):
     cand = Candidate(candidateID=f"CAN-{uid()}", candidateEmail=f"{uid()}@example.com", candidatePassword="x",
                      candidateFirstName=name, candidateLastName=f"S{uid()}", tenant_id=1,
                      total_experience_months=months, candidateSkills=skill, country="IN",
@@ -80,7 +81,7 @@ def _cand(db, skill="Ruby on Rails", *, months=72, name="Priya", tz="Asia/Kolkat
     db.flush()
     db.add(CandidateSkillTag(tenant_id="1", candidate_id=cand.candidateID, skill_canonical=skill))
     db.flush()
-    return cand
+    return ready_for_l1(db, cand) if ready else cand  # an employee on the bench has no hiring pipeline
 
 
 def _job(db, world, skill, *, hiring_manager="head", recruiter="recruiter", unit=None, client="client", positions=1):
@@ -321,7 +322,7 @@ def _bench_employee(db, world, skill, *, name="Bena", buddy="GRADUATED"):
     from app.models.background_verification import BackgroundVerification
     from app.models.resource_management import BenchPoolEntry
 
-    cand = _cand(db, skill, name=name)
+    cand = _cand(db, skill, name=name, ready=False)
     employee = Employee(tenant_id=1, candidate_id=cand.candidateID, first_name=name, last_name="Bench",
                         email=f"{uid()}@blitzenx.com", joining_date=date(2025, 1, 1), status="BENCH",
                         buddy_program_status=buddy, bu_id=world.unit.id, company_id=world.company.id)
