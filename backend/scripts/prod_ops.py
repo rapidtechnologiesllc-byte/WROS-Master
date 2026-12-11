@@ -912,6 +912,8 @@ def interview_history_repair(apply: bool) -> int:
 def prod_query(sql: str) -> int:
     """#664: any read-only question about production, without a new command and release each time."""
     from app.core.database import SessionLocal
+    from sqlalchemy.exc import SQLAlchemyError
+
     from app.core.prod_readonly_query import QueryRefused, run
 
     db = SessionLocal()
@@ -920,6 +922,9 @@ def prod_query(sql: str) -> int:
             columns, rows, truncated = run(db, sql)
         except QueryRefused as exc:
             say(f"refused: {exc}")
+            return 2
+        except SQLAlchemyError as exc:  # a bad column or table: say which, not a stack trace (#721)
+            say(f"query failed: {str(getattr(exc, 'orig', exc)).strip().splitlines()[0]}")
             return 2
         say(" | ".join(columns))
         for row in rows:

@@ -287,6 +287,7 @@ def create_candidate(
             "certification_records": [r.model_dump(mode="json") for r in request.certification_records or []],
             "license_records": [r.model_dump(mode="json") for r in request.license_records or []],
             "created_by_user_id": getattr(current_user, 'UserID', None),
+            "created_by_name": getattr(current_user, 'UserName', None),  # #721: who added them, on the record and History
             "tenant_id": tenant_id,
             "referring_employee_id": request.referring_employee_id,
             "referral_job_id": request.job_id if request.referring_employee_id else None,

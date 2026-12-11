@@ -19,7 +19,8 @@ from typing import Optional
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.core.database import SessionLocal, engine
+# #721: the startup engine has no request timeouts (backfills and ALTERs may run long)
+from app.core.database import StartupSessionLocal as SessionLocal, startup_engine as engine
 from app.models.base import Base
 from app.models.tenant import Tenant
 from app.models.role_template import Module, Resource, RoleTemplate, RoleTemplatePermission

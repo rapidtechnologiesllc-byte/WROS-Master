@@ -20,7 +20,8 @@ def db(test_db_engine):
 
 @pytest.mark.parametrize("sql", ["", "delete from users", "update users set \"UserName\"='x'", "drop table users",
                                  "select 1; delete from users", "insert into users default values",
-                                 "-- select\ndelete from users"])
+                                 "-- select\ndelete from users", "select 'a;b'; delete from users",
+                                 "select 'it''s'; delete from users"])
 def test_anything_but_one_select_is_refused(sql):
     with pytest.raises(q.QueryRefused):
         q.checked(sql)
@@ -29,6 +30,11 @@ def test_anything_but_one_select_is_refused(sql):
 def test_select_and_with_pass_and_comments_are_ignored():
     assert q.checked("select 1;") == "select 1"
     assert q.checked("/* why */ with a as (select 1) select * from a") .startswith("with a")
+
+
+def test_a_semicolon_inside_quotes_is_data():
+    assert q.checked("select string_agg(x, '; ') from (select 'a' as x) t") .endswith("t")
+    assert q.checked("select 'it''s; fine'") == "select 'it''s; fine'"
 
 
 def test_a_write_hidden_in_a_cte_is_refused_by_the_database(db):
