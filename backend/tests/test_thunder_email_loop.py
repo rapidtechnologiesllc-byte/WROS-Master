@@ -83,7 +83,7 @@ def world(db):
     db.flush()
     candidate = Candidate(
         tenant_id=1, candidateID=f"CAN-{uuid.uuid4().hex[:10]}", candidateEmail=f"ankur{uuid.uuid4().hex[:6]}@ankur.dev", job_id=job.jobID,
-        candidatePassword="h", candidateFirstName="Ankurjit", candidateLastName="Singh",
+        candidatePassword="h", candidateFirstName="Sam", candidateLastName="Example",
         candidateSkills="Python, Kafka", candidateCurrentLocation="Bengaluru", thunder_enabled=True,
         timezone="UTC",
     )
@@ -221,7 +221,7 @@ def test_step1_sends_from_hrms_mailbox_and_schedules_followup(db, world):
     assert result["status"] == "sent" and out.status == "SENT" and out.mailbox == MAILBOX
     assert mailbox.sent == [out.graph_message_id] and out.conversation_id
     html = mailbox.drafts[out.graph_message_id]["html"]
-    assert "Ankurjit" in html and 'Reply "remove"' in html
+    assert "Sam" in html and 'Reply "remove"' in html
     db.refresh(world.state)
     assert world.state.next_step == "2" and world.state.touches_sent == 1
 
@@ -373,14 +373,14 @@ def test_an_opt_out_reads_and_asks_for_nothing(db, world):
     assert result["intent"] == "UNSUBSCRIBE" and calls == [] and result["fields_missing"] == []
 
 
-def _resume_attachment(name="Ankurjit_Singh_Resume.docx"):
+def _resume_attachment(name="Sam_Example_Resume.docx"):
     import base64
     import io
 
     from docx import Document
 
     document = Document()
-    for line in ("Ankurjit Singh", "Experience", "Acme Insurance Inc", "Kafka Engineer 2019-01 to 2026-09",
+    for line in ("Sam Example", "Experience", "Acme Insurance Inc", "Kafka Engineer 2019-01 to 2026-09",
                  "Education", "Pune University", "Bachelor of Engineering 2018", "Skills: Java, Kafka, SQL"):
         document.add_paragraph(line)
     out = io.BytesIO()
@@ -411,13 +411,13 @@ def test_a_resume_attached_to_a_reply_fills_the_profile_and_is_stored(db, world)
         result, _, _ = _inbound(db, world, "Interested, resume attached.", attachments=[_resume_attachment()],
                                 llm=lambda *a: '{"intent": "INTERESTED", "confidence": 0.9}')
     cid = world.candidate.candidateID
-    assert store.call_args.args[2] == "Ankurjit_Singh_Resume.docx"
+    assert store.call_args.args[2] == "Sam_Example_Resume.docx"
     assert "resume" not in result["fields_missing"]
     assert db.query(CandidateExperienceForm).filter_by(candidateID=cid).count() >= 1
     assert db.query(CandidateEducationForm).filter_by(candidateID=cid).count() >= 1
     assert "Java" in {s.name for s in db.query(CandidateProfileSkill).filter_by(candidate_id=cid)}
     task = db.query(Task).filter_by(candidate_id=cid).one()
-    assert "Resume attached: Ankurjit_Singh_Resume.docx (filled" in task.description
+    assert "Resume attached: Sam_Example_Resume.docx (filled" in task.description
 
 
 def test_a_resume_that_cannot_be_stored_is_flagged_on_the_task(db, world):
@@ -459,16 +459,16 @@ def test_a_details_reminder_asks_for_what_is_missing_and_plans_the_next(db, worl
 
 def test_the_first_details_email_to_someone_we_never_wrote_to_follows_up_on_nothing(db, world):
     """11 Dec 2026: a candidate added by a recruiter got "Following up on our conversation" as her first email."""
-    world.candidate.candidateFirstName = "Ridhi "
+    world.candidate.candidateFirstName = "Asha "
     world.state.next_step, world.state.next_action_at = "DETAILS-1", datetime.utcnow() - timedelta(minutes=1)
     world.state.last_outbound_at = None
     db.commit()
     mailbox = FakeMailbox()
     result, _ = _send(db, world, "DETAILS-1", mailbox)
-    assert result["status"] == "sent" and result["variant"] == "details_first"
+    assert result["status"] == "sent" and result["variant"] == "details_first_v2"
     out = db.query(ThunderEmailMessage).filter_by(candidate_id=world.candidate.candidateID, step="DETAILS-1").one()
     html = mailbox.drafts[out.graph_message_id]["html"]
-    assert "Following up" not in html and "Hi Ridhi," in html and "Expected Salary" in html
+    assert "Following up" not in html and "Hi Asha," in html and "Expected Salary" in html
     assert not out.subject.startswith("Re:")
 
 
@@ -720,12 +720,12 @@ def test_an_approved_reply_is_not_held_by_the_gap_and_only_the_newest_goes_out(d
     assert newer.status == "SENT"
 
 
-AVINASH_EMAIL = """Hello @Joss Sequeira<mailto:joss@example.com> – We have reconvened internally however your current pay is greater than what this role is offering.
+CEO_EMAIL = """Hello @Jordan Example<mailto:joss@example.com> – We have reconvened internally however your current pay is greater than what this role is offering.
 
 I will be in touch as we identify suitable opportunities we can work together.
 
 ________________________________________
-Avinash Mukund
+Alex Example
 Chief Executive Officer | BlitzenX"""
 
 
@@ -741,13 +741,13 @@ def test_our_own_email_in_a_candidates_thread_is_ours_and_its_decision_is_acted_
     comp = lambda *a: '{"intent": "QUESTION_COMP", "confidence": 0.9}'
     _, _, first = _inbound(db, world, "What is the salary for this role?", llm=comp)
     first.conversation_id = "conv-joss"
-    ceo = Users(UserID=f"U-{uuid.uuid4().hex[:8]}", UserName="Avinash", UserEmail=f"am{uuid.uuid4().hex[:5]}@blitzenx.com",
+    ceo = Users(UserID=f"U-{uuid.uuid4().hex[:8]}", UserName="Alex Example", UserEmail=f"am{uuid.uuid4().hex[:5]}@blitzenx.com",
                 UserPassword="x", UserRole="x", tenant_id=1, role_template_id=full_access_role(db).id)
     db.add(ceo)
     db.commit()
     message = {"id": f"g-{uuid.uuid4().hex[:8]}", "conversationId": "conv-joss", "internetMessageId": "<x@bx>",
                "from": {"emailAddress": {"address": ceo.UserEmail}}, "subject": "RE: Director | Technical Client Partner",
-               "uniqueBody": {"content": AVINASH_EMAIL},
+               "uniqueBody": {"content": CEO_EMAIL},
                "receivedDateTime": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "internetMessageHeaders": []}
     db.add(ThunderEmailMessage(id=str(uuid.uuid4()), tenant_id=1, candidate_id=world.candidate.candidateID,
                                direction="OUT", status="SENT", cadence_seq=1, step="1", mailbox=MAILBOX,

@@ -29,6 +29,7 @@ from app.services.delivery_errors import DeliveryDeferred
 from app.services.mail_sender import connected_mailbox, mailbox_for_address
 from app.services.message_handlers.base_message_handler import time_bound
 from app.services.thunder_mail import cadence_service as cadence
+from app.services.thunder_mail import first_contact as first_contact_mod
 from app.services.thunder_mail import preflight
 from app.services.thunder_mail.graph_mailbox import GraphMailbox
 from app.services.thunder_mail.variant_selector import choose_variant
@@ -125,7 +126,13 @@ class ThunderSendEmailHandler:
 
         job_id = state.job_id or candidate.job_id
         job = db.query(Jobs).filter(Jobs.jobID == job_id).first() if job_id else None
-        if role_outreach is None and step == "1" and job is None:
+        # the first email to this person: researched before it is written (#726)
+        first_contact = role_outreach is None and (step == "1" or (is_details and not cadence.has_written(
+            db, candidate_id)))
+        if job is not None and first_contact and not first_contact_mod.role_fits(candidate.candidateJobTitle,
+                                                                                 job.jobTitle):
+            job = None  # a linked role of another kind is not put to them
+        if first_contact and job is None:
             # No job linked: Thunder picks the open role that best fits their skills and title itself,
             # and keeps it for the follow-ups and the answers to their questions
             matched = cadence.matching_open_jobs(db, candidate, limit=1)
@@ -158,6 +165,11 @@ class ThunderSendEmailHandler:
         extra = {"source_note": cadence.source_note(db, candidate)}
         if step == "1":
             extra["hook"] = cadence.personal_hook(db, candidate)
+        brief = None
+        if first_contact:
+            brief = first_contact_mod.build(db, candidate, job, now)
+            first_contact_mod.record(db, candidate, brief)
+            extra["job_intro"] = first_contact_mod.job_intro(job)
         if is_ack or is_details:
             from app.services.ai_conversation_service import get_missing_fields
             missing = get_missing_fields(candidate, db, include_documents=True)
@@ -211,12 +223,21 @@ class ThunderSendEmailHandler:
 
                     written = ai_composer.compose(
                         db, candidate, step, cadence.step_family(step), subject, body, extra.get("fields_request", ""),
-                        (job.salaryRange or "") if job else "", job.jobTitle if job else "")
+                        (job.salaryRange or "") if job else "", job.jobTitle if job else "",
+                        brief=brief.prompt() if brief is not None else "")
                     if written:
                         subject, body = written
                         out.composed_by = "ai"
+                    elif first_contact and ai_composer.available() and out.created_at is not None and \
+                            now - out.created_at < timedelta(hours=settings.THUNDER_FIRST_EMAIL_AI_WAIT_HOURS):
+                        # a first impression is not spent on a stock template while the AI is briefly down
+                        db.commit()
+                        held_notes.note(db, candidate_id, "the first email waits for the AI to write it from "
+                                                          "Thunder's research")
+                        raise DeliveryDeferred("waiting for the AI to write the first email",
+                                               now + timedelta(minutes=30))
                 out.subject, out.body_text = subject, cadence.plain_text(body)
-        except ValueError:
+        except (ValueError, DeliveryDeferred):
             db.rollback()
             raise
         except Exception as exc:

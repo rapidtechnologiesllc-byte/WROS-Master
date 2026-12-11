@@ -35,6 +35,9 @@ Rules:
 - Use only the facts given. Never invent a salary, a client name, a role detail or anything about the candidate.
 - Follow the approved draft's purpose and angle; make it personal with the candidate's facts and the thread.
 - If the candidate replied before, answer what they said first, briefly.
+- When a research brief is given, write the email most likely to get THIS person to answer: lead with what our
+  people's notes say about them and the role, follow what got people like them to reply, avoid what got silence.
+- Never claim an earlier conversation or say "following up" unless the brief shows contact with us.
 - Do not include any details request, links, or a signature: those are added after your text.
 - Output JSON only: {"subject": "...", "body_html": "<p>...</p><p>...</p>"} using only <p>, <br>, <strong>, <ul>, <li>."""
 
@@ -121,8 +124,15 @@ def refused(subject: str, body: str, salary: str) -> Optional[str]:
     return None
 
 
+def available() -> bool:
+    import os
+
+    return bool(os.getenv("GEMINI_API_KEY"))
+
+
 def compose(db: Session, candidate, step: str, step_family: str, template_subject: str, template_body: str,
-            fields_request: str, salary: str, job_title: str, *, llm_call=None) -> Optional[Tuple[str, str]]:
+            fields_request: str, salary: str, job_title: str, *, llm_call=None,
+            brief: str = "") -> Optional[Tuple[str, str]]:
     """(subject, body_html) written for this candidate, or None to send the approved template."""
     from app.core.config import settings
     from app.services.prompt_framework_service import call_llm
@@ -144,6 +154,7 @@ def compose(db: Session, candidate, step: str, step_family: str, template_subjec
         "Thread so far:\n" + _thread(db, candidate.candidateID),
         f"Approved draft for this step (purpose and angle):\nSubject: {template_subject}\n{re.sub(r'<[^>]+>', ' ', angle)[:1500]}",
         ("Emails at this step that recently got a positive reply:\n" + "\n---\n".join(winners)) if winners else "",
+        ("Research brief (#726):\n" + brief) if brief else "",
     ])
     try:
         raw = call_llm(db, str(candidate.tenant_id or ""), candidate.candidateID, PROMPT_TYPE, PROMPT_VERSION,

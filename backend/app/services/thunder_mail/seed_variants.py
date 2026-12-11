@@ -73,18 +73,23 @@ SEED_VARIANTS = [
      "<p>Hi {first_name},</p><p>Thanks for your reply. A member of our team will follow up with you "
      "shortly.</p>"),
     # the first email to someone we have not written to yet (added by one of our people): nothing to follow up on
-    ("details_first", "DETAILS_FIRST", "{first_name}, a few details to complete your profile",
-     "<p>Hi {first_name},</p><p>Thank you for your interest in working with BlitzenX. To put your profile forward "
-     "for the right roles, we need a few more details.</p>"),
+    ("details_first_v2", "DETAILS_FIRST", "{first_name}, a few details to complete your profile",
+     "<p>Hi {first_name},</p><p>Thank you for your interest in working with BlitzenX.</p>{job_intro}"
+     "<p>To put your profile forward for the right roles, we need a few more details.</p>"),
     ("details_reminder", "DETAILS", "Re: a few details to complete your profile",
      "<p>Hi {first_name},</p><p>Following up on our conversation: we are still missing a few details "
      "to put your profile forward for the right roles.</p>"),
 ]
 REQUIRES_JOB = {"ack_comp", "s1_role", "s1_role_next"}
+# replaced copy: switched off where it was seeded, so the selector never picks it again
+RETIRED = {"details_first"}
 
 
 def seed_thunder_variants(db: Session) -> int:
     existing = {key for (key,) in db.query(ThunderOutreachVariant.key)}
+    db.query(ThunderOutreachVariant).filter(ThunderOutreachVariant.key.in_(RETIRED),
+                                            ThunderOutreachVariant.active.is_(True)).update(
+        {ThunderOutreachVariant.active: False}, synchronize_session=False)
     added = 0
     for key, step, subject, body in SEED_VARIANTS:
         if key in existing:
