@@ -7,13 +7,14 @@ mailbox (reading the inbox and attachments of forwarded emails needs the read ha
 id) so every outbound message has a conversationId to match replies against.
 """
 import logging
-from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from datetime import datetime, timedelta
+from typing import Callable, Dict, List, Optional, Tuple
 
 import requests
 
 from app.core.email_policy import ensure_person_email, is_non_person_email
 from app.core.graph_auth import GraphServiceAuth
+from app.services import delivery_tracking
 from app.services.delivery_errors import DeliveryDeferred
 
 logger = logging.getLogger(__name__)
@@ -39,8 +40,9 @@ class GraphTransientError(RuntimeError):
 
 class GraphMailbox:
     def __init__(self, mailbox: str, http=None, token_provider=None, cc: Optional[List[str]] = None,
-                 delegated: bool = False):
+                 delegated: bool = False, on_denied: Optional[Callable[[str], None]] = None):
         self.mailbox = mailbox
+        self.on_denied = on_denied  # a person's mailbox refused (401/403): told before the deferral (#680)
         self.http = http or requests
         self.token_provider = token_provider or GraphServiceAuth.get_access_token
         self.cc = [a for a in (cc or []) if a and a.lower() != mailbox.lower()]
@@ -67,10 +69,11 @@ class GraphMailbox:
             json=json, params=params, headers=self._headers(headers), timeout=HTTP_TIMEOUT,
         )
         if response.status_code in (401, 403) and self.delegated:
-            raise DeliveryDeferred(
-                f"Graph denied {method} on {self.mailbox}'s own mailbox (HTTP {response.status_code}); "
-                "they must reconnect Outlook (Mail.Send + Mail.ReadWrite consent)"
-            )
+            reason = (f"Graph denied {method} on {self.mailbox}'s own mailbox (HTTP {response.status_code}); "
+                      "they must reconnect Outlook (Mail.Send + Mail.ReadWrite consent)")
+            if self.on_denied:
+                self.on_denied(reason)
+            raise DeliveryDeferred(reason, datetime.utcnow() + timedelta(minutes=1))
         if response.status_code in (401, 403):
             raise DeliveryDeferred(
                 f"Graph denied {method} {path or 'nextLink'} on {self.mailbox} (HTTP {response.status_code}); "
@@ -112,7 +115,9 @@ class GraphMailbox:
             message["attachments"] = [{"@odata.type": "#microsoft.graph.fileAttachment", "name": name,
                                        "contentType": kind, "contentBytes": base64.b64encode(data).decode("ascii")}
                                       for name, kind, data in attachments]
-        return self._ids(self._call("POST", "/messages", json=message))
+        ids = self._ids(self._call("POST", "/messages", json=message))
+        delivery_tracking.drafted(self.mailbox, ids, to, subject)  # #684: what became of it
+        return ids
 
     def create_reply_draft(self, message_id: str, html: str) -> Tuple[str, Optional[str], Optional[str]]:
         """Reply in the same thread as an earlier message (ours or the candidate's)."""
@@ -127,13 +132,16 @@ class GraphMailbox:
         if self.cc:
             patch["ccRecipients"] = self._cc_recipients(draft.get("ccRecipients"))
         data = self._call("PATCH", f"/messages/{draft['id']}", json=patch)
-        return self._ids({**draft, **data, "id": draft["id"]})
+        ids = self._ids({**draft, **data, "id": draft["id"]})
+        delivery_tracking.drafted(self.mailbox, ids, next(iter(to), None), data.get("subject") or draft.get("subject"))
+        return ids
 
     def send(self, message_id: str) -> None:
         """Through outbound_transport: the draft's real recipients are read back and checked first."""
         from app.services import outbound_transport
 
         outbound_transport.send_draft(self, message_id)
+        delivery_tracking.sent(self.mailbox, message_id)  # #684: Graph accepted it
 
     def is_draft(self, message_id: str) -> bool:
         return bool(self._call("GET", f"/messages/{message_id}", params={"$select": "isDraft"}).get("isDraft"))

@@ -59,6 +59,18 @@ MAX_ACKS_PER_KIND = 5
 DETAILS = "DETAILS"
 
 
+DETAILS_FIRST = "DETAILS_FIRST"
+
+
+def has_written(db: Session, candidate_id: str) -> bool:
+    """Any email between us and the candidate yet (sent by us, or received from them)."""
+    return db.query(ThunderEmailMessage.id).filter(
+        ThunderEmailMessage.candidate_id == candidate_id,
+        ((ThunderEmailMessage.direction == "OUT") & (ThunderEmailMessage.status == "SENT"))
+        | (ThunderEmailMessage.direction == "IN"),
+    ).first() is not None
+
+
 def step_family(step: str) -> str:
     if step.startswith("NURTURE"):
         return "NURTURE"
@@ -234,6 +246,17 @@ def _tokens(text: Optional[str]) -> set:
 OPEN_JOB_STATUSES = ("active", "public")
 
 
+CLOSED_JOB_STATUSES = ("closed", "filled", "cancelled", "canceled", "inactive")
+CLOSED_DEMAND_STATUSES = ("FILLED", "CANCELLED")
+
+
+def job_is_closed(db: Session, job_id: str) -> bool:
+    """Gone, deleted, filled or cancelled (an upcoming role that is not yet open is not closed)."""
+    job = db.query(Jobs).filter(Jobs.jobID == job_id).first()
+    return job is None or job.is_deleted is True or (job.jobStatus or "").lower() in CLOSED_JOB_STATUSES \
+        or (job.demand_status or "").upper() in CLOSED_DEMAND_STATUSES
+
+
 def matching_open_jobs(db: Session, candidate: Candidate, limit: int = MAX_NURTURE_JOBS) -> List[Jobs]:
     """The organisation's open jobs that share skills or title words with the candidate, best first."""
     from sqlalchemy import func, or_
@@ -305,7 +328,7 @@ def render(variant: ThunderOutreachVariant, candidate: Candidate, job: Optional[
     """Approved template + escaped merge fields. Salary is copied verbatim from
     the job record, never generated."""
     fields = _SafeFields({
-        "first_name": html.escape(candidate.candidateFirstName or "there"),
+        "first_name": html.escape((candidate.candidateFirstName or "").strip() or "there"),
         "sender_name": html.escape(settings.OUTREACH_SENDER_NAME),
         "job_title": html.escape(job.jobTitle) if job else "",
         "job_location": html.escape(job.jobLocation or "") if job else "",

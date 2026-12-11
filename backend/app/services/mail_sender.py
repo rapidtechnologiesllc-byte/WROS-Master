@@ -57,10 +57,30 @@ def connected_mailbox(db: Session, user_id: Optional[str]) -> Optional[GraphMail
     user = db.query(Users).filter(Users.UserID == user_id).first()
     if user is None or not user.UserEmail or user.terminated_at is not None:
         return None
-    if get_session_row(db, user_id) is None or not get_access_token(user_id, db):
+    row = get_session_row(db, user_id)
+    # #680: a connection Microsoft refuses mail access to (mail sync or a send got 401/403) can't draft or send;
+    # treating it as connected held every email chosen for it, retried every 15 minutes, for weeks
+    if row is None or row.mail_access is False or not get_access_token(user_id, db):
         return None
     return GraphMailbox(user.UserEmail, token_provider=_token_provider(user_id), cc=[helpdesk_address()],
-                        delegated=True)
+                        delegated=True, on_denied=_denied_recorder(user_id))
+
+
+def _denied_recorder(user_id: str):
+    """Marks the user's Outlook connection as refused, in its own session (the caller rolls back on the
+    DeliveryDeferred that follows), so the next try sends from the shared mailbox. The mail sync clears the mark
+    once access is granted."""
+    def record(reason: str) -> None:
+        from app.core.database import SessionLocal
+        from app.core.msgraph_session_store import record_mail_access
+
+        own = SessionLocal()
+        try:
+            record_mail_access(own, user_id, False, reason[:500])
+        finally:
+            own.close()
+        logger.warning(f"[MailSender] Outlook for {user_id} refused mail access; the shared mailbox sends instead")
+    return record
 
 
 def mailbox_for_address(db: Session, address: str) -> GraphMailbox:
@@ -83,7 +103,13 @@ def sender_for(db: Session, key: str, responsible: Iterable[Optional[str]], *, f
     choice is added to the session; the caller's commit (with the draft id) keeps it."""
     row = db.get(OutboundEmailSender, key)
     if row is not None:
-        return mailbox_for_address(db, row.mailbox)
+        if row.sender_user_id and row.internet_message_id is None and connected_mailbox(db, row.sender_user_id) is None:
+            # #680: chosen for a person whose Outlook can no longer send, and not sent: choose again
+            logger.warning(f"[MailSender] {key}: {row.mailbox} can no longer send; choosing the sender again")
+            db.delete(row)
+            db.flush()
+        else:
+            return mailbox_for_address(db, row.mailbox)
     chosen, sender_id = None, None
     for user_id in responsible:
         chosen = connected_mailbox(db, user_id)

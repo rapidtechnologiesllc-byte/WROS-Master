@@ -65,6 +65,18 @@ class ThunderSendEmailHandler:
             raise ValueError(f"Message {message.id}: no personal email for step {step}")
         if role_outreach is not None and not personal_mail.ready_to_send(role_outreach):
             return _done("superseded" if role_outreach.status != "SENT" else "already_sent", candidate_id, step)
+        is_reply = role_outreach is not None and personal_mail.is_reply(role_outreach)
+        if is_reply and personal_mail.newer_reply_exists(db, role_outreach):
+            # the candidate wrote again and a newer approved reply answers them: send only that one
+            role_outreach.status, role_outreach.note = "DISCARDED", "Superseded by a newer approved reply"
+            db.commit()
+            return _done("superseded", candidate_id, step)
+        if role_outreach is not None and getattr(role_outreach, "job_id", None) and cadence.job_is_closed(
+                db, role_outreach.job_id):
+            # a role email held (window, gap, a refused mailbox) past the role's close never goes out (#680)
+            role_outreach.status, role_outreach.note = "SKIPPED", "the role closed before it could be sent"
+            db.commit()
+            return _done("skipped_role_closed", candidate_id, step)
         logger.info(f"[ThunderSend] handler_start candidate={candidate_id} seq={seq} step={step}")
 
         state = db.query(ThunderCadenceState).filter_by(candidate_id=candidate_id).first()
@@ -101,7 +113,9 @@ class ThunderSendEmailHandler:
             slot = cadence.next_send_slot(candidate, now)
             if slot is not None:
                 raise DeliveryDeferred("outside candidate-local send window", slot)
-            if state.last_outbound_at and now - state.last_outbound_at < timedelta(hours=settings.THUNDER_MIN_GAP_HOURS):
+            # the gap paces Thunder's own emails; an answer to the candidate's own email is not held by it
+            if not is_reply and state.last_outbound_at and \
+                    now - state.last_outbound_at < timedelta(hours=settings.THUNDER_MIN_GAP_HOURS):
                 raise DeliveryDeferred("minimum gap between emails",
                                        state.last_outbound_at + timedelta(hours=settings.THUNDER_MIN_GAP_HOURS))
         cap_retry = cadence.send_cap_retry_at(db, now)
@@ -177,8 +191,10 @@ class ThunderSendEmailHandler:
                 subject, body = role_outreach.subject, role_outreach.body_html
                 out.subject, out.body_text = subject, cadence.plain_text(body)
             elif out is None:
-                variant = choose_variant(db, cadence.step_family(step), rng=rng, job_available=job is not None,
-                                         role_first=step == "1")
+                family = cadence.step_family(step)
+                if is_details and not cadence.has_written(db, candidate_id):
+                    family = cadence.DETAILS_FIRST  # nothing to follow up on yet: introduce, then ask
+                variant = choose_variant(db, family, rng=rng, job_available=job is not None, role_first=step == "1")
                 out = ThunderEmailMessage(
                     id=str(uuid.uuid4()), tenant_id=candidate.tenant_id, candidate_id=candidate_id,
                     direction="OUT", status="QUEUED", cadence_seq=seq, step=step, variant_id=variant.id,

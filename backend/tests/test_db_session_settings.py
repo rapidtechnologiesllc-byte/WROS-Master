@@ -59,3 +59,15 @@ def test_prod_query_reads_the_app_tables_and_reports_a_bad_column_in_one_line(ca
     assert prod_ops.prod_query('SELECT no_such_column FROM candidates') == 2
     out = capsys.readouterr().out
     assert "query failed:" in out and "no_such_column" in out and "Traceback" not in out
+
+
+def test_the_startup_lock_waits_its_turn_without_a_lock_timeout():
+    """#721: three workers start together; the 2nd and 3rd waited on the startup lock and failed after 5s."""
+    import inspect
+
+    from app import main
+
+    source = inspect.getsource(main.startup_event)
+    assert "startup_engine.connect()" in source and "pg_advisory_lock(627001)" in source
+    with main.startup_engine.connect() as conn:
+        assert conn.exec_driver_sql("show lock_timeout").scalar() == "0"

@@ -38,6 +38,7 @@ from app.services.thunder_mail.cadence_service import INBOUND_TASK, enqueue_once
 from app.models.user import Users
 from app.services.thunder_mail.forward_intake_service import forwarding_user, queue_forward, store_direct, store_forward
 from app.services.thunder_mail.graph_mailbox import GraphMailbox
+from app.services import delivery_tracking
 from app.services.thunder_mail.reply_classifier import is_auto_message
 from app.services.thunder_mail.staff_email_service import handle_staff_email, staff_sender
 
@@ -152,6 +153,8 @@ def poll_connected_mailboxes(db: Session, mailboxes: Optional[Dict[str, GraphMai
             sender = ((message.get("from") or {}).get("emailAddress") or {}).get("address", "").lower()
             if not sender or sender == address or _already_received(db, message):
                 continue
+            if delivery_tracking.record_bounce(db, message, _headers(message), sender, received):
+                continue  # a bounce of an email we sent (#684), never a reply
             if db.query(ThunderEmailMessage.id).filter_by(mailbox=address, graph_message_id=message.get("id")).first():
                 continue
             headers = _headers(message)
@@ -299,6 +302,8 @@ def poll_thunder_mailbox(db: Session, mailbox: Optional[GraphMailbox] = None,
             continue  # seen in an earlier, overlapping run
         if _already_received(db, message):
             continue  # the same reply, already read from a person's own mailbox
+        if delivery_tracking.record_bounce(db, message, _headers(message), sender, received):
+            continue  # a bounce of an email we sent (#684), never a reply
         if _vendor_invoice(db, mailbox, message, sender, received):
             continue  # a sub-vendor's invoice: recorded and validated (vendor_invoice_intake)
         if is_our_email(db, message.get("internetMessageId")):

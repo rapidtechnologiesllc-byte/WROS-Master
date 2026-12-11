@@ -287,6 +287,17 @@ const MessageQueueMonitorEnhanced = () => {
                                 <span className={`badge badge-${row.status.toLowerCase()}`}>
                                   {row.status}
                                 </span>
+                                {row.delivery?.status && row.delivery.status !== 'DRAFTED' && (
+                                  <div
+                                    title={row.delivery.status === 'BOUNCED'
+                                      ? `Bounced${row.delivery.bounce_reason ? `: ${row.delivery.bounce_reason}` : ''}`
+                                      : `Accepted by Microsoft ${row.delivery.sent_at ? new Date(row.delivery.sent_at).toLocaleString() : ''}`}
+                                    style={{marginTop: '4px', fontSize: '11px', fontWeight: 600,
+                                      color: row.delivery.status === 'BOUNCED' ? '#dc2626' : '#059669'}}
+                                  >
+                                    {row.delivery.status === 'BOUNCED' ? 'Bounced' : 'Sent'}
+                                  </div>
+                                )}
                               </td>
                               <td style={{width: '12%'}}>{new Date(row.created_at).toLocaleString()}</td>
                               <td style={{width: '6%', fontWeight: 'bold', color: row.retry_count > 0 ? '#f59e0b' : '#000'}}>

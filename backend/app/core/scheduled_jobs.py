@@ -1,5 +1,5 @@
 """Every background job production may run, run by app.workers.scheduled_jobs_worker
-(cron every 5 min). Nothing runs unless named in SCHEDULED_JOBS_ENABLED.
+(cron every 5 min). Only the jobs in enabled_names() run: SCHEDULED_JOBS_DEFAULT plus SCHEDULED_JOBS_ENABLED.
 
 A job that contacts people outside the company (sends_external=True) must
 declare a backlog_guard: a function that expires stale work before the first
@@ -228,3 +228,15 @@ ABOUT: Dict[str, str] = {
     "occasion_emails": "Birthday and anniversary wishes",
     "birthday_drafts": "Prepares birthday messages",
 }
+
+
+def enabled_names() -> list:
+    """The jobs this deployment runs: the defaults every deployment runs, plus the deployment's own additions
+    (SCHEDULED_JOBS_ENABLED). An addition never removes a default; a job is stopped by pausing it (#672)."""
+    from app.core.config import settings
+
+    names = []
+    for name in f"{settings.SCHEDULED_JOBS_DEFAULT},{settings.SCHEDULED_JOBS_ENABLED or ''}".split(","):
+        if name.strip() and name.strip() not in names:
+            names.append(name.strip())
+    return names

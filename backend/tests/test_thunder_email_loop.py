@@ -457,6 +457,21 @@ def test_a_details_reminder_asks_for_what_is_missing_and_plans_the_next(db, worl
     assert world.state.next_step.startswith("DETAILS-") and world.state.next_step != step
 
 
+def test_the_first_details_email_to_someone_we_never_wrote_to_follows_up_on_nothing(db, world):
+    """11 Dec 2026: a candidate added by a recruiter got "Following up on our conversation" as her first email."""
+    world.candidate.candidateFirstName = "Ridhi "
+    world.state.next_step, world.state.next_action_at = "DETAILS-1", datetime.utcnow() - timedelta(minutes=1)
+    world.state.last_outbound_at = None
+    db.commit()
+    mailbox = FakeMailbox()
+    result, _ = _send(db, world, "DETAILS-1", mailbox)
+    assert result["status"] == "sent" and result["variant"] == "details_first"
+    out = db.query(ThunderEmailMessage).filter_by(candidate_id=world.candidate.candidateID, step="DETAILS-1").one()
+    html = mailbox.drafts[out.graph_message_id]["html"]
+    assert "Following up" not in html and "Hi Ridhi," in html and "Expected Salary" in html
+    assert not out.subject.startswith("Re:")
+
+
 def test_a_complete_profile_gets_no_reminder_and_moves_to_monthly_nurture(db, world):
     step = _due_details_reminder(db, world)
     with patch("app.services.ai_conversation_service.get_missing_fields", return_value=[]):
@@ -653,7 +668,7 @@ def test_a_handed_off_reply_gets_a_draft_that_sends_in_their_thread_once_approve
         candidate_id=world.candidate.candidateID)}
     assert {"COMPENSATION", "CAREER_GROWTH"} <= signals
 
-    approver = Users(UserID=f"U-{uuid.uuid4().hex[:8]}", UserName="Avinash", UserEmail=f"a{uuid.uuid4().hex[:6]}@bx.com",
+    approver = Users(UserID=f"U-{uuid.uuid4().hex[:8]}", UserName="Approver", UserEmail=f"a{uuid.uuid4().hex[:6]}@bx.com",
                      UserPassword="x", UserRole="x", tenant_id=1, role_template_id=full_access_role(db).id)
     db.add(approver)
     db.commit()
@@ -670,6 +685,39 @@ def test_a_handed_off_reply_gets_a_draft_that_sends_in_their_thread_once_approve
     assert draft.status == "SENT" and "Does Thursday work?" in draft.body_html
     task = db.query(Task).filter_by(id=draft.task_id).one()
     assert task.status == "COMPLETED"
+
+
+
+def test_an_approved_reply_is_not_held_by_the_gap_and_only_the_newest_goes_out(db, world):
+    """11 Dec 2026: answers to candidates who wrote in waited 48h behind Thunder's own last email, and four
+    approved replies to one candidate left one every two days."""
+    from datetime import datetime, timedelta
+
+    from app.models.reply_draft import ReplyDraft
+
+    _, _, row = _inbound(db, world, "Can you tell me more about the role?")
+    row.graph_message_id = row.graph_message_id or "in-graph"
+    drafts = []
+    for text in ("first answer", "second answer"):
+        draft = ReplyDraft(tenant_id=1, candidate_id=world.candidate.candidateID, in_message_id=row.id,
+                           intent="QUESTION_ROLE", subject="Re: the role", body_html=f"<p>{text}</p>",
+                           composed_by="rules", status="APPROVED")
+        db.add(draft)
+        db.flush()
+        drafts.append(draft)
+    world.state.last_outbound_at = datetime.utcnow() - timedelta(hours=1)
+    db.commit()
+
+    older, newer = drafts
+    mailbox = FakeMailbox()
+    result, _ = _send(db, world, f"REPLY-{older.id}", mailbox, seq=world.state.cadence_seq)
+    assert result["status"] == "superseded" and not mailbox.replies
+    db.refresh(older)
+    assert older.status == "DISCARDED"
+    result, _ = _send(db, world, f"REPLY-{newer.id}", mailbox, seq=world.state.cadence_seq)
+    assert result["status"] == "sent"
+    db.refresh(newer)
+    assert newer.status == "SENT"
 
 
 AVINASH_EMAIL = """Hello @Joss Sequeira<mailto:joss@example.com> – We have reconvened internally however your current pay is greater than what this role is offering.

@@ -93,7 +93,7 @@ def test_the_job_is_registered_and_on_by_default():
     job = JOBS["utilization_snapshot"]
     assert job.target == "app.services.resource_management_service:run_utilization_snapshot"
     assert job.interval == timedelta(days=7) and not job.sends_external
-    assert "utilization_snapshot" in settings.SCHEDULED_JOBS_ENABLED.split(",")
+    assert "utilization_snapshot" in __import__("app.core.scheduled_jobs", fromlist=["x"]).enabled_names()
 
 
 def test_summary_flags_below_the_configured_target_and_skips_internal_staff(db, w, api, monkeypatch):
