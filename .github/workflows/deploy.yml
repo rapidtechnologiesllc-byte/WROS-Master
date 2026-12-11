@@ -151,6 +151,10 @@ jobs:
           PREV="build-prev-$(date +%s)"
           ssh -o StrictHostKeyChecking=no -p 22587 ${{ env.PROD_USER }}@${{ env.PROD_SERVER }} "rm -rf ${{ env.PROD_PATH }}/$NEW && mkdir -p ${{ env.PROD_PATH }}/$NEW"
           scp -r -o StrictHostKeyChecking=no -P 22587 build/ ${{ env.PROD_USER }}@${{ env.PROD_SERVER }}:${{ env.PROD_PATH }}/$NEW/
+          # A tab opened before this deploy still asks for the earlier build's screen files (#711): the new build
+          # carries over every screen file from the last 7 days that it doesn't have itself (cp -n keeps the new ones;
+          # -p keeps their age, so a file drops out a week after the build that made it).
+          ssh -o StrictHostKeyChecking=no -p 22587 ${{ env.PROD_USER }}@${{ env.PROD_SERVER }} "set -e; cd ${{ env.PROD_PATH }} && test -f $NEW/build/index.html && OLD=build/build && { test -d \$OLD/static || OLD=build; } && if test -d \$OLD/static; then (cd \$OLD && find static -type f -mtime -7 -exec cp -np --parents {} ${{ env.PROD_PATH }}/$NEW/build/ \\;) && echo carried-over \$(cd \$OLD && find static -type f -mtime -7 | wc -l) files; fi"
           ssh -o StrictHostKeyChecking=no -p 22587 ${{ env.PROD_USER }}@${{ env.PROD_SERVER }} "set -e; cd ${{ env.PROD_PATH }} && test -f $NEW/build/index.html && mv build $PREV && mv $NEW build"
           echo "replaced=$PREV" >> "$GITHUB_OUTPUT"
           ssh -o StrictHostKeyChecking=no -p 22587 ${{ env.PROD_USER }}@${{ env.PROD_SERVER }} "cd ${{ env.PROD_PATH }} && ls -dt build-prev-* | tail -n +3 | xargs -r rm -rf"
