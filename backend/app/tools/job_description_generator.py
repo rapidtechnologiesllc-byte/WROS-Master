@@ -54,18 +54,20 @@ Keep tone professional but friendly."""
         qualifications = []
         if state['experience']:
             qualifications.append(f"- {state['experience']} of relevant experience")
+        # wording that fits any role (#665: a Recruiter job got "code reviews" and "scalable solutions")
         qualifications += [
-            "- Strong problem-solving and communication skills",
-            "- Experience in building scalable solutions",
+            "- Strong communication and organisation skills",
+            "- A track record of delivering results in a similar role",
         ]
         if state['location']:
             qualifications.append(f"- Located in or willing to work in {state['location']}")
         title_line = state['job_title'] + chr(10) if state['job_title'] else ''
+        role = state['job_title'] or 'the role'
         responsibilities = [
-            '- Lead technical initiatives and contribute to team success',
-            '- Collaborate with cross-functional teams to deliver solutions',
-            '- Participate in code reviews and knowledge sharing',
-            '- Drive quality and best practices',
+            f'- Own the day-to-day work of {role}',
+            '- Work with the team and stakeholders to meet agreed goals',
+            '- Keep work and records to the agreed quality standards',
+            '- Report progress and raise issues early',
         ]
         state['generated_description'] = chr(10).join([
             'Overview:',

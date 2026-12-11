@@ -28,8 +28,32 @@ class CandidateCertification(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     candidate_id = Column(String(512), ForeignKey("candidates.candidateID", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(255), nullable=False)
+    # the catalogue entry (certifications): one record per certificate, so holders can be counted (#667). NULL only
+    # for rows read from a resume that matched nothing yet (listed for review)
+    certification_id = Column(String(512), ForeignKey("certifications.id"), nullable=True, index=True)
     organization = Column(String(255), nullable=True)
     issue_date = Column(Date, nullable=True)
     expiry_date = Column(Date, nullable=True)
     credential_id = Column(String(255), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+
+LICENSE_KINDS = ("LICENSE", "DESIGNATION")
+LICENSE_STATUSES = ("ACTIVE", "IN_PROGRESS", "PREVIOUSLY_HELD")
+
+
+class CandidateLicense(Base):
+    """A professional license (Surplus Lines Broker, Property & Casualty) or designation (CPCU, AINS) (#668)."""
+    __tablename__ = "candidate_licenses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    candidate_id = Column(String(512), ForeignKey("candidates.candidateID", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False, default="LICENSE")
+    name = Column(String(255), nullable=False)
+    issuer = Column(String(255), nullable=True)
+    regions = Column(String(255), nullable=True)  # "20 states", "California, Texas"
+    status = Column(String(20), nullable=False, default="ACTIVE")
+    license_number = Column(String(255), nullable=True)
+    issue_date = Column(Date, nullable=True)
+    expiry_date = Column(Date, nullable=True)
     created_at = Column(DateTime, server_default=func.now())

@@ -34,6 +34,7 @@ OFFER_CANCELLED = "CANDIDATE_OFFER_CANCELLED"
 INTERVIEW_NO_SHOW = "CANDIDATE_INTERVIEW_NO_SHOW"
 INTERVIEW_NO_SHOW_FOLLOWUP = "CANDIDATE_NO_SHOW_FOLLOWUP"
 REJECTED = "CANDIDATE_STATUS_REJECTED"
+ID_DOCUMENTS = "CANDIDATE_ID_DOCUMENTS"  # #709: the identity check before L1 needs the Aadhaar and PAN
 
 _SIGN = "\n\nBest regards,\nThe {{company_name}} Recruiting Team"
 TEMPLATES: Dict[str, Dict[str, str]] = {
@@ -59,6 +60,13 @@ TEMPLATES: Dict[str, Dict[str, str]] = {
         "subject": "Would you still like to reschedule your interview?",
         "body": "Hi {{candidate_first_name}},\n\nWe haven't heard from you since your {{round_name}} on {{interview_time}}. "
                 "If you're still interested, reply with a few times that suit you and we'll set it up." + _SIGN},
+    ID_DOCUMENTS: {
+        "name": "Candidate: Aadhaar and PAN needed before the technical interview",
+        "subject": "One step before your technical interview",
+        "body": "Hi {{candidate_first_name}},\n\nBefore we book your technical interview, we need to confirm your "
+                "identity. Please open your candidate page below and fill in the Identity section: your Aadhaar "
+                "number and PAN as printed on the cards, with a photo or PDF of each card. It takes about five "
+                "minutes, and we book the interview as soon as it is done.\n\n{{portal_link}}" + _SIGN},
 }
 
 
@@ -248,6 +256,15 @@ def _variables(db: Session, candidate: Candidate, row, company: str) -> Dict[str
             raise NotSent("the candidate has an interview booked")
         variables["round_name"] = round_name.split("#")[0] or "interview"
         variables["interview_time"] = _local(candidate, datetime.strptime(start_key, "%Y%m%dT%H%M"))
+    elif row.kind == ID_DOCUMENTS:
+        from app.models.candidate_identity_check import CandidateIdentityCheck
+        from app.services.candidate_portal_service import generate_portal_link_url
+
+        status = db.query(CandidateIdentityCheck.status).filter(
+            CandidateIdentityCheck.candidate_id == candidate.candidateID).scalar()
+        if status == "PASS":
+            raise NotSent("the identity check has passed since")
+        variables["portal_link"] = generate_portal_link_url(db, candidate.candidateID) + "?tab=identity"
     elif row.kind == OFFER_CANCELLED:
         offer = db.query(OfferLetter).filter(OfferLetter.id == int(row.ref)).first()
         if offer is None or offer.offer_status != "Cancelled":

@@ -19,7 +19,7 @@ on:
       command:
         description: "Operation"
         type: choice
-        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit, thunder-why, open-issues, issue-note, interview-repair, load-stats, issue-fixed, import-status, interview-history-repair, history-rebuild, perf-probe, ai-check, ai-log-scrub, interview-rename, approver-why]
+        options: [enroll-dry-run, enroll, smoke-candidate, repair-employee-logins-dry-run, repair-employee-logins, teams-transcript-check, default-password-check, open-tasks-report, requisition-migration-dry-run, requisition-migration-run, triage-issue, test-data-report, test-data-delete, delete-candidate, candidate-audit, thunder-why, open-issues, issue-note, interview-repair, load-stats, issue-fixed, import-status, interview-history-repair, history-rebuild, perf-probe, ai-check, ai-log-scrub, interview-rename, approver-why, prod-query]
         default: enroll-dry-run
       limit:
         description: "enroll: maximum candidates to enrol"
@@ -34,7 +34,7 @@ on:
         description: "triage-issue: the ticket number (#42) or the end of an old DEFECT- reference (e.g. 6303); delete-candidate / thunder-why: the candidate ID (CAN-...)"
         default: ""
       note:
-        description: "issue-note: the progress note to write on the ticket; interview-rename: the new round name"
+        description: "prod-query: one read-only SELECT; issue-note: the progress note to write on the ticket; interview-rename: the new round name"
         default: ""
 
 env:
@@ -72,7 +72,7 @@ jobs:
           PUBLISHED: ${{ secrets.OPS_PUBLISHED_PASSWORDS }}
           NOTE: ${{ inputs.note }}
         run: |
-          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue|test-data-report|test-data-delete|delete-candidate|candidate-audit|thunder-why|open-issues|issue-note|interview-repair|load-stats|issue-fixed|import-status|interview-history-repair|history-rebuild|perf-probe|ai-check|ai-log-scrub|interview-rename|approver-why) ;; *) echo "bad command"; exit 2;; esac
+          case "$COMMAND" in enroll-dry-run|enroll|smoke-candidate|repair-employee-logins-dry-run|repair-employee-logins|teams-transcript-check|default-password-check|open-tasks-report|requisition-migration-dry-run|requisition-migration-run|triage-issue|test-data-report|test-data-delete|delete-candidate|candidate-audit|thunder-why|open-issues|issue-note|interview-repair|load-stats|issue-fixed|import-status|interview-history-repair|history-rebuild|perf-probe|ai-check|ai-log-scrub|interview-rename|approver-why|prod-query) ;; *) echo "bad command"; exit 2;; esac
           [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "limit must be a number"; exit 2; }
           [[ -z "$EMAIL" || "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "bad email"; exit 2; }
           [[ "$TZ_NAME" =~ ^[A-Za-z_]+(/[A-Za-z_+-]+)*$ ]] || { echo "bad timezone"; exit 2; }

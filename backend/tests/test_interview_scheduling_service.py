@@ -25,6 +25,7 @@ from app.models.user import Interview, InterviewFeedback, InterviewPanel, PanelM
 from app.services import interview_reminder_job, interview_scheduling_service as scheduling
 from app.services.candidate_contact_policy import can_receive_transactional
 from tests.hiring_fixtures import full_access_role
+from tests.l1_ready import ready_for_l1
 
 ENQUEUE_ONCE = "app.services.thunder_mail.cadence_service.enqueue_once"
 ENQUEUE = "app.services.message_queue_service.MessageQueueService.enqueue"
@@ -85,6 +86,7 @@ def world(db):
                           total_experience_months=72, timezone="America/New_York", thunder_enabled=False)
     db.add_all(users + [candidate])
     db.flush()
+    ready_for_l1(db, candidate)
     db.add(CandidateStatus(candidateID=candidate.candidateID, status="Active", piplineStatus="Interview"))
     db.commit()
     return SimpleNamespace(users=users, candidate=candidate)
@@ -405,8 +407,8 @@ def test_the_interviewer_notice_rechecks_and_fails_loudly(db, world):
 def test_no_scheduling_task_when_the_round_already_exists(db, world):
     from app.services.hiring_pipeline_service import STAGE_ACTIONS
 
-    pipeline = HiringPipeline(tenant_id=1, candidate_id=world.candidate.candidateID, stage="L1")
-    db.add(pipeline)
+    pipeline = db.query(HiringPipeline).filter_by(candidate_id=world.candidate.candidateID).one()  # ready_for_l1's
+    pipeline.stage = "L1"
     db.flush()
     before = db.query(Task).filter_by(candidate_id=world.candidate.candidateID).count()
     assert "task created" in STAGE_ACTIONS["L1"](db, pipeline)

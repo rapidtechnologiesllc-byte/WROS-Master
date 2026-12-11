@@ -49,6 +49,26 @@ def is_contactable(db: Session, candidate: Candidate) -> Tuple[bool, str]:
     return True, "ok"
 
 
+THUNDER_EVENT = "Thunder Switch"  # CandidateHistory event for every switch on or off and first contact (#666)
+
+
+def set_thunder(db: Session, candidate: Candidate, on: bool, why: str, *, by_id: Optional[str] = None,
+                by_name: Optional[str] = None) -> bool:
+    """Switch Thunder on or off for one candidate and write who and why on the candidate's history. Every
+    switch goes through here, so the history shows each one (a person, the candidate's own request, or the
+    system). Returns whether the value changed; no change writes nothing. Adds to the session."""
+    from app.models.candidate_history import CandidateHistory
+
+    if bool(candidate.thunder_enabled) == bool(on):
+        return False
+    candidate.thunder_enabled = bool(on)
+    db.add(CandidateHistory(
+        candidateID=candidate.candidateID, event_type=THUNDER_EVENT, performed_by_id=by_id,
+        performed_by_name=by_name or "Thunder",
+        note=f"Thunder turned {'on' if on else 'off'} by {by_name or 'the system'}: {why}"[:2000]))
+    return True
+
+
 # Account status that means "archived" (Archive / Unarchive on the candidate screens)
 ARCHIVED_STATUS = "Inactive"
 
@@ -100,7 +120,7 @@ def record_rejection(db: Session, candidate: Candidate, reason: str, *,
         CandidateRejection.rejection_status == "ACTIVE",
         CandidateRejection.rejected_at >= now - SAME_REJECTION_WINDOW,
     ).order_by(CandidateRejection.rejected_at.desc()).first()
-    candidate.thunder_enabled = False
+    set_thunder(db, candidate, False, f"rejected ({str(reason)[:200]})", by_id=rejected_by_user_id)
     if existing is not None:
         return existing
     if candidate.tenant_id is None:

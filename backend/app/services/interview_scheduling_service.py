@@ -122,6 +122,15 @@ def require_employment_type(candidate: Candidate) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def require_ready(db: Session, candidate: Candidate, level: str, job_id: Optional[str],
+                  panel: Optional[InterviewPanel] = None) -> None:
+    """#709: the rest of the booking requirements (90-day rejection, archived, email, open job; for an L1 also the
+    screening, the identity check and no second upcoming L1) -- l1_readiness."""
+    from app.services import l1_readiness
+
+    l1_readiness.require_ready(db, candidate, level, job_id, panel)
+
+
 def _require_sequencing(db: Session, candidate_id: str, level: str, job_id: Optional[str],
                         panel: Optional[InterviewPanel] = None) -> None:
     from app.services.interview_sequencing_service import PriorRoundNotPassed, enforce_interview_sequencing_gate
@@ -174,6 +183,7 @@ def create_panel(db: Session, user: Users, *, candidate_id: str, job_id: Optiona
     if level not in LEVELS:
         raise HTTPException(status_code=400, detail=f"level must be one of {', '.join(LEVELS)}")
     _require_sequencing(db, candidate_id, level, job_id)
+    require_ready(db, candidate, level, job_id)  # #709: every other requirement, all reasons at once
 
     review = None
     if candidate_has_past_no_hire(db, candidate_id):
@@ -274,6 +284,7 @@ def schedule_interview(db: Session, user: Users, *, panel_id: int, candidate_id:
     require_employment_type(candidate)
     _require_sequencing(db, candidate.candidateID, level, panel.job_id, panel)
     _require_rehire_clearance(db, panel)
+    require_ready(db, candidate, level, panel.job_id, panel)
 
     start, end = to_naive_utc(start), to_naive_utc(end)
     if end <= start:
@@ -446,6 +457,10 @@ def record_outlook_meeting(db: Session, candidate: Candidate, organizer: Users, 
         require_experience(candidate)
     except HTTPException as exc:
         unverified = str(exc.detail)
+    from app.services.interview_verdict_service import infer_level
+    from app.services.l1_readiness import readiness_note
+
+    note = readiness_note(db, candidate, infer_level(round_name), None)  # #709: recorded, what was unmet noted
     members = list(dict.fromkeys([organizer.UserID, *[m for m in member_ids if m]]))
     panel = InterviewPanel(candidate_id=candidate.candidateID, job_id=None, round_name=round_name[:50])
     db.add(panel)
@@ -461,7 +476,8 @@ def record_outlook_meeting(db: Session, candidate: Candidate, organizer: Users, 
     db.add(CandidateHistory(candidateID=candidate.candidateID, event_type="Interview Scheduled",
                             note=f"{round_name} meeting on {start:%d %b %Y %H:%M} UTC set up in Outlook by "
                                  f"{organizer.UserName or organizer.UserEmail}"
-                                 + (f" ({unverified})" if unverified else "") + "."))
+                                 + (f" ({unverified})" if unverified else "")
+                                 + (f" ({note})" if note else "") + "."))
     return interview, True
 
 

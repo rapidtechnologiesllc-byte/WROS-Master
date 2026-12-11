@@ -104,7 +104,7 @@ def _add_education_and_experience(db: Session, candidate_id: str, payload: Dict[
         ))
 
     # Structured skills / certifications (same records the profile edits)
-    from app.models.candidate_profile_extras import CandidateCertification, CandidateProfileSkill
+    from app.models.candidate_profile_extras import CandidateCertification, CandidateLicense, CandidateProfileSkill
     skills = [s for s in (payload.get("skill_records") or []) if isinstance(s, dict) and s.get("name")]
     if skills and not any(s.get("is_primary") for s in skills):
         skills[0]["is_primary"] = True
@@ -122,7 +122,16 @@ def _add_education_and_experience(db: Session, candidate_id: str, payload: Dict[
             candidate_id=candidate_id, name=cert["name"], organization=cert.get("organization"),
             issue_date=_parse_iso_date(cert.get("issue_date")),
             expiry_date=_parse_iso_date(cert.get("expiry_date")),
-            credential_id=cert.get("credential_id"),
+            credential_id=cert.get("credential_id"), certification_id=cert.get("certification_id"),
+        ))
+    for item in payload.get("license_records") or []:
+        if not isinstance(item, dict) or not (item.get("name") or "").strip():
+            continue
+        db.add(CandidateLicense(
+            candidate_id=candidate_id, kind=item.get("kind") or "LICENSE", name=item["name"].strip()[:255],
+            issuer=item.get("issuer"), regions=item.get("regions"), status=item.get("status") or "ACTIVE",
+            license_number=item.get("license_number"), issue_date=_parse_iso_date(item.get("issue_date")),
+            expiry_date=_parse_iso_date(item.get("expiry_date")),
         ))
 
 

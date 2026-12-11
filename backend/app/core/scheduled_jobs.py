@@ -12,6 +12,9 @@ from datetime import timedelta
 from typing import Dict, Optional
 
 
+SWEEP_INTERVAL = timedelta(minutes=30)  # Thunder's engagement sweep (CEO 2026-12-10, #666)
+
+
 @dataclass(frozen=True)
 class ScheduledJob:
     name: str
@@ -84,10 +87,10 @@ _JOBS = (
     ScheduledJob("auto_invoicing", "app.services.invoice_automation_service:run_auto_invoicing",
                  timedelta(days=1), timeout_s=600, daily_after_utc="04:00",
                  backlog_guard="app.services.invoice_automation_service:backlog_guard"),
-    # candidate-facing: queues first engagement (email cadence) for contactable candidates not yet
-    # engaged; the cadence itself enforces send caps, window, gap and consent
+    # candidate-facing: every 30 minutes, queues first engagement (email cadence) for candidates not turned off,
+    # a few per run (THUNDER_FIRST_TOUCH_PER_DAY); the cadence itself enforces send caps, window, gap and consent
     ScheduledJob("thunder_engagement_sweep", "app.services.thunder_engagement_sweep:run_sweep",
-                 timedelta(minutes=10), timeout_s=120, sends_external=True,
+                 SWEEP_INTERVAL, timeout_s=120, sends_external=True,
                  backlog_guard="app.services.thunder_engagement_sweep:backlog_guard"),
     # internal only: employees who meet the Core certification rules get one approval task for
     # their BU Head; pending requests follow the current head (core_certification_service)
@@ -177,3 +180,51 @@ _JOBS = (
 )
 
 JOBS: Dict[str, ScheduledJob] = {job.name: job for job in _JOBS}
+
+# what each job does, in words for System > Background Jobs (#672), where each can be paused and resumed
+ABOUT: Dict[str, str] = {
+    "timesheet_draft_creation": "Creates each employee's weekly draft timesheet",
+    "timesheet_reminders": "Emails employees with missing timesheets, then escalates to their approver",
+    "ar_follow_up": "Follows up on unpaid client invoices",
+    "expire_bu_ownerships": "Releases candidates a business unit has held too long",
+    "daily_revenue_scan": "Daily revenue scan",
+    "reconciliation_scan": "Revenue reconciliation scan",
+    "sub_vendor_new_roles": "Emails approved sub-vendors about new client roles",
+    "thunder_pause_expiry": "Resumes Thunder conversations whose pause has ended",
+    "drop_risk_scoring": "Scores the risk of a candidate dropping out",
+    "abandonment_scoring": "Scores candidates who may abandon the process",
+    "joining_readiness": "Scores how ready a joining candidate is",
+    "interview_no_show_followups": "Follows up with candidates who missed an interview",
+    "welcome_followup": "Follows up on account welcome emails not acted on",
+    "m365_license_check": "Closes Microsoft 365 account tasks once the license shows",
+    "interview_feedback": "Builds interview feedback from Teams transcripts",
+    "client_contact_hold_sweep": "Escalates and expires held client-contact messages",
+    "interview_transcripts": "Pulls Teams transcripts of finished interviews",
+    "resume_refresh": "Reads resumes again when the parser improves",
+    "submitted_candidates_backfill": "Fills in recruiter and business unit on submitted candidates",
+    "engagement_metrics": "Refreshes candidate engagement metrics",
+    "hiring_pipeline_sweep": "Keeps every candidate's hiring stage in line with the facts",
+    "client_start_date": "Turns confirmed client start dates into placements",
+    "auto_invoicing": "Drafts last month's invoices for Finance to review",
+    "thunder_engagement_sweep": "Thunder: first emails to candidates not yet contacted",
+    "core_certification_sweep": "Raises Core certification approvals for BU heads",
+    "interview_reminders": "Interview reminders and feedback nudges",
+    "interview_consistency": "Checks each upcoming interview against its Teams meeting and invitation, repairs what it can, and reads the attendees' replies",
+    "flash_auto_missions": "Starts Flash missions for open jobs",
+    "job_search_capture": "Emails matching candidates about open jobs",
+    "flash_mission_sweep": "Runs Flash missions: sourcing, scheduling, chasing feedback",
+    "utilization_snapshot": "Weekly utilization snapshot",
+    "renewal_alerts": "Tasks for allocations nearing their end",
+    "certification_expiry": "Emails employees and managers about expiring certificates",
+    "po_expiry_alerts": "Tasks for Finance on client POs nearing their end",
+    "sow_alerts": "Tickets for SOWs running out of hours or time",
+    "timesheet_escalation": "Month end: moves waiting timesheet approvals up the chain",
+    "asset_sweep": "Asset ledger checks: returns, clearances, couriers",
+    "performance_reviews": "Schedules performance reviews by the reporting chain",
+    "task_due_reminders": "Emails people when their open tasks fall due",
+    "expense_escalations": "Escalates expense approvals left waiting",
+    "notification_release": "Sends notifications held outside business hours",
+    "reported_issue_retest_close": "Closes reported issues left waiting for a retest",
+    "occasion_emails": "Birthday and anniversary wishes",
+    "birthday_drafts": "Prepares birthday messages",
+}

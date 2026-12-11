@@ -48,6 +48,8 @@ VALID_EVENT_TYPES = {
     "Custom",
     # written by Thunder itself: why it held back or stopped, and each email it sent (held_notes)
     "Thunder",
+    # each time Thunder is switched on or off, by whom and why (#666)
+    "Thunder Switch",
 }
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import { sendPlainEmail } from "../../services/api/email";
 import { getHrCandidateFullDetails } from "../../services/api/candidateSelfService";
 import ActivityTimeline from "../../components/timeline/ActivityTimeline";
 import FileUploadPanel from "../../components/timeline/FileUploadPanel";
+import IdentityCheckCard from "../../components/candidates/IdentityCheckCard";
 import { useSoftRefresh } from "../../utils/softRefresh";
 
 const DOCUMENT_LABELS = {
@@ -329,6 +330,7 @@ HR Team`;
   return (
     <>
       <div className="space-y-4">
+        <IdentityCheckCard candidateId={candidateId} refreshKey={documents} />
         {notice ? (
           <div
             className={`rounded-xl border px-4 py-3 text-sm font-medium ${

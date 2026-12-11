@@ -786,6 +786,14 @@ def update_job(job_id: str, request: JobUpdateRequest, db: Session = Depends(get
     if request.salary_range is not None:
         job.salaryRange = request.salary_range
 
+    if request.client_id is not None or request.company_name is not None:
+        # the recorded kind follows an allowed client change (#665: it stayed as first recorded)
+        from app.models.job_kind import JobKind, kind_at_creation
+
+        row = db.get(JobKind, job.jobID)
+        if row is not None and row.kind != kind_at_creation(job):
+            row.kind, row.classified_by, row.classified_at = kind_at_creation(job), user.UserID, datetime.utcnow()
+            row.evidence = "client changed on edit"
     db.commit()
     db.refresh(job)
 

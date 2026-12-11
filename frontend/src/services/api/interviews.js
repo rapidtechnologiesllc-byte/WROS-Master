@@ -88,6 +88,12 @@ export const resendInterviewInvite = async (interviewId) => {
   return data;
 };
 
+// each attendee's reply to the Teams invitation, keyed by lower-case email (#684)
+export const getInviteReplies = async (interviewId) => {
+  const { data } = await apiRequest(`/interviews/${interviewId}/invite-replies`, { method: "GET" });
+  return data || { replies: {} };
+};
+
 export const getAllInterviews = async () => {
   const { data } = await apiRequest("/interviews", {
     method: "GET",
@@ -352,5 +358,15 @@ export const addInterviewTranscript = async (interviewId, formData) => {
 
 export const getInterviewTranscript = async (interviewId) => {
   const { data } = await apiRequest(`/interviews/${interviewId}/transcript`, { method: "GET" });
+  return data;
+};
+
+// #709: every requirement for booking this round and what is unmet ({ready, blockers: [{rule, message}], identity})
+export const getBookingReadiness = async ({ candidateId, level, jobId }) => {
+  const params = new URLSearchParams({ level: level || "" });
+  if (jobId) params.set("job_id", jobId);
+  const { data } = await apiRequest(
+    `/interviews/candidates/${encodeURIComponent(candidateId)}/readiness?${params.toString()}`,
+  );
   return data;
 };

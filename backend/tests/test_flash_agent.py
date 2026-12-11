@@ -116,7 +116,7 @@ def _assert_rails_job(payload, world):
 
 def test_job_by_chat_with_every_brain_offline(db, world, queued):
     first = _say(db, world.requester, f"I need a Rails developer for my new client {world.client_name}", OFFLINE)
-    assert first["reply"].startswith("Heads-up: my planning brain (Claude) is offline because ANTHROPIC_API_KEY")
+    assert first["reply"].startswith("Heads-up: my planning brain is offline because ANTHROPIC_API_KEY")
     assert "my parsing model is offline because FLASH_SMALL_LLM_BASE_URL is not set" in first["reply"]
     assert first["reply"].endswith("Which skills are required? (comma-separated)")
     assert first["active_workflow"] == "job_intake"

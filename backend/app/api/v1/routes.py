@@ -114,6 +114,7 @@ from app.api.v1.endpoints.learning_transcript import router as learning_transcri
 from app.api.v1.endpoints.health_check import router as health_check_router
 from app.api.v1.endpoints.flash_queue_metrics import router as flash_queue_metrics_router
 from app.api.v1.endpoints.system_diagnostics import router as system_diagnostics_router
+from app.api.v1.endpoints.background_jobs import router as background_jobs_router
 from app.api.v1.endpoints.api_keys import router as api_keys_router
 from app.api.v1.endpoints.role_templates import rbac_router
 # Dashboard APIs deleted in 985681ca while their screens were still live
@@ -151,6 +152,7 @@ router.include_router(router=learning_transcript_router)
 router.include_router(router=health_check_router)
 router.include_router(router=flash_queue_metrics_router)
 router.include_router(router=system_diagnostics_router)
+router.include_router(router=background_jobs_router)
 router.include_router(router=api_keys_router)
 router.include_router(router=users_router)
 router.include_router(router=create_job_router)

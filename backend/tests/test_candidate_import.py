@@ -91,7 +91,7 @@ def test_conversions():
     assert imports._dob("31-02-1990") is None
 
 
-def test_the_import_creates_candidates_skips_duplicates_reports_bad_rows_and_leaves_thunder_off(db, test_tenant):
+def test_the_import_creates_candidates_skips_duplicates_reports_bad_rows_and_turns_thunder_on(db, test_tenant):
     tag = uuid.uuid4().hex[:8]
     rows = [_row("Ana Rao", f"ana.{tag}@gmail.com"), _row("Ana Rao", f"ana.{tag}@gmail.com"),
             _row("No Mail", "Not Available"), _row("Ravi Kumar", f"ravi.{tag}@gmail.com", **{"LinkedIn": "junk"})]
@@ -109,7 +109,7 @@ def test_the_import_creates_candidates_skips_duplicates_reports_bad_rows_and_lea
     assert job.error_rows[0]["row"] == 3 and job.error_rows[0]["reason"] == "no email"
     assert job.file_blob is None  # the upload (personal data) is not kept
     ana = db.query(Candidate).filter_by(candidateEmail=f"ana.{tag}@gmail.com").one()
-    assert ana.thunder_enabled is False and ana.candidateTempPassword is None
+    assert ana.thunder_enabled is True and ana.candidateTempPassword is None  # #666: imports are reached
     assert ana.candidateJobTitle == "Guidewire Developer" and ana.total_experience_months == 42
     assert db.query(CandidateEducationForm).filter_by(candidateID=ana.candidateID).count() == 1
     assert db.query(CandidateExperienceForm).filter_by(candidateID=ana.candidateID).count() == 1

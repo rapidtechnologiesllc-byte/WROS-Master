@@ -3,6 +3,9 @@
 - LargeBrain: Claude through the official `anthropic` SDK -- planning and tool use (a manual
   tool-use loop: strict tools, all tool results of a round in one user message, errors returned
   as is_error) and JSON extraction (output_config.format json_schema).
+- GeminiBrain: Google Gemini, used for both when no Claude key is set (#689: production has only a Gemini key).
+  It retries a 503, 429 or timeout with backoff, then tries the fallback model (GEMINI_FALLBACK_MODEL) before it
+  raises BrainUnavailable.
 - SmallBrain: a self-hosted Ollama-compatible model (POST {base}/api/chat with a JSON-schema
   `format`) -- parsing and classification.
 
@@ -270,6 +273,153 @@ class LargeBrain:
                 **({"is_error": True} if "error" in outcome else {})}
 
 
+class GeminiBrain:
+    """Gemini through its REST API (generateContent): JSON output with responseJsonSchema, and the same manual
+    tool-use loop as LargeBrain with functionDeclarations (parametersJsonSchema). Same redaction and logging."""
+
+    provider = "Gemini"
+    RETRY_STATUSES = (429, 500, 503, 504)
+
+    def __init__(self, *, api_key: str, models: Sequence[str], timeout_s: float, max_tool_rounds: int,
+                 attempts: int = 2, backoff_s: float = 2.0, log_writer: Optional[Callable] = None,
+                 post: Callable = requests.post, sleep: Callable = time.sleep):
+        self.api_key = api_key
+        self.models = [m for m in models if m]
+        self.model = self.models[0] if self.models else ""
+        self.timeout_s = timeout_s
+        self.max_tool_rounds = max_tool_rounds
+        self.attempts = max(1, attempts)
+        self.backoff_s = backoff_s
+        self.log_writer = log_writer
+        self._post = post
+        self._sleep = sleep
+
+    def _once(self, model: str, body: dict, purpose: str, tenant_id) -> dict:
+        from app.core.gemini_model import GEMINI_API_BASE, gemini_headers
+
+        start = time.monotonic()
+        error, preview, usage = None, None, {}
+        try:
+            response = self._post(f"{GEMINI_API_BASE}/{model}:generateContent", headers=gemini_headers(self.api_key),
+                                  json=body, timeout=self.timeout_s)
+            if response.status_code != 200:
+                error = f"Gemini {model} answered HTTP {response.status_code}: {str(response.text)[:200]}"
+                raise _Retryable(error) if response.status_code in self.RETRY_STATUSES else BrainUnavailable(error)
+            data = response.json()
+            usage = data.get("usageMetadata") or {}
+            candidate = (data.get("candidates") or [{}])[0]
+            preview = "".join(p.get("text", "") for p in (candidate.get("content") or {}).get("parts") or [])
+            return candidate
+        except requests.RequestException as exc:  # no URL in the message: it is safe, the key is in a header
+            error = f"Gemini {model} unreachable: {type(exc).__name__}"
+            raise _Retryable(error) from exc
+        finally:
+            log_llm_call(tenant_id=tenant_id, prompt_type=f"flash_{purpose}", model=model,
+                         input_tokens=usage.get("promptTokenCount"), output_tokens=usage.get("candidatesTokenCount"),
+                         latency_ms=int((time.monotonic() - start) * 1000), preview=preview,
+                         success=error is None, error=error, writer=self.log_writer)
+
+    def _generate(self, body: dict, purpose: str, tenant_id) -> dict:
+        """The first model that answers, each tried `attempts` times with backoff on a busy or slow answer."""
+        if not self.models:
+            raise BrainUnavailable("No Gemini model is configured (GEMINI_MODEL)")
+        reasons = []
+        for model in self.models:
+            for attempt in range(self.attempts):
+                try:
+                    candidate = self._once(model, body, purpose, tenant_id)
+                    self.model = model
+                    return candidate
+                except _Retryable as exc:
+                    reasons.append(str(exc))
+                    if attempt + 1 < self.attempts:
+                        self._sleep(self.backoff_s * (attempt + 1))
+        raise BrainUnavailable("Gemini did not answer: " + "; ".join(reasons))
+
+    @staticmethod
+    def _text(candidate: dict) -> str:
+        return "".join(p.get("text", "") for p in (candidate.get("content") or {}).get("parts") or []
+                       if not p.get("thought")).strip()
+
+    def extract_json(self, *, purpose: str, system: str, user: str, schema: dict, tenant_id) -> dict:
+        body = {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": redact_text(user)}]}],
+                "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                     "responseJsonSchema": schema}}
+        candidate = self._generate(body, purpose, tenant_id)
+        if candidate.get("finishReason") not in (None, "STOP"):
+            raise BrainUnavailable(f"Gemini stopped with {candidate.get('finishReason')}")
+        try:
+            data = json.loads(self._text(candidate))
+        except ValueError as exc:
+            raise BrainUnavailable(f"Gemini returned invalid JSON: {exc}") from exc
+        return _check_required(data, schema, "Gemini")
+
+    def run_tools(self, *, system: str, history: Sequence[dict], user_message: str, tools: Sequence,
+                  execute: Callable[[str, dict], dict], tenant_id, purpose: str = "agent") -> ToolLoopResult:
+        """LargeBrain.run_tools on Gemini: the model's own content (thought signatures included) is sent back
+        within the turn; a safety stop or max tokens returns refused=True so the caller falls back to rules."""
+        declarations = [{"name": t.name, "description": t.description, "parametersJsonSchema": t.input_schema}
+                        for t in tools]
+        schemas = {t.name: t.input_schema for t in tools}
+        contents: List[dict] = [{"role": "model" if turn["role"] == "assistant" else "user",
+                                 "parts": [{"text": redact_text(turn["content"])}]}
+                                for turn in history if turn.get("content") and turn.get("role") in ("user", "assistant")]
+        contents.append({"role": "user", "parts": [{"text": redact_text(user_message)}]})
+        result = ToolLoopResult()
+        while True:
+            last_round = result.rounds >= self.max_tool_rounds
+            body: Dict[str, Any] = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
+                                    "generationConfig": {"temperature": 0}}
+            if declarations:
+                body["tools"] = [{"functionDeclarations": declarations}]
+                body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE" if last_round else "AUTO"}}
+            candidate = self._generate(body, purpose, tenant_id)
+            reason = candidate.get("finishReason")
+            result.stop_reason = reason
+            parts = (candidate.get("content") or {}).get("parts") or []
+            calls = [p["functionCall"] for p in parts if p.get("functionCall")]
+            if reason not in (None, "STOP") and not calls:
+                result.refused = True
+                return result
+            if not calls:
+                result.text = self._text(candidate)
+                return result
+            if last_round:
+                result.refused = True
+                return result
+            result.rounds += 1
+            contents.append({"role": "model", "parts": parts})
+            contents.append({"role": "user", "parts": [self._run_one(call, schemas, execute, result) for call in calls]})
+
+    @staticmethod
+    def _run_one(call: dict, schemas: dict, execute: Callable, result: ToolLoopResult) -> dict:
+        name, args = call.get("name"), call.get("args")
+        if args is None:
+            args = {}
+        try:
+            if name not in schemas:
+                raise ValueError(f"unknown tool {name}")
+            if not isinstance(args, dict):
+                raise ValueError("tool input is not a JSON object")
+            jsonschema.validate(args, schemas[name])
+        except (ValueError, jsonschema.ValidationError) as exc:
+            message = getattr(exc, "message", None) or str(exc)
+            result.trace.append({"name": name, "args": args, "error": message})
+            return {"functionResponse": {"name": name or "unknown", "response": {"error": f"Invalid input: {message}"}}}
+        outcome = execute(name, args)
+        if not isinstance(outcome, dict):
+            raise TypeError(f"tool {name} returned {type(outcome).__name__}, not a dict")
+        result.trace.append({"name": name, "args": args, **({"error": outcome["error"]} if "error" in outcome
+                                                            else {"result": outcome})})
+        return {"functionResponse": {"name": name, "response": json.loads(json.dumps(redact_payload(outcome),
+                                                                                     default=str))}}
+
+
+class _Retryable(BrainUnavailable):
+    """Busy (429/5xx) or slow: worth another try, or the fallback model."""
+
+
 def _text_of(response) -> str:
     return "".join(getattr(block, "text", "") for block in (getattr(response, "content", None) or [])
                    if getattr(block, "type", None) == "text").strip()
@@ -296,7 +446,7 @@ class Brains:
     def offline_note(self) -> Optional[str]:
         parts = []
         if self.large is None:
-            parts.append(f"my planning brain (Claude) is offline because {self.large_offline_reason or 'it is not configured'}")
+            parts.append(f"my planning brain is offline because {self.large_offline_reason or 'it is not configured'}")
         if self.small is None:
             parts.append(f"my parsing model is offline because {self.small_offline_reason or 'it is not configured'}")
         if not parts:
@@ -329,8 +479,10 @@ def get_brains() -> Brains:
         reason = "FLASH_AGENT_ENABLED is false"
         return Brains(small_offline_reason=reason, large_offline_reason=reason)
     large, large_reason = None, None
+    gemini = _gemini_brain()  # any provider (#689): Gemini plans and parses when Claude is not configured
     if not settings.ANTHROPIC_API_KEY:
-        large_reason = "ANTHROPIC_API_KEY is not set"
+        large = gemini
+        large_reason = None if gemini else "neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is set"
     elif not settings.FLASH_LARGE_LLM_MODEL:
         large_reason = "FLASH_LARGE_LLM_MODEL is not set"
     else:
@@ -340,7 +492,9 @@ def get_brains() -> Brains:
                            max_tool_rounds=settings.FLASH_LARGE_LLM_MAX_TOOL_ROUNDS,
                            fallbacks=settings.FLASH_LARGE_LLM_FALLBACKS_ENABLED)
     small, small_reason = None, None
-    if not settings.FLASH_SMALL_LLM_BASE_URL:
+    if not settings.FLASH_SMALL_LLM_BASE_URL and gemini:
+        small = gemini
+    elif not settings.FLASH_SMALL_LLM_BASE_URL:
         small_reason = "FLASH_SMALL_LLM_BASE_URL is not set"
     elif not settings.FLASH_SMALL_LLM_MODEL:
         small_reason = "FLASH_SMALL_LLM_MODEL is not set"
@@ -348,6 +502,21 @@ def get_brains() -> Brains:
         small = SmallBrain(base_url=settings.FLASH_SMALL_LLM_BASE_URL, model=settings.FLASH_SMALL_LLM_MODEL,
                            timeout_s=settings.FLASH_SMALL_LLM_TIMEOUT_S)
     return Brains(small=small, large=large, small_offline_reason=small_reason, large_offline_reason=large_reason)
+
+
+def _gemini_brain() -> Optional["GeminiBrain"]:
+    import os
+
+    from app.core.gemini_model import gemini_model
+
+    if not gemini_configured():
+        return None
+    fallback = (os.getenv("GEMINI_FALLBACK_MODEL") or "gemini-flash-lite-latest").strip()
+    models = [gemini_model()] + ([fallback] if fallback and fallback != gemini_model() else [])
+    return GeminiBrain(api_key=os.getenv("GEMINI_API_KEY", "").strip(), models=models,
+                       timeout_s=float(os.getenv("FLASH_GEMINI_TIMEOUT_S", "45")),
+                       max_tool_rounds=settings.FLASH_LARGE_LLM_MAX_TOOL_ROUNDS,
+                       attempts=int(os.getenv("FLASH_GEMINI_ATTEMPTS", "2")))
 
 
 TEXT_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"],
@@ -360,7 +529,7 @@ def claude_text(*, purpose: str, prompt: str, tenant_id) -> str:
     Claude is configured or it gives no usable answer; input is redacted like every LargeBrain call."""
     large = get_brains().large
     if large is None:
-        raise BrainUnavailable("No Claude model is configured (ANTHROPIC_API_KEY / FLASH_LARGE_LLM_MODEL)")
+        raise BrainUnavailable("No AI model is configured (ANTHROPIC_API_KEY or GEMINI_API_KEY)")
     data = large.extract_json(purpose=purpose, system="Answer the request. Put your whole answer in the text field.",
                               user=prompt, schema=TEXT_SCHEMA, tenant_id=tenant_id)
     return data["text"].strip()

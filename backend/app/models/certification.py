@@ -27,6 +27,9 @@ class Certification(Base):
     cert_name = Column(String(512), nullable=False)  # e.g., "Guidewire Core Certification"
     cert_code = Column(String(512), unique=True, nullable=False)  # e.g., "GW-CORE"
     description = Column(String(512), nullable=True)
+    issuer = Column(String(255), nullable=True)  # "Guidewire", "AWS"
+    # other ways people write it, comma-separated ("GW ACE PolicyCenter"): found by the type-ahead, never stored (#667)
+    aliases = Column(String(1024), nullable=True)
     level = Column(Enum(*CERTIFICATION_LEVELS, name="cert_level", native_enum=False), default="Foundation")
 
     # Validity period (in months)
