@@ -138,7 +138,8 @@ engine = create_engine(
     connect_args={
         "application_name": "wros_test_suite",
         # Naive timestamps vs datetime.utcnow(): run the session in UTC (as app.core.database does)
-        "options": "-c timezone=UTC",
+        # Same search_path as app.core.database (app_schema first): raw SQL names tables unqualified.
+        "options": "-c timezone=UTC -c search_path=app_schema,public",
     }
 )
 
@@ -197,6 +198,12 @@ def setup_database():
             logger.error(f"Error: {str(e2)}", exc_info=True)
             print(f"✗ FATAL: Cannot create schema: {e2}")
             raise
+
+    # Step 4b: Run the app's startup seeding once, before any test writes. It commits on its own
+    # connection (outside each test's rollback); if it first ran mid-test, it collided with the
+    # test's uncommitted rows and committed seed data for the wrong tenant that every later test saw.
+    from app.core.db_contract import initialize_database
+    initialize_database()
 
     # Step 5: Verify tables were created
     inspector = inspect(engine)
