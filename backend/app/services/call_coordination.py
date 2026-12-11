@@ -85,6 +85,11 @@ def offer_times(db: Session, candidate: Candidate, recruiter: Users, draft: Repl
     from app.services.reply_draft_service import _paragraphs_html
 
     now = now or datetime.utcnow()
+    from app.services.candidate_location import ready_for_times
+
+    if not ready_for_times(db, candidate):  # #734: no times in a guessed zone; Thunder has asked where they are
+        logger.info(f"[CallCoordination] {candidate.candidateID}: location unknown, times not offered yet")
+        return []
     interview = call_to_move(db, candidate.candidateID, now) if moving else None
     try:
         slots = free_slots(db, call_people(db, interview, recruiter), candidate, now=now, count=OFFER_COUNT,

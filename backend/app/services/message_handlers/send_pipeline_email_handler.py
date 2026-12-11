@@ -117,6 +117,25 @@ def _wait_for_meeting(db: Session, row: PipelineEmail, message: Any) -> None:
                                retry_at=datetime.utcnow() + timedelta(minutes=2))
 
 
+def _wait_for_location(db: Session, row: PipelineEmail, candidate: Candidate) -> None:
+    """An email that quotes a time waits until we know where they are (#734): Thunder works it out (profile, LinkedIn,
+    then asks them) and the email goes in their own time once it is known. Checked again every 30 minutes."""
+    from datetime import timedelta
+
+    from app.services import candidate_location
+    from app.services.delivery_errors import DeliveryDeferred
+    from app.services.thunder_mail import candidate_notices
+
+    quotes_time = row.kind in candidate_location.TIME_KINDS or row.kind in (
+        candidate_notices.INTERVIEW_CANCELLED, candidate_notices.INTERVIEW_NO_SHOW,
+        candidate_notices.INTERVIEW_NO_SHOW_FOLLOWUP)
+    if not quotes_time or candidate_location.ready_for_times(db, candidate):
+        return
+    db.rollback()  # release the row lock while waiting
+    raise DeliveryDeferred("waiting for the candidate's location, so the time goes in their own time zone",
+                           retry_at=datetime.utcnow() + timedelta(minutes=30))
+
+
 def _record_invitation(db: Session, row: PipelineEmail, candidate: Candidate, *, sent: bool, why: str = "") -> None:
     """The candidate's history says when an interview invitation actually went, or why it did not (#669: a resend
     and a new booking looked unsent because nothing on the timeline said either way)."""
@@ -160,6 +179,8 @@ class SendPipelineEmailHandler:
 
         if row.graph_id is None and row.kind == "INTERVIEW_INVITE":
             _wait_for_meeting(db, row, message)
+        if row.graph_id is None:
+            _wait_for_location(db, row, candidate)
         mailbox = mailbox or GraphMailbox(settings.THUNDER_MAILBOX)
         if row.graph_id is None:
             tenant = db.query(Tenant).filter(Tenant.id == candidate.tenant_id).first()

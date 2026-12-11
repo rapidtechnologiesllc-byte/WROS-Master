@@ -25,6 +25,7 @@ TEMPLATE_KEYS = ("GREETING_WHATSAPP", "GREETING_EMAIL", "EMPLOYEE_WELCOME_EMAIL"
                  "CANDIDATE_INTERVIEW_CANCELLED", "CANDIDATE_OFFER_CANCELLED",
                  "CANDIDATE_INTERVIEW_NO_SHOW", "CANDIDATE_NO_SHOW_FOLLOWUP",
                  "CANDIDATE_ID_DOCUMENTS",  # Aadhaar and PAN before an L1 (#709)
+                 "CANDIDATE_LOCATION_QUESTION",  # where they are, before a time is quoted (#734)
                  # occasion emails (app.services.occasion_email_service)
                  "OCCASION_CANDIDATE_BIRTHDAY", "OCCASION_EMPLOYEE_BIRTHDAY", "OCCASION_WORK_ANNIVERSARY",
                  "OCCASION_MARRIAGE_ANNIVERSARY", "OCCASION_PROJECT_MILESTONE", "OCCASION_APPRECIATION")

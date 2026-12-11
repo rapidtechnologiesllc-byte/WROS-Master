@@ -123,6 +123,9 @@ class Candidate(Base):
     # per-candidate values would come from whichever intake flow
     # eventually captures location -- not resolved here.
     timezone = Column(String(64), nullable=False, server_default="Asia/Kolkata", default="Asia/Kolkata")
+    # #734: how the zone is known (location / linkedin / phone / candidate / person); NULL = not known, the zone above
+    # is only the column default and is never quoted to the candidate or read as "in India"
+    timezone_source = Column(String(16), nullable=True)
     # ISO 3166-1 alpha-2 country the candidate works from: decides which employment types are
     # accepted (app.services.employment_type_policy). NULL = unknown: may interview, never
     # submitted to a client.
@@ -378,11 +381,9 @@ def _sync_experience_months(mapper, connection, candidate):
 # The timezone follows the location (app.services.candidate_timezone) unless it was set in the
 # same change; a location that names no timezone keeps the current one
 def _timezone_from_location(candidate):
-    from app.services.candidate_timezone import timezone_for_location
+    from app.services.candidate_timezone import apply
 
-    zone = timezone_for_location(candidate.candidateCurrentLocation)
-    if zone:
-        candidate.timezone = zone
+    apply(candidate)  # the location, else a phone from a one-zone country; the source is recorded (#734)
 
 
 def _timezone_on_insert(mapper, connection, candidate):
@@ -393,7 +394,8 @@ def _timezone_on_update(mapper, connection, candidate):
     from sqlalchemy import inspect as sa_inspect
 
     attrs = sa_inspect(candidate).attrs
-    if attrs.candidateCurrentLocation.history.has_changes() and not attrs.timezone.history.has_changes():
+    if (attrs.candidateCurrentLocation.history.has_changes() or attrs.candidateMobile.history.has_changes()) \
+            and not attrs.timezone.history.has_changes():
         _timezone_from_location(candidate)
 
 

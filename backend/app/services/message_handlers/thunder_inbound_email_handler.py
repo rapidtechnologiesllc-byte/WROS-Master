@@ -157,6 +157,15 @@ class ThunderInboundEmailHandler:
             db.rollback()
             logger.warning(f"[ThunderInbound] timeline log failed for {row_id} (reply was processed): {exc}")
         if result.intent not in ("AUTO", "UNSUBSCRIBE", "HOSTILE"):
+            try:  # #734: a reply that says where they are settles their time zone; held invites then go
+                from app.services.candidate_location import from_reply
+
+                from_reply(db, candidate, words)
+            except Exception as exc:
+                db.rollback()
+                logger.error(f"[ThunderInbound] {row.candidate_id}: location not read from the reply: {exc}",
+                             exc_info=True)
+        if result.intent not in ("AUTO", "UNSUBSCRIBE", "HOSTILE"):
             # what the reply says they want feeds the candidate's Intelligence tab (never raises)
             from app.core.tenant_context import conversation_tenant_key
             from app.services.desire_signal_service import record_reply_signals

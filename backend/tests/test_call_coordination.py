@@ -22,7 +22,7 @@ def _offered():
 
 def _person(db, w):
     candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
-    candidate.timezone = "America/New_York"
+    candidate.timezone, candidate.timezone_source = "America/New_York", "candidate"  # where they are is known
     db.commit()
     return candidate, task, draft
 
@@ -54,6 +54,20 @@ def test_an_external_candidate_is_offered_calendar_times_never_invented(db, w, q
     assert open_task.status == "NEW" and open_task.title == "Confirm a call time with Ria Das"
     assert "Monday 16 December 2030, 9:30 AM" in open_task.description
     assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 0
+
+
+def test_no_times_are_offered_until_we_know_where_they_are(db, w, queued, monkeypatch):
+    """#734: a time in a guessed zone is wrong; Thunder asks where they are first, then offers times."""
+    from app.services import candidate_location
+
+    monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: SLOTS)
+    asked = []
+    monkeypatch.setattr(candidate_location, "locate", lambda db_, c, **k: asked.append(c.candidateID) or "asked")
+    candidate, task, draft = _person(db, w)
+    candidate.timezone, candidate.timezone_source = "Asia/Kolkata", None  # only the column default
+    db.commit()
+    assert calls.offer_times(db, candidate, w.org_user, draft, moving=False) == []
+    assert asked == [candidate.candidateID] and draft.offered_slots is None
 
 
 def _call(db, w, candidate, start):
