@@ -272,3 +272,25 @@ def test_my_referrals_returns_the_fields_the_screen_shows(client, db, world):
     assert row["referral_status"] == "PENDING"
     assert row["referral_bonus_amount"] > 0
     assert body["total_potential_bonus"] >= row["referral_bonus_amount"]
+
+
+# --- who added the candidate (#721) -----------------------------------------------------
+
+def test_the_person_who_adds_a_candidate_is_kept_on_the_record_and_history(client, db, world):
+    from app.models.candidate_history import CandidateHistory
+
+    with patch("app.services.message_queue_service.MessageQueueService.enqueue",
+               return_value={"task_id": "t", "message_id": "m"}) as enqueue, \
+            patch("app.models.channel_queue.ChannelQueueItem"), \
+            patch("app.core.database.SessionLocal"):
+        client.post("/api/v1/candidates/create", headers=_headers(world.user),
+                    json=_form(candidate_source="LinkedIn"))
+    payload = enqueue.call_args.kwargs["data"]
+    assert payload["created_by_name"] == world.user.UserName
+
+    candidate = _create_through_handler(db, _form(candidate_source="LinkedIn", created_by_user_id=world.user.UserID,
+                                                  created_by_name=world.user.UserName))
+    assert candidate.created_by_name == world.user.UserName
+    added = db.query(CandidateHistory).filter(CandidateHistory.candidateID == candidate.candidateID,
+                                              CandidateHistory.event_type == "Candidate Added").one()
+    assert added.performed_by_name == world.user.UserName

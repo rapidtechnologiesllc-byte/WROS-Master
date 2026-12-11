@@ -11,6 +11,7 @@ Example: DATABASE_URL=postgresql://postgres:password@localhost:5432/wros_dev
 import os
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.pool import NullPool
 from app.core.database_safety import validate_database_url, ProductionDatabaseError
 
 # Environment loading (.env, .env.local, and a test run's TEST_DATABASE_URL) lives in ONE
@@ -90,31 +91,50 @@ _engine_kwargs = {
 # Create SQLAlchemy engine
 engine = create_engine(DATABASE_URL, **_engine_kwargs)
 
-# Configure schema, isolation level, and timeouts
-# app_schema (app_user has privileges there), UTC, isolation level and statement timeout
+def _session_settings(dbapi_conn, timeouts: bool) -> None:
+    """Schema, UTC, isolation level and (for the app's engine) timeouts for one new connection.
+
+    #721: these were run inside the driver's implicit transaction, which the pool rolls back, so every one was undone
+    (production sessions showed search_path "$user", public and no timeouts). They are made in autocommit, as
+    SQLAlchemy documents for search_path, so they last for the connection's life.
+    - search_path: app_schema first, where every table is (raw SQL without a schema otherwise reads stale copies in
+      public).
+    - UTC: every timestamp column is naive and compared with datetime.utcnow(); now() and server defaults follow the
+      session time zone.
+    - READ COMMITTED for every transaction on the connection.
+    - statement_timeout 30 s (no runaway query) and lock_timeout 5 s (fail fast on a held lock)."""
+    was_autocommit = dbapi_conn.autocommit
+    dbapi_conn.autocommit = True
+    cursor = dbapi_conn.cursor()
+    try:
+        cursor.execute("SET search_path TO app_schema, public")
+        cursor.execute("SET TIME ZONE 'UTC'")
+        cursor.execute("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        if timeouts:
+            cursor.execute("SET statement_timeout = '30s'")
+            cursor.execute("SET lock_timeout = '5s'")
+    finally:
+        cursor.close()
+        dbapi_conn.autocommit = was_autocommit
+
+
 @event.listens_for(engine, "connect")
 def receive_connect(dbapi_conn, connection_record):
-    cursor = dbapi_conn.cursor()
+    _session_settings(dbapi_conn, timeouts=True)
 
-    # Set schema search path - app_schema FIRST since all tables are there
-    cursor.execute("SET search_path TO app_schema, public")
 
-    # Every timestamp column is naive and the code compares against datetime.utcnow();
-    # now() / server defaults follow the session time zone, so pin it to UTC. Without
-    # this a non-UTC server (e.g. America/New_York) shifts every time window by its offset.
-    cursor.execute("SET TIME ZONE 'UTC'")
+# #721: the startup contract (db_contract.initialize_database) creates tables, alters columns and backfills data, which
+# can take longer than a request may. It has its own unpooled engine without the request timeouts (its ALTERs set their
+# own lock_timeout), so those limits never leak into the pool the requests use.
+startup_engine = create_engine(DATABASE_URL, poolclass=NullPool, pool_pre_ping=True)
 
-    # Transaction isolation: READ COMMITTED (default PostgreSQL level)
-    # Prevents dirty reads and lost updates while allowing more concurrency than SERIALIZABLE
-    cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
 
-    # Statement timeout: 30 seconds (prevent runaway queries)
-    cursor.execute("SET statement_timeout = '30s'")
+@event.listens_for(startup_engine, "connect")
+def receive_startup_connect(dbapi_conn, connection_record):
+    _session_settings(dbapi_conn, timeouts=False)
 
-    # Lock timeout: 5 seconds (fail fast if can't acquire lock)
-    cursor.execute("SET lock_timeout = '5s'")
 
-    cursor.close()
+StartupSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=startup_engine)
 
 # SessionLocal class
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
