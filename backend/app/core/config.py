@@ -511,6 +511,8 @@ class Settings:
         "notification_release,certification_expiry,reconciliation_scan,sub_vendor_new_roles,interview_transcripts,flash_auto_missions,welcome_followup,m365_license_check,occasion_emails,interview_feedback,resume_refresh,submitted_candidates_backfill,client_contact_hold_sweep,reported_issue_retest_close,interview_consistency"
     )
     SCHEDULED_JOBS_ENABLED: str = os.getenv("SCHEDULED_JOBS_ENABLED", "")
+    # #726: a first email waits this long for the AI to write it from Thunder's research before the template goes
+    THUNDER_FIRST_EMAIL_AI_WAIT_HOURS: int = int(os.getenv("THUNDER_FIRST_EMAIL_AI_WAIT_HOURS", "24"))
     SCHEDULED_JOB_LEASE_GRACE_SECONDS: int = int(os.getenv("SCHEDULED_JOB_LEASE_GRACE_SECONDS", "120"))
 
     @classmethod
