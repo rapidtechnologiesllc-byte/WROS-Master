@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText, X, Loader, AlertCircle, CheckCircle } from "lucide-react";
 import { hasPermission } from "../../utils/permissionsRoleTemplate";
 import ZonePreview from "../../components/ZonePreview";
+import EditInviteModal from "../../components/interviews/EditInviteModal";
 import {
   createCandidateHistoryEvent,
   HISTORY_EVENT_TYPES,
@@ -125,6 +126,12 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState("");
 
+  const [editInviteFor, setEditInviteFor] = useState(null);
+  const refreshPanelMembers = async (panelId) => {
+    const res = await getPanelMembers(panelId);
+    const members = Array.isArray(res) ? res : res?.members || res?.panel_members || [];
+    setPanelMembersMap((prev) => ({ ...prev, [panelId]: members }));
+  };
   const [showRescheduleModal, setShowRescheduleModal] = useState(false);
   const [selectedInterviewIdForEdit, setSelectedInterviewIdForEdit] = useState(null);
   const [rescheduleForm, setRescheduleForm] = useState({
@@ -840,6 +847,7 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
                           onViewDetails={() => openDetailsModal(interviewId)}
                           onReschedule={canEditInterviews ? () => openRescheduleModal(interview) : undefined}
                           onCancel={canEditInterviews ? () => openCancelModal(interview) : undefined}
+                          onEditInvite={canEditInterviews ? () => setEditInviteFor(interview) : undefined}
                         />
                       );
                     })}
@@ -910,6 +918,14 @@ export default function InterviewsTab({ candidateId, onScheduleInterview }) {
         />
       )}
 
+      {editInviteFor && (
+        <EditInviteModal
+          interview={editInviteFor}
+          members={panelMembersMap[editInviteFor.panel_id] || []}
+          onClose={() => setEditInviteFor(null)}
+          onChanged={() => refreshPanelMembers(editInviteFor.panel_id)}
+        />
+      )}
       {showRescheduleModal && (
         <RescheduleModal
           interview={selectedInterview}
@@ -1043,6 +1059,7 @@ function InterviewRoundCard({
   onViewDetails,
   onReschedule,
   onCancel,
+  onEditInvite,
 }) {
   const interviewId = getInterviewId(interview);
   const roundName = interview?.panel_round_name || interview?.round_name || "Interview Round";
@@ -1190,6 +1207,11 @@ function InterviewRoundCard({
           {onReschedule && isUpcoming && !cancelled && (
             <button type="button" onClick={onResend} disabled={resend.busy} title="Send the calendar invite and the candidate's invitation again" className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60">
               {resend.busy ? "Sending..." : "Resend invite"}
+            </button>
+          )}
+          {onEditInvite && isUpcoming && !cancelled && (
+            <button type="button" onClick={onEditInvite} title="Add or remove people on this interview's invitation" className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100">
+              Edit invite
             </button>
           )}
           {meetingLink && !cancelled ? (
