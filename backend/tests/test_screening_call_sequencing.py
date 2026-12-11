@@ -45,11 +45,20 @@ def _candidate(db, **pipeline):
     return candidate
 
 
-def _round(db, candidate, name, level):
+def _round(db, candidate, name, level, booked=False):
     panel = InterviewPanel(candidate_id=candidate.candidateID, round_name=name)
     db.add(panel)
     db.flush()
     ensure_verdict_row(db, panel, level)
+    if booked:  # a pending round is one with an interview on it (#699: an empty round is a leftover)
+        from datetime import datetime, timedelta
+
+        from app.models.user import Interview
+
+        start = datetime.utcnow() + timedelta(days=1)
+        db.add(Interview(panel_id=panel.id, candidate_id=candidate.candidateID, start_time=start,
+                         end_time=start + timedelta(hours=1), status="Scheduled"))
+        db.flush()
     return panel
 
 
@@ -64,14 +73,14 @@ def test_a_pending_screening_call_does_not_block_l1_once_the_pipeline_has_them_s
 def test_a_pending_screening_call_still_blocks_while_screening_is_open(db):
     for pipeline in ({"screen_decision": None}, {"screen_decision": "FAIL"}, {}):
         candidate = _candidate(db, **pipeline)
-        _round(db, candidate, "Screening call", "SCREEN")
+        _round(db, candidate, "Screening call", "SCREEN", booked=True)
         with pytest.raises(PriorRoundNotPassed, match="Screening call"):
             enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")
 
 
 def test_any_other_pending_round_still_blocks_the_next(db):
     candidate = _candidate(db, screen_decision="PASS")
-    _round(db, candidate, "L1 Technical", "L1")
+    _round(db, candidate, "L1 Technical", "L1", booked=True)
     with pytest.raises(PriorRoundNotPassed, match="L1 Technical"):
         enforce_interview_sequencing_gate(db, candidate.candidateID, level="OTHER")
 
@@ -136,4 +145,26 @@ def test_a_cancelled_round_does_not_block_the_next_booking(db):
                      end_time=start + timedelta(hours=1), status="Scheduled"))
     db.flush()
     with pytest.raises(PriorRoundNotPassed):  # a round that is on still has to pass first
+        enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")
+
+
+def test_a_round_with_no_interview_left_does_not_block_the_next_booking(db):
+    """#699 (CEO 2026-12-10): Parbeen's screening interview was deleted, leaving an empty round, and his L1 was refused
+    as 'Screening has not been recorded as passed'. A round that never held an interview is not in the way; one that
+    holds a live interview, or was recorded as passed, still counts."""
+    from datetime import datetime, timedelta
+
+    from app.models.user import Interview
+
+    candidate = _candidate(db)
+    _round(db, candidate, "Screening", "SCREEN")  # its interview was deleted
+    enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")
+
+    live = _round(db, candidate, "Screening", "SCREEN")
+    start = datetime.utcnow() + timedelta(days=1)
+    db.add(Interview(panel_id=live.id, candidate_id=candidate.candidateID, start_time=start,
+                     end_time=start + timedelta(hours=1), status="Scheduled"))
+    db.flush()
+    _round(db, candidate, "L1 Interview", "L1")  # a failed booking left an empty round after the live one
+    with pytest.raises(PriorRoundNotPassed):  # the live screening still has to pass first
         enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")

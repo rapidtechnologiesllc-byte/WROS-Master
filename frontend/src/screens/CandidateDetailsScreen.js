@@ -312,6 +312,8 @@ export default function CandidateDetailsScreen({
   const [scheduleType, setScheduleType] = useState("");
   const [scheduleForm, setScheduleForm] = useState(initialScheduleForm);
   const [scheduleErrors, setScheduleErrors] = useState({});
+  // why the last booking was refused, shown inside the form next to its button (#699)
+  const [scheduleSubmitError, setScheduleSubmitError] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -665,6 +667,7 @@ export default function CandidateDetailsScreen({
     } finally {
       setLoadingCandidateJobs(false);
     }
+    setScheduleSubmitError("");
     setShowScheduleModal(true);
   };
 
@@ -684,6 +687,7 @@ export default function CandidateDetailsScreen({
     setShowScheduleModal(false);
     setScheduleType("");
     setScheduleErrors({});
+    setScheduleSubmitError("");
     setPanelSearch("");
     setShowPanelMemberDropdown(false);
     setCandidateJobs([]);
@@ -931,6 +935,7 @@ ${jobDescription}
     const type = scheduleType;
     try {
       setScheduling(true);
+      setScheduleSubmitError("");
       const candidateId =
         candidate?.candidate_id || candidate?.id || candidate?._id || null;
       if (selectedJobId) {
@@ -971,8 +976,9 @@ ${jobDescription}
     } catch (err) {
       console.error("[Schedule] not booked", err);
       setScheduling(false);
-      showNotice(`${what} not booked: ${err?.message || "the server did not answer"}. Nothing was sent; try again.`,
-        "error", 8000);
+      const reason = `${what} not booked: ${err?.message || "the server did not answer"}. Nothing was sent.`;
+      setScheduleSubmitError(reason);
+      showNotice(`${reason} Try again.`, "error", 8000);
       return;
     }
 
@@ -2208,6 +2214,11 @@ ${jobDescription}
               </div>
             </div>
 
+            {scheduleSubmitError ? (
+              <div role="alert" className="border-t border-red-200 bg-red-50 px-8 py-3 text-sm text-red-700">
+                {scheduleSubmitError}
+              </div>
+            ) : null}
             <div className="border-t bg-white px-8 py-5 flex items-center justify-end gap-3">
               <Button
                 variant="ghost"
