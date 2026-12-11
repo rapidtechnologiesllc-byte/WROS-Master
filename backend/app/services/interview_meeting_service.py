@@ -24,7 +24,7 @@ import requests
 from sqlalchemy.orm import Session
 
 from app.models.candidate import Candidate
-from app.models.user import Interview, PanelMember, Users
+from app.models.user import Interview, InterviewPanel, PanelMember, Users
 
 logger = logging.getLogger(__name__)
 
@@ -180,15 +180,17 @@ def _hold_client_interviewers(db: Session, interview: Interview, held: List[str]
 
 
 def queue_meeting_change(interview: Interview, tenant_id: Optional[int], action: str,
-                         decision_id: Optional[str] = None) -> bool:
-    """A rescheduled ("move") or cancelled ("cancel") interview's Teams event follows it; "attendees" adds the client
-    interviewers an approval released (queued, never in the request)."""
+                         decision_id: Optional[str] = None, change: Optional[str] = None) -> bool:
+    """A rescheduled ("move") or cancelled ("cancel") interview's Teams event follows it; "attendees" brings the
+    invitation's people in line with the round's interviewers: the client interviewers an approval released, or an
+    interviewer added or removed on the round (change names that edit, so each one is sent; #704). Queued, never in
+    the request."""
     if not interview.outlook_event_id or action not in ("move", "cancel", "attendees", "details"):
         return False
     from app.services.outbound_transport import DECISION_KEY
     from app.services.thunder_mail.cadence_service import enqueue_once
 
-    stamp = {"move": f"{interview.start_time:%Y%m%dT%H%M}", "cancel": "x", "attendees": decision_id or "x",
+    stamp = {"move": f"{interview.start_time:%Y%m%dT%H%M}", "cancel": "x", "attendees": decision_id or change or "x",
              "details": f"{datetime.utcnow():%Y%m%dT%H%M%S}"}[action]
     data = {"interview_id": interview.id, "action": action}
     if decision_id:
@@ -226,7 +228,7 @@ def change_meeting(db: Session, interview_id: int, action: str, *, http=requests
                                                           "body": {"contentType": "HTML", "content":
                                                                    interview_wording.calendar_body(db, interview, candidate)}})
             elif action == "attendees":
-                invited, _held, _why = attendees(db, interview)
+                invited, held, _why = attendees(db, interview)
                 response = outbound_transport.graph("PATCH", url, token=token, http=http, timeout=GRAPH_TIMEOUT_SECONDS,
                                                     json={"attendees": [{"emailAddress": {"address": a}, "type": "required"}
                                                                         for a in invited]})
@@ -242,11 +244,28 @@ def change_meeting(db: Session, interview_id: int, action: str, *, http=requests
         return "not ours"
     if response.status_code >= 300:
         raise MeetingNotCreated(f"Graph refused to {action} the meeting: {response.status_code}")
-    _history(db, interview, {"cancel": "Teams meeting cancelled.", "attendees": "Approved client interviewers invited.",
+    if action == "attendees" and not outbound_transport.current().get("decision_id"):
+        _hold_client_interviewers(db, interview, held)  # a client interviewer added on the round waits for approval
+    _history(db, interview, {"cancel": "Teams meeting cancelled.",
+                             "attendees": "Teams invitation updated: the round's interviewers are invited, and anyone "
+                                          "taken off the round was sent a cancellation.",
                              "move": "Teams meeting moved to the new time.",
                              "details": "Teams meeting title and text updated."}[action])
     db.commit()
     return action
+
+
+def queue_attendee_update(db: Session, panel_id: int, change: str) -> int:
+    """The round's interviewers changed (#704): each upcoming interview of the round that has a Teams meeting gets its
+    invitation updated. Exchange invites whoever was added and sends a cancellation to whoever was removed. Returns how
+    many meetings were queued."""
+    candidate_tenant = (db.query(Candidate.tenant_id).join(InterviewPanel, InterviewPanel.candidate_id == Candidate.candidateID)
+                        .filter(InterviewPanel.id == panel_id).scalar())
+    upcoming = db.query(Interview).filter(Interview.panel_id == panel_id, Interview.status == "Scheduled",
+                                          Interview.start_time > datetime.utcnow(),
+                                          Interview.outlook_event_id.isnot(None)).all()
+    return sum(1 for interview in upcoming
+               if queue_meeting_change(interview, candidate_tenant, "attendees", change=change))
 
 
 class InterviewMeetingHandler:

@@ -41,7 +41,7 @@ const useActionFeedback = () => {
 };
 
 
-export default function ProfileTabEditable({ candidateId, candidate = {}, onRefresh }) {
+export default function ProfileTabEditable({ candidateId, candidate = {}, onRefresh, onReload }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -611,8 +611,8 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
                   await uploadResume({ candidateId, file: resumeFile });
                   setActionSuccess("Resume uploaded successfully");
                   setResumeFile(null);
-                  // Refresh candidate data to show updated resume
-                  if (onRefresh) onRefresh();
+                  // show the new resume: a reload, never a save with nothing in it (#707)
+                  await onReload?.();
                 } catch (err) {
                   setActionError(err?.message || "Failed to upload resume");
                 } finally {

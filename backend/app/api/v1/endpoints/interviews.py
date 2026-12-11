@@ -820,6 +820,10 @@ def assign_panel_member(
     from app.services.action_emails.interviews import notify_panel_member_added
 
     notify_panel_member_added(db, panel_member, actor=user)
+    # the round's upcoming Teams meetings invite them too (#704: "edit invite to add a new recipient")
+    from app.services.interview_meeting_service import queue_attendee_update
+
+    queue_attendee_update(db, panel_member.panel_id, f"add-{panel_member.id}")
 
     return PanelMemberResponse(
         id=panel_member.id,
@@ -910,9 +914,14 @@ def remove_panel_member(
     except HTTPException as exc:
         raise HTTPException(status_code=404, detail=f"Panel member with ID {member_id} not found") from exc
 
+    panel_id = member.panel_id
     db.delete(member)
     db.commit()
-    
+    # the round's upcoming Teams meetings drop them: Exchange sends them a cancellation (#704)
+    from app.services.interview_meeting_service import queue_attendee_update
+
+    queue_attendee_update(db, panel_id, f"remove-{member_id}")
+
     return DeleteResponse(
         status="Success",
         message=f"Panel member {member_id} removed successfully"

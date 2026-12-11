@@ -1,14 +1,14 @@
-import { lazy } from "react";
+import lazyScreen from "../utils/lazyScreen";
 import { Route } from "react-router-dom";
 import { Navigate } from "react-router-dom";
 
 // Screens load when first opened (one chunk each), not all in the bundle every page downloads
-const SystemScreen = lazy(() => import("../screens/SystemScreen"));
-const WorkforceScreen = lazy(() => import("../screens/WorkforceScreen"));
-const WorkforceSegmentScreen = lazy(() => import("../screens/WorkforceSegmentScreen"));
-const BenchScreen = lazy(() => import("../screens/BenchScreen"));
-const CoreCertificationScreen = lazy(() => import("../screens/CoreCertificationScreen"));
-const AssetLedgerScreen = lazy(() => import("../screens/AssetLedgerScreen"));
+const SystemScreen = lazyScreen(() => import("../screens/SystemScreen"));
+const WorkforceScreen = lazyScreen(() => import("../screens/WorkforceScreen"));
+const WorkforceSegmentScreen = lazyScreen(() => import("../screens/WorkforceSegmentScreen"));
+const BenchScreen = lazyScreen(() => import("../screens/BenchScreen"));
+const CoreCertificationScreen = lazyScreen(() => import("../screens/CoreCertificationScreen"));
+const AssetLedgerScreen = lazyScreen(() => import("../screens/AssetLedgerScreen"));
 
 export const adminRoutes = [
   // System: health, error logs, agent health, message queue, SLM learning and AI config, a tab each (old routes redirect)
