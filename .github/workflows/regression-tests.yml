@@ -103,18 +103,18 @@ jobs:
         PYTHONUNBUFFERED: "1"
       run: |
         # Same set as the production deploy gate in test-and-deploy.yml
-        # The suite is split into 24 chunks, one pytest process each, run in turn. One process for all ~2,160 tests
-        # was killed silently by the runner's memory ceiling (run 46927758235: the step died at 7.5 min with no
-        # summary). Every chunk must pass; the step fails if any does.
+        # Each test file runs in its own pytest process. A single process for the whole suite (and even a
+        # 24-way chunk of it) was killed silently by the runner's memory ceiling with no summary, so memory is
+        # released between files. Every file must pass; the step fails if any does.
         cd backend
         WORK=$(mktemp -d)
         grep -v '^#' tests/DEPLOY_GATE | xargs -I{} find {} -name 'test_*.py' -o -name 'regression_suite.py' | sort > "$WORK/all"
-        split -n l/24 "$WORK/all" "$WORK/chunk_"
+        echo "== $(wc -l < "$WORK/all") files, one pytest process each"
         FAILED=0
-        for CHUNK in "$WORK"/chunk_*; do
-          echo "== $(wc -l < "$CHUNK") files in $(basename "$CHUNK")"
-          pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 $(cat "$CHUNK") || FAILED=1
-        done
+        while read -r FILE; do
+          echo "== $FILE"
+          pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 "$FILE" || FAILED=1
+        done < "$WORK/all"
         exit $FAILED
 
 
