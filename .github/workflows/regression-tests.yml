@@ -101,6 +101,7 @@ jobs:
         # recurs, whatever output was produced before a kill is actually
         # visible instead of lost in an unflushed stdout buffer.
         PYTHONUNBUFFERED: "1"
+        PYTHONFAULTHANDLER: "1"
       run: |
         # Same set as the production deploy gate in test-and-deploy.yml
         # Each test file runs in its own pytest process. A single process for the whole suite (and even a
@@ -113,7 +114,8 @@ jobs:
         FAILED=0
         while read -r FILE; do
           echo "== $FILE"
-          pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 "$FILE" || FAILED=1
+          # 10 minutes, then SIGABRT: PYTHONFAULTHANDLER dumps every thread's Python stack before the process ends
+          timeout -s ABRT 600 pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 "$FILE" || FAILED=1
         done < "$WORK/all"
         exit $FAILED
 
