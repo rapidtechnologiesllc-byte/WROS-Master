@@ -89,7 +89,7 @@ def test_exchange_code_signs_in_without_the_email_code(db, client, monkeypatch):
     from app.api.v1.endpoints import auth as auth_endpoint
 
     user = _user(db, "sso1@blitzenx.com", _template(db, "SSO T"), password_reset_required=True)
-    db.commit()
+    db.flush()
     monkeypatch.setattr(auth_endpoint.RoleTemplatePermissionService, "get_user_permissions",
                         lambda *a, **k: {"my-tasks": ["view"]})
     monkeypatch.setattr(auth_endpoint, "email_otp_enforcement_enabled", lambda: True)
@@ -109,7 +109,7 @@ def test_exchange_code_signs_in_without_the_email_code(db, client, monkeypatch):
 
 def test_exchange_refuses_any_other_token(db, client):
     user = _user(db, "sso2@blitzenx.com", _template(db, "SSO T2"))
-    db.commit()
+    db.flush()
     session_token = create_access_token({"sub": user.UserID, "type": "user", "tenant_id": 1,
                                           "role_template_id": user.role_template_id})
     assert client.post("/api/v1/auth/microsoft/exchange", json={"code": session_token}).status_code == 401
@@ -235,7 +235,7 @@ def test_provisioning_gives_up_after_a_day_and_asks_it_admin(db, company_domain,
     from app.services.message_handlers.provision_m365_account_handler import ProvisionM365AccountHandler
 
     user = _user(db, "slow@blitzenx.com", _template(db, "Emp T7"))
-    db.commit()
+    db.flush()
     monkeypatch.setattr(m365, "graph_configured", lambda: False)
     old = SimpleNamespace(id="m1", payload={"user_id": user.UserID}, created_at=datetime.utcnow() - timedelta(days=2))
     result = ProvisionM365AccountHandler.process.__wrapped__(old, db) if hasattr(
@@ -248,7 +248,7 @@ def test_password_reset_is_never_held_for_the_mailbox(db, company_domain, monkey
 
     user = _user(db, "reset@blitzenx.com", _template(db, "Emp T8"))
     m365.provision(db, user, FakeGraph())  # account created, unlicensed: an ACTIVATE welcome would wait
-    db.commit()
+    db.flush()
     assert m365.mailbox_pending(db, user.UserID) is True
     sent = []
 
