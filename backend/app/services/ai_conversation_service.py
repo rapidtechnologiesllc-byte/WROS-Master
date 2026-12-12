@@ -553,7 +553,30 @@ def get_thunder_email_thread(candidate_id: str, db: Session) -> Dict[str, Any]:
             stops = [i for _, i in items if i["kind"] == "opt_out"]
         stopped_by = stops[-1]["id"] if stops else None
     return {"stage": state.stage if state else None, "stop_reason": state.stop_reason if state else None,
-            "stopped_by_item_id": stopped_by, "items": [i for _, i in items]}
+            "stopped_by_item_id": stopped_by, "items": [i for _, i in items],
+            "planned": _planned_thunder_emails(candidate_id, db)}
+
+
+def _planned_thunder_emails(candidate_id: str, db: Session) -> List[Dict[str, Any]]:
+    """Thunder emails queued for this candidate and not yet sent: the step, when it goes, and why it is waiting."""
+    from app.models.channel_queue import ChannelQueueItem
+
+    queued = db.query(ChannelQueueItem).filter(
+        ChannelQueueItem.type == "thunder_send_email",
+        ChannelQueueItem.status.in_(("PENDING", "PROCESSING")),
+    ).order_by(ChannelQueueItem.next_retry_at, ChannelQueueItem.created_at).all()
+    planned = []
+    for item in queued:
+        payload = item.payload if isinstance(item.payload, dict) else {}
+        if payload.get("candidate_id") != candidate_id:
+            continue
+        when = item.next_retry_at or item.scheduled_for or item.created_at
+        planned.append({
+            "id": item.message_id, "kind": "planned", "at": when.isoformat() if when else None,
+            "step": str(payload.get("step")) if payload.get("step") is not None else None,
+            "status": item.status, "waiting_for": (item.error or "").removeprefix("NOT_SENT: ") or None,
+        })
+    return planned
 
 
 # ===========================================================================
