@@ -56,3 +56,25 @@ export const addNote = async (employeeId, body) => {
   });
   return data;
 };
+
+// #755: the review meeting. Free times (both working, both calendars free) and each person's working hours.
+export const getMeetingTimes = async (reviewId, minutes = 30) => {
+  const { data } = await apiRequest(`/performance/reviews/${reviewId}/meeting/times?minutes=${minutes}`, { method: "GET" });
+  return data;
+};
+
+// Book, move or change it: { start (ISO), minutes, note, anyway }. A time that does not suit fails with status 409
+// and detail.blockers (why); anyway: true books it regardless.
+export const bookReviewMeeting = async (reviewId, body) => {
+  const { data } = await apiRequest(`/performance/reviews/${reviewId}/meeting`, {
+    method: "POST", body: JSON.stringify(body),
+  });
+  return data;
+};
+
+export const cancelReviewMeeting = async (reviewId, reason) => {
+  const { data } = await apiRequest(`/performance/reviews/${reviewId}/meeting/cancel`, {
+    method: "POST", body: JSON.stringify({ reason }),
+  });
+  return data;
+};

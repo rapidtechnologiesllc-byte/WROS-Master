@@ -7,6 +7,7 @@ Performance shares. Within those, who sees and changes what is decided by the re
 the HR function (performance_service.Access), never by a role name.
 """
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -107,6 +108,108 @@ def write_review(review_id: str, body: ReviewWrite, db: Session = Depends(get_db
     logger.info(f"[Performance] review {review.id} saved by {current_user.UserID} (complete={body.complete})")
     employee = db.query(Employee).filter(Employee.id == review.employee_id).first()
     return perf.review_item(review, perf._names(db, [review.reviewer_user_id]), perf.Access(db, current_user, employee))
+
+
+# --- #755: the review meeting -- find times, book / move / change it, cancel it ----------------------------------
+
+class MeetingBook(BaseModel):
+    start: datetime  # with its zone offset, as the browser sends it
+    minutes: int = 30
+    note: Optional[str] = None
+    anyway: bool = False  # book even though the time does not suit (the problems were shown)
+
+
+class MeetingCancel(BaseModel):
+    reason: str
+
+
+def _meeting_pair(db: Session, review_id: str, user: Users):
+    """The review's pair, when this user may arrange its meeting: its reviewer, their reporting chain or HR."""
+    from app.services import review_meeting_service as meetings
+
+    review = _review(db, review_id, user)
+    pair = meetings.pair_for(db, review)
+    if pair.employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    access = perf.Access(db, user, pair.employee)
+    if review.reviewer_user_id != user.UserID and not access.oversees:
+        raise HTTPException(status_code=403, detail="Only the reviewer, their reporting chain or HR arrange this meeting")
+    if review.status not in ("PENDING", "SCHEDULED", "MISSED"):
+        raise HTTPException(status_code=400, detail=f"This review is {review.status.lower()}: its meeting can't change")
+    return pair, access
+
+
+def _meeting_view(db: Session, pair, access):
+    return perf.review_item(pair.review, perf._names(db, [pair.review.reviewer_user_id]), access)
+
+
+@router.get("/reviews/{review_id}/meeting/times", dependencies=[Depends(require_resource_permission("my-tasks", "view"))])
+def meeting_times(review_id: str, minutes: int = 30, db: Session = Depends(get_db),
+                  current_user: Users = Depends(get_current_internal_user)):
+    """Free times for the meeting (both working, both calendars free, the reviewer's daily limit kept), and each
+    person's working hours."""
+    from app.services import review_meeting_service as meetings
+
+    pair, _access = _meeting_pair(db, review_id, current_user)
+    reviewer_hours, employee_hours = meetings._hours_pair(db, pair)
+    try:
+        times = meetings.find_times(db, pair, now=datetime.utcnow(), count=5, minutes=minutes)
+    except meetings.CalendarUnreadable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"times": [{"start": f"{s.isoformat()}Z", "end": f"{e.isoformat()}Z"} for s, e in times],
+            "reviewer_hours": reviewer_hours.label, "employee_hours": employee_hours.label}
+
+
+@router.post("/reviews/{review_id}/meeting", dependencies=[Depends(require_resource_permission("my-tasks", "view"))])
+def book_meeting(review_id: str, body: MeetingBook, db: Session = Depends(get_db),
+                 current_user: Users = Depends(get_current_internal_user)):
+    """Book the meeting at this time, or move / lengthen it; Outlook tells both. A time that does not suit is refused
+    with why (409) unless anyway is set."""
+    from app.services import performance_teams
+    from app.services import review_meeting_service as meetings
+
+    pair, access = _meeting_pair(db, review_id, current_user)
+    if not 15 <= body.minutes <= 180:
+        raise HTTPException(status_code=400, detail="A review meeting lasts 15 to 180 minutes")
+    start = body.start if body.start.tzinfo else body.start.replace(tzinfo=timezone.utc)
+    end = start + timedelta(minutes=body.minutes)
+    try:
+        problems = meetings.problems_with(db, pair, start, end, now=datetime.utcnow())
+    except meetings.CalendarUnreadable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    if problems and (not body.anyway or problems == ["That time has passed."]):
+        raise HTTPException(status_code=409, detail={"message": "That time does not suit", "blockers": problems})
+    try:
+        meetings.book(db, pair, start, end, note=(body.note or "").strip() or None)
+    except performance_teams.GraphError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=f"Outlook did not take the meeting: {exc}")
+    db.commit()
+    logger.info(f"[Performance] review {review_id} meeting set to {start.isoformat()} by {current_user.UserID}")
+    return _meeting_view(db, pair, access)
+
+
+@router.post("/reviews/{review_id}/meeting/cancel",
+             dependencies=[Depends(require_resource_permission("my-tasks", "view"))])
+def cancel_meeting(review_id: str, body: MeetingCancel, db: Session = Depends(get_db),
+                   current_user: Users = Depends(get_current_internal_user)):
+    """Cancel the meeting with a reason; Outlook tells both. It is not booked again until someone books it."""
+    from app.services import performance_teams
+    from app.services import review_meeting_service as meetings
+
+    if not body.reason.strip():
+        raise HTTPException(status_code=400, detail="Say why the meeting is cancelled")
+    pair, access = _meeting_pair(db, review_id, current_user)
+    try:
+        meetings.cancel(db, pair.review, reason=body.reason.strip(), by=current_user)
+    except meetings.MeetingRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except performance_teams.GraphError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=f"Outlook did not cancel the meeting: {exc}")
+    db.commit()
+    logger.info(f"[Performance] review {review_id} meeting cancelled by {current_user.UserID}")
+    return _meeting_view(db, pair, access)
 
 
 @router.post("/reviews/{review_id}/recording", dependencies=[Depends(require_resource_permission("my-tasks", "view"))])

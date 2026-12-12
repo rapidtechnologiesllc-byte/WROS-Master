@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.column_fit import fit
 from app.core.config import settings
 from app.core.llm_prompt_safety import build_safe_prompt, flag_suspicious_patterns
 from app.core.tenant_context import conversation_tenant_key, sole_tenant_id
@@ -267,7 +268,7 @@ def merge_fields_to_db(candidate_id: str, extracted: Dict[str, Any], db: Session
                 logger.warning(f"[ProfileMerge] {candidate_id}: {field}={value!r} is not a valid value")
                 skipped.append(field)
                 continue
-            setattr(candidate, field, stored)
+            setattr(candidate, field, fit(candidate, field, stored))  # #731: a long value never fails the save
             if field == "candidateExperience":  # the 5-year rule reads the months (#681)
                 years = _years_in(stored)
                 if years is not None:
@@ -279,7 +280,7 @@ def merge_fields_to_db(candidate_id: str, extracted: Dict[str, Any], db: Session
                 if info is None:
                     info = CandidateInfoForm(candidateID=candidate_id)
                     db.add(info)
-            setattr(info, field, value)
+            setattr(info, field, fit(info, field, value))
             updated.append(field)
         else:
             skipped.append(field)

@@ -106,6 +106,27 @@ def _dead_letter_stale_scheduled(db, now: datetime) -> int:
 
 
 MAX_RETRIES = 5
+NETWORK_ERROR_PREFIX = "NETWORK (will retry): "
+
+
+def _schedule_retry(message, error: BaseException, now: datetime) -> None:
+    """FAILED with the next try (#731). A network fault (a Graph timeout, a refused connection, 429, 5xx) is retried
+    over about 24 hours; anything else 5 times, 5 minutes apart. Once a network fault's tries are used up the
+    message stays FAILED with no next try, so it shows on Queue Monitor instead of vanishing."""
+    from app.services.email_retry_strategy import EmailRetryStrategy
+
+    message.status = "FAILED"
+    message.completed_at = now
+    if EmailRetryStrategy.is_transient(error):
+        delay = EmailRetryStrategy.transient_delay(message.retry_count or 0)
+        message.retry_count = (message.retry_count or 0) + 1
+        message.error = (NETWORK_ERROR_PREFIX + str(error))[:2000] if delay is not None else \
+            f"Network fault for about 24 hours, gave up: {error}"[:2000]
+        message.next_retry_at = now + timedelta(seconds=delay) if delay is not None else None
+        return
+    message.error = str(error)[:2000]
+    message.retry_count = (message.retry_count or 0) + 1
+    message.next_retry_at = now + timedelta(minutes=5)
 
 
 def _reclaim_stuck_processing(db, now: datetime) -> int:
@@ -181,7 +202,8 @@ def process_message_queue(batch_size: int = 10, timeout_minutes: int = 30) -> Di
         retry_messages = db.query(ChannelQueueItem).filter(
             ChannelQueueItem.status == "FAILED",
             ChannelQueueItem.next_retry_at <= datetime.utcnow(),
-            ChannelQueueItem.retry_count < MAX_RETRIES
+            or_(ChannelQueueItem.retry_count < MAX_RETRIES,
+                ChannelQueueItem.error.like(NETWORK_ERROR_PREFIX + "%")),  # #731: network faults retry ~24h
         ).order_by(ChannelQueueItem.created_at).limit(batch_size // 2).all()
 
         # Re-queue retry messages back to PENDING
@@ -359,11 +381,7 @@ def process_message_queue(batch_size: int = 10, timeout_minutes: int = 30) -> Di
                     # stayed PROCESSING forever (never retried).
                     try:
                         db.rollback()
-                        message.status = "FAILED"
-                        message.error = str(e)
-                        message.completed_at = datetime.utcnow()
-                        message.retry_count = (message.retry_count or 0) + 1
-                        message.next_retry_at = datetime.utcnow() + timedelta(minutes=5)
+                        _schedule_retry(message, e, datetime.utcnow())
                         db.commit()
                         logger.error(f"[Worker] ❌ Message {message.id} failed: {str(e)} (retry {message.retry_count}/5)", exc_info=True)
                     except Exception as commit_error:

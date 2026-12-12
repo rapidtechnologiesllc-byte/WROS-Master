@@ -91,6 +91,44 @@ class EmailRetryStrategy:
         },
     }
 
+    # #731: a network fault (timeout, refused connection, 429, 5xx) is not a defect. It is retried over about 24 hours
+    # for every handler, instead of the handler's seconds-long schedule that gave up within minutes.
+    TRANSIENT_DELAYS = [60, 300, 900, 1800, 3600, 7200, 14400, 28800, 28800]
+    _TRANSIENT_TEXT = ("timed out", "timeout", "connection aborted", "connection reset", "connection refused",
+                       "temporarily unavailable", "service unavailable", "bad gateway", "gateway timeout",
+                       "too many requests", "max retries exceeded with url", "remote end closed connection")
+
+    @staticmethod
+    def is_transient(error: BaseException) -> bool:
+        """True when the error, or any error it was raised from, is a network fault or a provider overload."""
+        import socket
+
+        import requests
+
+        seen = 0
+        current: Optional[BaseException] = error
+        while current is not None and seen < 10:
+            if isinstance(current, (requests.Timeout, requests.ConnectionError, socket.timeout, TimeoutError,
+                                    ConnectionError)):
+                return True
+            status = getattr(getattr(current, "response", None), "status_code", None)
+            if status == 429 or (isinstance(status, int) and 500 <= status < 600):
+                return True
+            text = str(current).lower()
+            if any(marker in text for marker in EmailRetryStrategy._TRANSIENT_TEXT):
+                return True
+            current = current.__cause__ or current.__context__
+            seen += 1
+        return False
+
+    @staticmethod
+    def transient_delay(retry_count: int) -> Optional[int]:
+        """Seconds before the next try after a network fault, or None once the ~24 hours are used up."""
+        if retry_count >= len(EmailRetryStrategy.TRANSIENT_DELAYS):
+            return None
+        base = EmailRetryStrategy.TRANSIENT_DELAYS[retry_count]
+        return int(base + EmailRetryStrategy._calculate_jitter(base, 0.10))
+
     @staticmethod
     def get_handler_config(handler_name: str) -> Dict[str, Any]:
         """Get retry configuration for a handler.
