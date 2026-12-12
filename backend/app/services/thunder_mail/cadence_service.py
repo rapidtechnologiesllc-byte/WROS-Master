@@ -206,7 +206,9 @@ def next_send_slot(candidate: Candidate, now: datetime) -> Optional[datetime]:
     otherwise the next window opening (naive UTC)."""
     start_hour, end_hour = (int(h) for h in settings.THUNDER_SEND_WINDOW.split("-"))
     try:
-        tz = ZoneInfo(candidate.timezone or "Asia/Kolkata")
+        from app.services.candidate_timezone import send_zone
+
+        tz = ZoneInfo(send_zone(candidate))  # #734: an unknown zone is timed by the phone's country, not by IST
     except ZoneInfoNotFoundError:
         tz = ZoneInfo("Asia/Kolkata")
     local = now.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz)

@@ -499,6 +499,7 @@ class ResumeSLM:
             "licenses": slm._section_licenses(sections.get("licenses") or []),
             "languages": slm._extract_languages(raw_text),
             "location": slm._extract_location(raw_text),
+            "linkedin_url": ResumeSLM.linkedin_url(raw_text),
             "total_experience_years": slm._extract_total_years(raw_text),
         }
 
@@ -506,6 +507,12 @@ class ResumeSLM:
     PLACE = re.compile(r"^[A-Z][A-Za-z.' ]{1,30},\s*[A-Z][A-Za-z.' ]{1,30}(?:,\s*[A-Z][A-Za-z.' ]{1,30})?$")
     TOTAL_YEARS = re.compile(r"\b(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\.?\s+(?:of\s+)?(?:\w+\s+){0,3}?(?:experience|exp\b)",
                              re.IGNORECASE)
+
+    @staticmethod
+    def linkedin_url(text: str) -> Optional[str]:
+        """The candidate's LinkedIn profile link written in the resume (#734), normalised."""
+        match = re.search(r"linkedin\.com/in/([A-Za-z0-9\-_%]+)", text or "", re.IGNORECASE)
+        return f"https://www.linkedin.com/in/{match.group(1)}" if match else None
 
     @staticmethod
     def _extract_location(text: str) -> Optional[str]:

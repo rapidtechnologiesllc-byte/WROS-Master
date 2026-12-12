@@ -26,7 +26,8 @@ from tests.hiring_fixtures import full_access_role
     ("London, United Kingdom", "Europe/London"),
     ("Sydney, NSW, Australia", "Australia/Sydney"),
     ("Chicago", "America/Chicago"),
-    ("Indore, IN", None),  # "IN" is India or Indiana: says nothing usable on its own
+    ("Indore, IN", "Asia/Kolkata"),  # Indore is a city in India (#734)
+    ("Springfield, IN", None),  # "IN" is India or Indiana: says nothing usable on its own
     ("Remote", None),
     ("", None),
     (None, None),

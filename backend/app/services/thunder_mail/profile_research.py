@@ -60,6 +60,40 @@ def _from_linkedin(db: Session, candidate, sources=None, allow=None) -> bool:
     return True
 
 
+def find_linkedin(db: Session, candidate, sources=None, allow=None) -> bool:
+    """No LinkedIn link on file: a public search for their profile by name (#734). Taken only when exactly one profile
+    comes back whose title carries both their first and last name; it is saved as their LinkedIn link."""
+    from app.services.talent_intelligence import budget
+    from app.services.talent_intelligence.service import _search
+
+    first, last = (candidate.candidateFirstName or "").strip(), (candidate.candidateLastName or "").strip()
+    if candidate.linkedin_url or not first or not last:
+        return False
+    sources = sources if sources is not None else budget.build_sources()
+    if not sources.search:
+        logger.warning(f"[ThunderResearch] {candidate.candidateID}: no web search source configured")
+        return False
+    hint = (candidate.candidateJobTitle or "").strip()
+    try:
+        results = _search(sources, f'site:linkedin.com/in "{first} {last}" {hint}'.strip(),
+                          allow or budget.allow_for(db))
+    except Exception as exc:
+        logger.warning(f"[ThunderResearch] {candidate.candidateID}: LinkedIn name search failed ({exc})")
+        return False
+    slugs = {}
+    for item in results or []:
+        match = SLUG.search(item.get("link") or "")
+        title = (item.get("title") or "").lower()
+        if match and first.lower() in title and last.lower() in title:
+            slugs[match.group(1).lower()] = match.group(1)
+    if len(slugs) != 1:
+        logger.info(f"[ThunderResearch] {candidate.candidateID}: LinkedIn name search gave {len(slugs)} profiles")
+        return False
+    candidate.linkedin_url = f"https://www.linkedin.com/in/{next(iter(slugs.values()))}"
+    db.commit()
+    return True
+
+
 def _ask_recruiter(db: Session, candidate) -> Optional[str]:
     from app.services.recruiter_assignment_service import RecruiterAssignmentServiceForCandidates as Assign
     from app.services.task_service import create_task
