@@ -359,13 +359,24 @@ def _series(db: Session, review: PerformanceReview, employee: Employee):
     first = datetime.combine(meeting_day(review.period_end), datetime.min.time()).replace(
         hour=settings.PERF_REVIEW_MEETING_HOUR)
     name = f"{employee.first_name} {employee.last_name}".strip()
+    for stale in active:  # a series whose booking failed before (no event id) is replaced, not kept
+        stale.cancelled_at = stale.cancelled_at or datetime.utcnow()
     series = PerformanceReviewSeries(tenant_id=employee.tenant_id, employee_id=employee.id,
                                      reviewer_user_id=review.reviewer_user_id, level=review.level,
                                      interval_months=months)
     db.add(series)
+    subject = f"{LEVEL_LABEL[review.level]} touch point: {name}"
     try:
+        # #741: a series booked before its id was lost (the recording step failed) is on the calendars already:
+        # adopted, never booked twice
+        adopted = performance_teams.find_series(subject)
+        if adopted is not None:
+            series.event_id, series.join_url = adopted
+            if series.join_url:
+                performance_teams.record_and_transcribe(series.join_url)
+            return series
         series.event_id, series.join_url = performance_teams.book_series(
-            subject=f"{LEVEL_LABEL[review.level]} touch point: {name}",
+            subject=subject,
             body_html=(f"<p>{LEVEL_LABEL[review.level]} touch point with {name}, every "
                        f"{'month' if months == 1 else f'{months} months'}. It is recorded and transcribed; the "
                        "recording and transcript are kept with the review on the employee's record.</p>"),
@@ -381,15 +392,61 @@ def _series(db: Session, review: PerformanceReview, employee: Employee):
     return series
 
 
-def _schedule(db: Session, review: PerformanceReview, employee: Employee) -> None:
-    """This period's review sits on its occurrence of the pair's recurring meeting."""
+AUTO_BOOK_DAYS_BEFORE_DUE = 2  # CEO 2026-12-11: "start at due date - 2 and try to auto schedule"
+
+
+def _schedule(db: Session, review: PerformanceReview, employee: Employee, now: Optional[datetime] = None) -> None:
+    """This period's review sits on its occurrence of the pair's recurring meeting. Without one, from 2 days before
+    the due date a one-off meeting is booked at the first time free in both calendars (#741)."""
+    now = now or datetime.utcnow()
     series = _series(db, review, employee)
     if series is None:
+        if review.due_date - timedelta(days=AUTO_BOOK_DAYS_BEFORE_DUE) <= now.date():
+            _book_one_off(db, review, employee, now)
         return
     start = datetime.combine(meeting_day(review.period_end), datetime.min.time()).replace(
         hour=settings.PERF_REVIEW_MEETING_HOUR)
+    if start.date() > review.due_date or start < now:  # the series' day misses this review: a free time instead
+        _book_one_off(db, review, employee, now)
+        return
     review.meeting_start, review.meeting_end = start, start + timedelta(minutes=settings.PERF_REVIEW_MEETING_MINUTES)
     review.meeting_event_id, review.meeting_join_url = series.event_id, series.join_url
+    review.status, review.meeting_note = "SCHEDULED", None
+
+
+def _book_one_off(db: Session, review: PerformanceReview, employee: Employee, now: datetime) -> None:
+    """The first time free for the reviewer and the employee before the due date (else the next free time),
+    booked as a recorded Teams meeting. Why it could not be booked is kept on the review."""
+    from app.services import performance_teams
+    from app.services.interview_slot_service import free_slots
+
+    reviewer = db.query(Users).filter(Users.UserID == review.reviewer_user_id).first()
+    person = db.query(Users).filter(Users.UserID == employee.wros_user_id).first() if employee.wros_user_id else None
+    minutes = settings.PERF_REVIEW_MEETING_MINUTES
+    due_end = datetime.combine(review.due_date, datetime.max.time())
+    slots = (free_slots(db, [reviewer, person], None, now=now, count=1, until=due_end, minutes=minutes)
+             or free_slots(db, [reviewer, person], None, now=now, count=1, minutes=minutes))
+    if not slots:
+        review.meeting_note = "No time free for both before the due date or in the next weeks: not booked yet."
+        return
+    start, end = slots[0]
+    name = f"{employee.first_name} {employee.last_name}".strip()
+    try:
+        event_id, join_url = performance_teams.book_meeting(
+            subject=f"{LEVEL_LABEL[review.level]} review: {name}",
+            body_html=(f"<p>{LEVEL_LABEL[review.level]} review with {name} for {review.period_start:%d %b} - "
+                       f"{review.period_end:%d %b}. It is recorded and transcribed; the recording and transcript "
+                       "are kept with the review on the employee's record.</p>"),
+            start=start, end=end, timezone="UTC",
+            attendee_emails=[e for e in (reviewer.UserEmail if reviewer else None, employee.email) if e])
+    except performance_teams.GraphError as exc:
+        review.meeting_note = f"Could not book the review meeting: {exc}"
+        logger.error(f"[Performance] review {review.id}: {review.meeting_note}")
+        return
+    if join_url:
+        performance_teams.record_and_transcribe(join_url)
+    review.meeting_start, review.meeting_end = start, end
+    review.meeting_event_id, review.meeting_join_url = event_id, join_url
     review.status, review.meeting_note = "SCHEDULED", None
 
 
@@ -470,11 +527,13 @@ def run_performance_reviews(db: Session, today: Optional[date] = None, now: Opti
     db.commit()
 
     if settings.PERF_REVIEW_TEAMS_ENABLED:
-        for review in db.query(PerformanceReview).filter(PerformanceReview.status == "PENDING",
-                                                         PerformanceReview.meeting_note.is_(None)).all():
+        # every review still without a meeting is tried again each run (a failure is recorded, never final), the
+        # missed ones too: the review still has to happen (#741)
+        for review in db.query(PerformanceReview).filter(PerformanceReview.status.in_(("PENDING", "MISSED")),
+                                                         PerformanceReview.meeting_start.is_(None)).all():
             employee = db.query(Employee).filter(Employee.id == review.employee_id).first()
             try:
-                _schedule(db, review, employee)
+                _schedule(db, review, employee, now)
                 db.commit()
             except Exception as exc:  # one pair's booking must not stop the others; recorded on the review
                 db.rollback()

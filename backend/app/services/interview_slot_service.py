@@ -61,7 +61,7 @@ def graph_enabled() -> bool:
     return GraphServiceAuth.is_configured()
 
 
-def _db_busy(db: Session, interviewer: Users, candidate: Candidate, start: datetime, end: datetime,
+def _db_busy(db: Session, interviewer: Users, candidate: Optional[Candidate], start: datetime, end: datetime,
              skip_interview_id: Optional[int] = None) -> List[Span]:
     naive_start, naive_end = start.replace(tzinfo=None), end.replace(tzinfo=None)
     theirs = (db.query(Interview.start_time, Interview.end_time)
@@ -69,7 +69,8 @@ def _db_busy(db: Session, interviewer: Users, candidate: Candidate, start: datet
               .filter(PanelMember.interviewer_id == interviewer.UserID, Interview.status == "Scheduled",
                       Interview.end_time > naive_start, Interview.start_time < naive_end))
     candidates = (db.query(Interview.start_time, Interview.end_time)
-                  .filter(Interview.candidate_id == candidate.candidateID, Interview.status == "Scheduled",
+                  .filter(Interview.candidate_id == (candidate.candidateID if candidate is not None else None),
+                          Interview.status == "Scheduled",
                           Interview.end_time > naive_start, Interview.start_time < naive_end))
     if skip_interview_id is not None:  # the call being moved does not block its own new time
         theirs = theirs.filter(Interview.id != skip_interview_id)
@@ -77,20 +78,27 @@ def _db_busy(db: Session, interviewer: Users, candidate: Candidate, start: datet
     return [(_aware(s), _aware(e)) for s, e in list(theirs) + list(candidates) if s and e]
 
 
-def free_slots(db: Session, people: List[Users], candidate: Candidate, *, now: datetime, count: int = 3,
+def free_slots(db: Session, people: List[Users], candidate: Optional[Candidate], *, now: datetime, count: int = 3,
                graph_call: Optional[Callable] = None, skip_interview_id: Optional[int] = None,
-               one_per_day: bool = True) -> List[Span]:
-    """Up to `count` times free for everyone in `people` and the candidate, earliest first; with one_per_day,
-    on different days, so a candidate offered three times has a real choice (#733)."""
+               one_per_day: bool = True, until: Optional[datetime] = None,
+               minutes: Optional[int] = None) -> List[Span]:
+    """Up to `count` times free for everyone in `people` and the candidate (None: staff only, e.g. a performance
+    review, #741), earliest first; with one_per_day, on different days, so a candidate offered three times has a
+    real choice (#733). until: no later than this (a due date); minutes: the meeting's length."""
     people = [p for p in people if p is not None]
     if not people:
         return []
     start = _aware(now) + timedelta(hours=settings.INTERVIEW_MIN_LEAD_HOURS)
     end = _aware(now) + timedelta(days=settings.INTERVIEW_HORIZON_DAYS)
-    duration = timedelta(minutes=settings.INTERVIEW_DURATION_MINUTES)
+    if until is not None:
+        end = min(end, _aware(until))
+    if end <= start:
+        return []
+    duration = timedelta(minutes=minutes or settings.INTERVIEW_DURATION_MINUTES)
     first_day, last_day = (start - timedelta(days=1)).date(), (end + timedelta(days=1)).date()
-    windows = _business_hour_windows_utc(first_day, last_day,
-                                         candidate.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE)
+    zone = (candidate.timezone if candidate is not None else None) or people[0].timezone \
+        or settings.INTERVIEW_DEFAULT_TIMEZONE
+    windows = _business_hour_windows_utc(first_day, last_day, zone)
     for person in people:
         windows = _intersect(windows, _business_hour_windows_utc(
             first_day, last_day, person.timezone or settings.INTERVIEW_DEFAULT_TIMEZONE))
