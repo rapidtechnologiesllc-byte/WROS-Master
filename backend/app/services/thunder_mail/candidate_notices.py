@@ -34,6 +34,7 @@ OFFER_CANCELLED = "CANDIDATE_OFFER_CANCELLED"
 INTERVIEW_NO_SHOW = "CANDIDATE_INTERVIEW_NO_SHOW"
 INTERVIEW_NO_SHOW_FOLLOWUP = "CANDIDATE_NO_SHOW_FOLLOWUP"
 REJECTED = "CANDIDATE_STATUS_REJECTED"
+LOCATION_QUESTION = "CANDIDATE_LOCATION_QUESTION"  # #734: where they are, before any time is quoted to them
 ID_DOCUMENTS = "CANDIDATE_ID_DOCUMENTS"  # #709: the identity check before L1 needs the Aadhaar and PAN
 
 _SIGN = "\n\nBest regards,\nThe {{company_name}} Recruiting Team"
@@ -60,6 +61,11 @@ TEMPLATES: Dict[str, Dict[str, str]] = {
         "subject": "Would you still like to reschedule your interview?",
         "body": "Hi {{candidate_first_name}},\n\nWe haven't heard from you since your {{round_name}} on {{interview_time}}. "
                 "If you're still interested, reply with a few times that suit you and we'll set it up." + _SIGN},
+    LOCATION_QUESTION: {
+        "name": "Candidate: where are you based?",
+        "subject": "Quick question: where are you based?",
+        "body": "Hi {{candidate_first_name}},\n\nSo that we send you interview times in your own time zone, could "
+                "you reply with the city and country you are based in?\n\nThank you." + _SIGN},
     ID_DOCUMENTS: {
         "name": "Candidate: Aadhaar and PAN needed before the technical interview",
         "subject": "One step before your technical interview",
@@ -256,6 +262,11 @@ def _variables(db: Session, candidate: Candidate, row, company: str) -> Dict[str
             raise NotSent("the candidate has an interview booked")
         variables["round_name"] = round_name.split("#")[0] or "interview"
         variables["interview_time"] = _local(candidate, datetime.strptime(start_key, "%Y%m%dT%H%M"))
+    elif row.kind == LOCATION_QUESTION:
+        from app.services.candidate_timezone import known
+
+        if known(candidate):
+            raise NotSent("their location is known since")
     elif row.kind == ID_DOCUMENTS:
         from app.models.candidate_identity_check import CandidateIdentityCheck
         from app.services.candidate_portal_service import generate_portal_link_url

@@ -51,6 +51,7 @@ def save_parsed_resume(db: Session, candidate: Candidate, text: str,
     row.work_history, row.education, row.skills = parsed["work_history"], parsed["education"], parsed["skills"]
     row.certifications, row.languages = parsed["certifications"], parsed["languages"]
     row.total_experience_years = years
+    parsed["total_experience_years"] = years  # a total stated elsewhere (a forwarded email) fills the profile too
     row.total_experience_months = round(years * 12) if years is not None else None
     row.parsed_at = datetime.utcnow()
     row.parser_version = PARSER_VERSION
@@ -74,76 +75,68 @@ def _month(value: Optional[str]) -> Optional[date]:
 
 
 def fill_empty_sections(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> List[str]:
-    """Fill each empty profile section from the parsed resume. Returns the sections filled.
-    Flushes; the caller commits."""
+    """Everything the resume gives that the profile lacks (CEO 2026-12-11: "it has to check for every single field on the
+    profile like certifications, licenses ... experience all and every field"): each empty field (name, phone,
+    location and its time zone, LinkedIn link, title, experience years, skills text) and each experience, education,
+    skill, certification and licence entry not already on the profile. What a person typed is never replaced.
+    Returns what was filled. Flushes; the caller commits."""
+    return sorted(set(fix_profile(db, candidate, parsed) + add_missing(db, candidate, parsed)))
+
+
+def add_missing(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> List[str]:
+    """Each resume entry not already on the profile (same employer and title, school and degree, skill, certificate,
+    licence) is added. Flushes."""
     from app.services.candidate_service import experience_years
 
-    candidate_id = candidate.candidateID
-    filled: List[str] = []
-
-    # The profile's total experience is what the 5-year rule reads (total_experience_months follows
-    # candidateExperience): a resume that states it fills an empty profile, so a known candidate is never blocked
-    # as "experience unknown" (#678, CEO 2026-12-10: "Experience info should come from profile")
-    if not (candidate.candidateExperience or "").strip():
-        from app.models.candidate_resume_parsed import CandidateResumeParsed
-
-        stored = db.query(CandidateResumeParsed.total_experience_years).filter_by(candidate_id=candidate_id).scalar()
-        years = stored if isinstance(stored, (int, float)) else parsed.get("total_experience_years")
-        if isinstance(years, (int, float)) and years > 0:
-            candidate.candidateExperience = f"{years:g} years"
-            candidate.total_experience_months = round(years * 12)
-            filled.append("Experience (years)")
-
-    education = [e for e in parsed.get("education") or [] if isinstance(e, dict) and (e.get("institution") or e.get("degree"))]
-    if education and not db.query(CandidateEducationForm.formID).filter(
-            CandidateEducationForm.candidateID == candidate_id).first():
-        for entry in education:
-            db.add(CandidateEducationForm(
-                candidateID=candidate_id, education_institute=entry.get("institution"), degree=entry.get("degree"),
-                field_of_study=entry.get("field"),
-                year_of_passing=str(entry["graduation_year"]) if entry.get("graduation_year") else None,
-            ))
-        filled.append("Education")
-
-    jobs = [j for j in parsed.get("work_history") or [] if isinstance(j, dict) and (j.get("employer") or j.get("title"))]
-    if jobs and not db.query(CandidateExperienceForm.formID).filter(
-            CandidateExperienceForm.candidateID == candidate_id).first():
-        for job in jobs:
+    cid, added = candidate.candidateID, []
+    present = db.query(CandidateExperienceForm).filter(CandidateExperienceForm.candidateID == cid).all()
+    for job in parsed.get("work_history") or []:
+        if isinstance(job, dict) and (job.get("employer") or job.get("title")) and not any(
+                _same(p.company_name, job.get("employer")) and _same(p.job_title, job.get("title")) for p in present):
             start, end = _month(job.get("start_date")), _month(job.get("end_date"))
-            db.add(CandidateExperienceForm(
-                candidateID=candidate_id, company_name=job.get("employer"), job_title=job.get("title"),
-                start_date=start, end_date=end, year_of_experience=experience_years(start, end),
-                responsibilities=job.get("description"),
-            ))
-        filled.append("Experience")
-
-    skills = [str(s).strip() for s in parsed.get("skills") or [] if str(s).strip()]
-    if skills and not db.query(CandidateProfileSkill.id).filter(
-            CandidateProfileSkill.candidate_id == candidate_id).first():
-        for index, name in enumerate(skills):
-            db.add(CandidateProfileSkill(candidate_id=candidate_id, name=name[:255], is_primary=index == 0))
-        if not candidate.candidateSkills:
-            candidate.candidateSkills = ", ".join(skills)
-        filled.append("Skills")
-
-    certifications = [c for c in parsed.get("certifications") or [] if isinstance(c, dict) and c.get("name")]
-    if certifications and not db.query(CandidateCertification.id).filter(
-            CandidateCertification.candidate_id == candidate_id).first():
-        for cert in certifications:
-            db.add(_certification(db, candidate, cert))
-        filled.append("Certifications")
-
-    licenses = [x for x in parsed.get("licenses") or [] if isinstance(x, dict) and x.get("name")]
-    if licenses and not db.query(CandidateLicense.id).filter(CandidateLicense.candidate_id == candidate_id).first():
-        for item in licenses:
-            db.add(_license(candidate_id, item))
-        filled.append("Licenses & designations")
-
+            db.add(CandidateExperienceForm(candidateID=cid, company_name=job.get("employer"), job_title=job.get("title"),
+                                           start_date=start, end_date=end, year_of_experience=experience_years(start, end),
+                                           responsibilities=job.get("description")))
+            added.append("Experience")
+    present = db.query(CandidateEducationForm).filter(CandidateEducationForm.candidateID == cid).all()
+    for entry in parsed.get("education") or []:
+        if isinstance(entry, dict) and (entry.get("institution") or entry.get("degree")) and not any(
+                _same(p.education_institute, entry.get("institution")) and _same(p.degree, entry.get("degree"))
+                for p in present):
+            db.add(CandidateEducationForm(candidateID=cid, education_institute=entry.get("institution"),
+                                          degree=entry.get("degree"), field_of_study=entry.get("field"),
+                                          year_of_passing=str(entry["graduation_year"]) if entry.get("graduation_year")
+                                          else None))
+            added.append("Education")
+    present = db.query(CandidateProfileSkill).filter(CandidateProfileSkill.candidate_id == cid).all()
+    has_primary = any(p.is_primary for p in present)
+    for name in parsed.get("skills") or []:
+        name = str(name).strip()
+        if name and not any(_same(p.name, name) for p in present):
+            skill = CandidateProfileSkill(candidate_id=cid, name=name[:255], is_primary=not has_primary)
+            db.add(skill)
+            present.append(skill)
+            has_primary = True
+            added.append("Skills")
+    present = db.query(CandidateCertification).filter(CandidateCertification.candidate_id == cid).all()
+    for certificate in parsed.get("certifications") or []:
+        if isinstance(certificate, dict) and certificate.get("name") and not _held(db, candidate, present,
+                                                                                    certificate["name"]):
+            row = _certification(db, candidate, certificate)
+            db.add(row)
+            present.append(row)
+            added.append("Certifications")
+    present_licenses = db.query(CandidateLicense).filter(CandidateLicense.candidate_id == cid).all()
+    for item in parsed.get("licenses") or []:
+        if isinstance(item, dict) and item.get("name") and not any(_same(p.name, item["name"]) for p in present_licenses):
+            row = _license(cid, item)
+            db.add(row)
+            present_licenses.append(row)
+            added.append("Licenses & designations")
     db.flush()
-    if filled:
-        logger.info(f"[ResumeIntake] {candidate_id}: filled {filled} from the resume")
-    return filled
-
+    if added:
+        logger.info(f"[ResumeIntake] {cid}: added {sorted(set(added))} from the resume")
+    return added
 
 
 def _certification(db: Session, candidate: Candidate, cert: Dict[str, Any]) -> CandidateCertification:
@@ -178,8 +171,9 @@ def _license(candidate_id: str, item: Dict[str, Any]) -> CandidateLicense:
 
 def fix_profile(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> List[str]:
     """What the resume settles on the profile itself (CEO 2026-12-09: "fix all the candidates"): a name that is a resume
-    heading ("Professional Summary") or empty becomes the resume's name; an empty location, title or experience is
-    filled. Never overwrites what a person typed. Flushes; returns what changed."""
+    heading ("Professional Summary") or empty becomes the resume's name; an empty location (and its time zone), LinkedIn
+    link, phone, title, experience or skills text is filled. Never overwrites what a person typed. Flushes; returns what
+    changed."""
     from app.services.resume_parser_slm import ResumeSLM
 
     changed: List[str] = []
@@ -189,16 +183,37 @@ def fix_profile(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> Li
         parts = name.split()
         candidate.candidateFirstName, candidate.candidateLastName = parts[0], " ".join(parts[1:]) or None
         changed.append("Name")
-    if not (candidate.candidateCurrentLocation or "").strip() and parsed.get("location"):
-        candidate.candidateCurrentLocation = str(parsed["location"])[:512]
+    if not (candidate.candidateCurrentLocation or "").strip() and (parsed.get("location") or "").strip():
+        from app.services import candidate_timezone as zones
+
+        candidate.candidateCurrentLocation = str(parsed["location"]).strip()[:512]
+        zone = zones.timezone_for_location(candidate.candidateCurrentLocation)
+        if zone and candidate.timezone_source not in (zones.CANDIDATE, zones.PERSON):
+            candidate.timezone, candidate.timezone_source = zone, zones.RESUME  # #734: where they are, from the resume
         changed.append("Location")
+    if not (candidate.linkedin_url or "").strip() and parsed.get("linkedin_url"):
+        candidate.linkedin_url = str(parsed["linkedin_url"])[:512]
+        changed.append("LinkedIn")
+    if not (candidate.candidateMobile or "").strip() and (parsed.get("phone") or "").strip():
+        candidate.candidateMobile = str(parsed["phone"]).strip()[:512]
+        changed.append("Phone")
+    skills = [str(x).strip() for x in parsed.get("skills") or [] if str(x).strip()]
+    if not (candidate.candidateSkills or "").strip() and skills:
+        candidate.candidateSkills = ", ".join(skills)
+        changed.append("Skills")
     if not (candidate.candidateJobTitle or "").strip() and parsed.get("current_title"):
         candidate.candidateJobTitle = str(parsed["current_title"])[:512]
         changed.append("Title")
     years = parsed.get("total_experience_years")
+    if not isinstance(years, (int, float)) and not (candidate.candidateExperience or "").strip():
+        from app.models.candidate_resume_parsed import CandidateResumeParsed
+
+        years = db.query(CandidateResumeParsed.total_experience_years).filter_by(
+            candidate_id=candidate.candidateID).scalar()  # the total read from the resume on file (#678)
     if not (candidate.candidateExperience or "").strip() and isinstance(years, (int, float)) and years > 0:
         candidate.candidateExperience = f"{years:g} years"
-        changed.append("Experience years")
+        candidate.total_experience_months = round(years * 12)  # what the 5-year rule reads
+        changed.append("Experience (years)")
     db.flush()
     return changed
 
@@ -209,7 +224,7 @@ def read_resume_file(db: Session, candidate: Candidate, name: str, content: byte
     from app.services.resume_text import extract_text
 
     parsed = save_parsed_resume(db, candidate, extract_text(name, content))
-    return fill_empty_sections(db, candidate, parsed) + fix_profile(db, candidate, parsed)
+    return fill_empty_sections(db, candidate, parsed)
 
 
 def _stored_resume_bytes(document: CandidateDocument) -> bytes:
@@ -280,43 +295,9 @@ def refresh_from_resume(db: Session, row) -> List[str]:
             db.delete(certificate)
     db.flush()
 
-    added: List[str] = []
-    present = db.query(CandidateExperienceForm).filter(CandidateExperienceForm.candidateID == cid).all()
-    for job in parsed.get("work_history") or []:
-        if isinstance(job, dict) and (job.get("employer") or job.get("title")) and not any(
-                _same(p.company_name, job.get("employer")) and _same(p.job_title, job.get("title")) for p in present):
-            start, end = _month(job.get("start_date")), _month(job.get("end_date"))
-            db.add(CandidateExperienceForm(candidateID=cid, company_name=job.get("employer"), job_title=job.get("title"), start_date=start,
-                                           end_date=end, year_of_experience=experience_years(start, end), responsibilities=job.get("description")))
-            added.append("Experience")
-    present = db.query(CandidateEducationForm).filter(CandidateEducationForm.candidateID == cid).all()
-    for entry in parsed.get("education") or []:
-        if isinstance(entry, dict) and (entry.get("institution") or entry.get("degree")) and not any(
-                _same(p.education_institute, entry.get("institution")) and _same(p.degree, entry.get("degree")) for p in present):
-            db.add(CandidateEducationForm(candidateID=cid, education_institute=entry.get("institution"), degree=entry.get("degree"),
-                                          field_of_study=entry.get("field"),
-                                          year_of_passing=str(entry["graduation_year"]) if entry.get("graduation_year") else None))
-            added.append("Education")
-    present = db.query(CandidateProfileSkill).filter(CandidateProfileSkill.candidate_id == cid).all()
-    has_primary = any(p.is_primary for p in present)
-    for name in parsed.get("skills") or []:
-        name = str(name).strip()
-        if name and not any(_same(p.name, name) for p in present):
-            db.add(CandidateProfileSkill(candidate_id=cid, name=name[:255], is_primary=not has_primary))
-            has_primary = True
-            added.append("Skills")
     if ", ".join(old["skills"]) == (candidate.candidateSkills or "") and parsed.get("skills"):
         candidate.candidateSkills = ", ".join(str(s) for s in parsed["skills"])
-    present = db.query(CandidateCertification).filter(CandidateCertification.candidate_id == cid).all()
-    for certificate in parsed.get("certifications") or []:
-        if isinstance(certificate, dict) and certificate.get("name") and not _held(db, candidate, present, certificate["name"]):
-            db.add(_certification(db, candidate, certificate))
-            added.append("Certifications")
-    present_licenses = db.query(CandidateLicense).filter(CandidateLicense.candidate_id == cid).all()
-    for item in parsed.get("licenses") or []:
-        if isinstance(item, dict) and item.get("name") and not any(_same(p.name, item["name"]) for p in present_licenses):
-            db.add(_license(cid, item))
-            added.append("Licenses & designations")
+    added = add_missing(db, candidate, parsed)
     added += fix_profile(db, candidate, parsed)
     db.flush()
     return sorted(set(added))

@@ -280,6 +280,20 @@ def _candidate_timezones_from_location(db: Session) -> int:
     return changed
 
 
+def _candidate_timezone_sources(db: Session) -> int:
+    """#734: every candidate's zone re-read from their location, else a one-zone country's phone; the rest are
+    marked not known (their Asia/Kolkata was only the column default). Returns rows whose zone became known."""
+    from app.models.candidate import Candidate
+    from app.services.candidate_timezone import apply
+
+    known = 0
+    for candidate in db.query(Candidate).filter(Candidate.timezone_source.is_(None)).yield_per(500):
+        if apply(candidate):
+            known += 1
+    db.flush()
+    return known
+
+
 def _expense_receipts_and_review_tasks(db: Session) -> int:
     """Each expense's one receipt becomes its first ExpenseReceipt and its history starts with what is
     already known; open approval tasks become review tasks, which only a decision closes, due from now."""
@@ -493,6 +507,7 @@ DATA_MIGRATIONS = (
     ("activity_timeline_entity_types_lowercase", _activity_timeline_entity_types_lowercase),
     ("pay_from_monthly_usd", _pay_from_monthly_usd),
     ("candidate_timezones_from_location", _candidate_timezones_from_location),
+    ("candidate_timezone_sources", _candidate_timezone_sources),
     ("expense_attribution_and_events", _expense_attribution_and_events),
     ("expense_receipts_and_review_tasks", _expense_receipts_and_review_tasks),
     ("candidate_merges_to_one_record", _candidate_merges_to_one_record),
@@ -2737,6 +2752,8 @@ def _migrate_company_partner_structure(db: Session):
          "ALTER TABLE app_schema.invoice_automation_decisions ALTER COLUMN project_id DROP NOT NULL"),
         ("reply_drafts.offered_slots",  # #733: the call times a reply offered, for booking the one chosen
          "ALTER TABLE IF EXISTS app_schema.reply_drafts ADD COLUMN IF NOT EXISTS offered_slots TEXT"),
+        ("candidates.timezone_source",  # #734: how the candidate's zone is known; NULL = not known
+         "ALTER TABLE IF EXISTS app_schema.candidates ADD COLUMN IF NOT EXISTS timezone_source VARCHAR(16)"),
         ("invoice_automation_decisions.client_id",
          "ALTER TABLE app_schema.invoice_automation_decisions ADD COLUMN IF NOT EXISTS client_id VARCHAR(512) "
          "REFERENCES app_schema.clients(id)"),

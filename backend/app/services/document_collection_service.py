@@ -91,17 +91,23 @@ JOB_BATCH_SIZE = 100
 GEMINI_MODEL_URL = gemini_model_url()
 
 def _infer_country_code(candidate: Candidate) -> str:
-    """BR-02 -- see module docstring on the real fallback chain. The country on the profile wins when it is set
-    (#709: the ID rule read only the phone and time zone)."""
+    """'IN' or 'OTHER'. The profile's country, else the location, else the phone's country (#734). The time zone
+    counts only when it is known: its Asia/Kolkata default made a Canadian 'in India' and asked him for Aadhaar."""
+    from app.services.candidate_timezone import country_for_location, known, phone_country
+
     country = (getattr(candidate, "country", None) or "").strip().upper()
     if country:
         return "IN" if country in ("IN", "IND", "INDIA") else "OTHER"
-    mobile = (candidate.candidateMobile or "").strip()
-    if mobile.startswith("+91"):
-        return "IN"
-    if (candidate.timezone or "") == "Asia/Kolkata":
+    place = country_for_location(candidate.candidateCurrentLocation)
+    if place:
+        return "IN" if place == "IN" else "OTHER"
+    region = phone_country(candidate.candidateMobile)
+    if region:
+        return "IN" if region == "IN" else "OTHER"
+    if known(candidate) and (candidate.timezone or "") == "Asia/Kolkata":
         return "IN"
     return "OTHER"
+
 
 def _required_documents_for(candidate: Candidate) -> List[Tuple[str, str]]:
     country = _infer_country_code(candidate)
