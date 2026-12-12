@@ -2,10 +2,9 @@ import { canRaiseTickets, canSeeStandups } from "./screenAccess";
 
 const rights = (...granted) => (resource, action) => granted.includes(`${resource}:${action}`);
 
-test("the help desk form needs both ticket-routing view and create", () => {
+test("every employee can raise a help desk ticket", () => {
   expect(canRaiseTickets(rights())).toBe(false);
-  expect(canRaiseTickets(rights("ticket-routing:view"))).toBe(false);
-  expect(canRaiseTickets(rights("ticket-routing:view", "ticket-routing:create"))).toBe(true);
+  expect(canRaiseTickets(rights("my-tasks:view"))).toBe(true);
 });
 
 test("the standups tab needs admin-settings view", () => {

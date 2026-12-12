@@ -474,7 +474,7 @@ export default function MyTasksScreen() {
   const [mode, setMode] = useState("TASK"); // TASK | TICKET
   const [form, setForm] = useState(EMPTY_TASK);
   const [ticketForm, setTicketForm] = useState(EMPTY_TICKET);
-  // #742: the help desk form needs these rights; without them it is not offered and its lists are not requested
+  // #742: every employee can raise a ticket (CEO 2026-12-11); the form is offered on the right its endpoints check
   const ticketsAllowed = canRaiseTickets();
   const [people, setPeople] = useState([]);
   const [functions, setFunctions] = useState([]);

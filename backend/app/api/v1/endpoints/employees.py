@@ -542,6 +542,17 @@ def my_employee_record(db: Session = Depends(get_db), current_user: Users = Depe
     return {"employee_id": employee.id}
 
 
+@router.get("/company-options", dependencies=[Depends(require_resource_permission("employees", "edit"))])
+def company_options(db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    """The companies an employee can belong to, for those who edit employees (#742: the profile borrowed the
+    Users & Access list, which needs delivery-centers view)."""
+    from app.models.location import Location
+
+    rows = (db.query(Location).filter(Location.tenant_id == current_user.tenant_id)
+            .order_by(Location.company_seq, Location.name).all())
+    return {"companies": [{"id": l.id, "name": l.name} for l in rows]}
+
+
 @router.get("/{employee_id}/profile", dependencies=[Depends(require_resource_permission("my-tasks", "view"))])
 def get_employee_profile(
     employee_id: str,
