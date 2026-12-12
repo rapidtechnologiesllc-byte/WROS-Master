@@ -113,7 +113,7 @@ jobs:
         FAILED=0
         for CHUNK in "$WORK"/chunk_*; do
           echo "== $(wc -l < "$CHUNK") files in $(basename "$CHUNK")"
-          pytest -q --tb=short -p no:cacheprovider $(cat "$CHUNK") || FAILED=1
+          pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 $(cat "$CHUNK") || FAILED=1
         done
         exit $FAILED
 
