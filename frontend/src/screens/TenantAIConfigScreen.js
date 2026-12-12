@@ -13,6 +13,7 @@ import { getTenantAIConfig, updateTenantAIConfig } from "../services/api/tenantA
 import AgentStandupsScreen from "./AgentStandupsScreen";
 import AdminAgentConfig from "./AdminAgentConfig";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
+import { canSeeStandups } from "../utils/screenAccess";
 import useTabParam from "../utils/useTabParam";
 import { confirmDialog } from "../utils/dialogs";
 import { useSoftRefresh } from "../utils/softRefresh";
@@ -21,8 +22,10 @@ const GREETING_CHANNELS = ["BOTH_PARALLEL", "WHATSAPP_FIRST", "EMAIL_FIRST"];
 
 export default function TenantAIConfigScreen() {
   const canSeeAgents = hasPermission("agents", "view");
+  // #742: the standups dashboard is an admin endpoint (admin-settings view); offered only to those who may open it
+  const standupsAllowed = canSeeStandups();
   // ?tab=agents is where the retired /admin/agent-config route lands
-  const [activeTab, setActiveTab] = useTabParam(["config", "standups", ...(canSeeAgents ? ["agents"] : [])]);
+  const [activeTab, setActiveTab] = useTabParam(["config", ...(standupsAllowed ? ["standups"] : []), ...(canSeeAgents ? ["agents"] : [])]);
   const [config, setConfig] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -133,11 +136,9 @@ export default function TenantAIConfigScreen() {
         </div>
       )
     },
-    {
-      key: "standups",
-      label: "Standups & Scrum",
-      children: <AgentStandupsScreen />
-    },
+    ...(standupsAllowed
+      ? [{ key: "standups", label: "Standups & Scrum", children: <AgentStandupsScreen /> }]
+      : []),
     // Agent pipeline config (/admin/agents/config checks the "agents" resource)
     ...(canSeeAgents
       ? [{ key: "agents", label: "Agent Pipeline", children: <AdminAgentConfig /> }]
