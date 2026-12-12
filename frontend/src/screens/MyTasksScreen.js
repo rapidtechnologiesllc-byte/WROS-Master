@@ -23,6 +23,7 @@ import { SubmitFeedbackModal } from "./tabs/InterviewsTab";
 import { getFeedbackForm, markCandidateNoShow, submitInterviewFeedback } from "../services/api/interviews";
 import { ROUTES } from "../utils/Routes";
 import { hasPermission } from "../utils/permissionsRoleTemplate";
+import { canRaiseTickets } from "../utils/screenAccess";
 import { connectOutlook, disconnectOutlook, getOutlookStatus } from "../services/api/msgraph";
 import { createTicket, createTicketFromTemplate, getTicketCategories, getTicketTemplates } from "../services/api/tickets";
 import { useSoftRefresh } from "../utils/softRefresh";
@@ -337,7 +338,6 @@ function TaskRow({ task, now, onComplete, onConfirmUrgent, onNavigate, onLogUpda
           </div>
         )}
       </td>
-      <td className="py-2 px-3 text-sm text-gray-700">{task.assigned_to_name || <span className="text-xs text-gray-400">Unassigned</span>}</td>
       <td className="py-2 px-3 text-sm">
         {task.related_name ? (
           <div>
@@ -354,6 +354,7 @@ function TaskRow({ task, now, onComplete, onConfirmUrgent, onNavigate, onLogUpda
           <span className="text-xs text-gray-400">--</span>
         )}
       </td>
+      <td className="py-2 px-3 text-sm text-gray-700">{task.assigned_to_name || <span className="text-xs text-gray-400">Unassigned</span>}</td>
       <td className="py-2 px-3">
         <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-bx border ${PRIORITY_STYLES[task.priority] || ""}`}>
           {task.priority}
@@ -473,6 +474,8 @@ export default function MyTasksScreen() {
   const [mode, setMode] = useState("TASK"); // TASK | TICKET
   const [form, setForm] = useState(EMPTY_TASK);
   const [ticketForm, setTicketForm] = useState(EMPTY_TICKET);
+  // #742: every employee can raise a ticket (CEO 2026-12-11); the form is offered on the right its endpoints check
+  const ticketsAllowed = canRaiseTickets();
   const [people, setPeople] = useState([]);
   const [functions, setFunctions] = useState([]);
   const [templates, setTemplates] = useState([]);
@@ -525,17 +528,19 @@ export default function MyTasksScreen() {
 
   useEffect(() => {
     load();
-    getTicketCategories().then(setCategories).catch((err) => setActionError(`Could not load help desk categories: ${err.message}`));
-    getTicketTemplates()
-      .then((rows) => setTemplates(rows || []))
-      .catch((err) => setActionError(`Could not load the ticket templates: ${err.message}`));
+    if (ticketsAllowed) {
+      getTicketCategories().then(setCategories).catch((err) => setActionError(`Could not load help desk categories: ${err.message}`));
+      getTicketTemplates()
+        .then((rows) => setTemplates(rows || []))
+        .catch((err) => setActionError(`Could not load the ticket templates: ${err.message}`));
+    }
     getTaskOptions()
       .then((opts) => setFunctions(opts?.functions || []))
       .catch((err) => setActionError(`Could not load the functions: ${err.message}`));
     getAssignees()
       .then((rows) => setPeople(rows))
       .catch((err) => setActionError(`Could not load the people list: ${err.message}`));
-  }, []);
+  }, [ticketsAllowed]);
 
   const handleComplete = async (taskId) => {
     try {
@@ -738,16 +743,18 @@ export default function MyTasksScreen() {
             >
               Task
             </button>
-            <button
-              type="button"
-              className={`px-3 py-1.5 rounded-full border transition ${mode === "TICKET" ? "bg-bx-orange text-white border-bx-orange" : "bg-white text-gray-600 border-bx-border hover:bg-bx-light"}`}
-              onClick={() => setMode("TICKET")}
-            >
-              Help Desk Ticket
-            </button>
+            {ticketsAllowed && (
+              <button
+                type="button"
+                className={`px-3 py-1.5 rounded-full border transition ${mode === "TICKET" ? "bg-bx-orange text-white border-bx-orange" : "bg-white text-gray-600 border-bx-border hover:bg-bx-light"}`}
+                onClick={() => setMode("TICKET")}
+              >
+                Help Desk Ticket
+              </button>
+            )}
           </div>
 
-          {mode === "TASK" ? (
+          {mode === "TASK" || !ticketsAllowed ? (
             <form onSubmit={handleCreate} className="space-y-3">
               <Input label="Task title" value={form.title} onChange={(v) => setForm({ ...form, title: v })} />
               <div className="flex flex-wrap gap-3">

@@ -10,6 +10,7 @@
 // Hiring-Manager limitedMode single-interview review card (a different,
 // narrower context this merge doesn't touch).
 import { browserTimeZone, dateInZone, timeInZone, timeZoneOptions, zonedToDate } from "../../utils/zonedTime";
+import { getAssignees } from "../../services/api/tasks";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FileText, X, Loader, AlertCircle, CheckCircle } from "lucide-react";
 import { hasPermission } from "../../utils/permissionsRoleTemplate";
@@ -38,7 +39,6 @@ import {
   logCompletedInterview,
 } from "../../services/api/interviews";
 import { useSoftRefresh } from "../../utils/softRefresh";
-import { listAccountManagerOptions } from "../../services/api/clients";
 import { getCandidateApplications } from "../../services/api/jobs";
 import { interviewPhase, timeUntil, useNow } from "../../utils/interviewTiming";
 
@@ -1974,7 +1974,7 @@ function LogInterviewModal({ candidateId, onClose, onLogged }) {
         console.error("[LogInterview] Failed to load the candidate's jobs:", err);
         setError(`Could not load the candidate's jobs: ${err.message}`);
       });
-    listAccountManagerOptions()
+    getAssignees()  // #742: the people list every employee may read (the client list needed clients view)
       .then((list) => setUsers(Array.isArray(list) ? list : []))
       .catch((err) => {
         console.error("[LogInterview] Failed to load users:", err);

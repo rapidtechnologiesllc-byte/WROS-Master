@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Repeat } from "lucide-react";
 import { Button, Input, Select, TextArea } from "./ui";
-import { completeTask, createTask, getCandidateTasks, getTaskOptions, stopRepeatingTask } from "../services/api/tasks";
-import { searchUsers } from "../services/api/users";
+import { completeTask, createTask, getAssignees, getCandidateTasks, getTaskOptions, stopRepeatingTask } from "../services/api/tasks";
 
 const EMPTY_FORM = { title: "", description: "", due_date: "", assigned_to_user_id: "", priority: "MEDIUM", recurrence: "" };
 const FINISHED = ["COMPLETED", "CANCELLED"];
@@ -37,9 +36,10 @@ export default function CandidateTasks({ candidateId }) {
   const openForm = async () => {
     setError("");
     try {
-      const [opts, people] = await Promise.all([getTaskOptions(), searchUsers({ limit: 200 })]);
+      // #742: the people list every employee may read (user search needs Users & Access)
+      const [opts, people] = await Promise.all([getTaskOptions(), getAssignees()]);
       setOptions(opts || { priorities: [], recurrences: [] });
-      setUsers(Array.isArray(people?.users) ? people.users : []);
+      setUsers(Array.isArray(people) ? people : []);
       setForm(EMPTY_FORM);
     } catch (err) {
       setError(err.message || "Failed to open the task form.");
