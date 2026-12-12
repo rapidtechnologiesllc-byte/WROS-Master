@@ -1,7 +1,7 @@
 """11 Dec 2026: Thunder Analytics read only the old chat tables, so it showed nothing while Thunder sent dozens of
 emails a day. It now counts Thunder's emails, replies, held emails and bounces."""
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -46,11 +46,12 @@ def test_the_page_counts_thunders_emails_replies_and_held_emails(db):
     if db.get(Tenant, 1) is None:
         db.add(Tenant(id=1, name="test-tenant"))
         db.flush()
-    now = datetime.utcnow()
+    # #745: all on today's UTC date, so a run just after midnight still finds them on today's trend row
+    now = datetime.combine(datetime.utcnow().date(), datetime.min.time()) + timedelta(seconds=4)
     first, second = _candidate(db), _candidate(db)
-    _email(db, first, "OUT", now - timedelta(hours=3), "SENT")
-    _email(db, second, "OUT", now - timedelta(hours=2), "SENT")
-    _email(db, first, "IN", now - timedelta(hours=1), "PROCESSED")
+    _email(db, first, "OUT", now - timedelta(seconds=3), "SENT")
+    _email(db, second, "OUT", now - timedelta(seconds=2), "SENT")
+    _email(db, first, "IN", now - timedelta(seconds=1), "PROCESSED")
     _email(db, second, "OUT", now, "QUEUED", step="2")  # not sent: not counted
     db.add(ThunderCadenceState(candidate_id=first.candidateID, tenant_id=1, cadence_seq=1, stage="ACTIVE",
                                job_id=None, next_step="2"))
@@ -59,7 +60,7 @@ def test_the_page_counts_thunders_emails_replies_and_held_emails(db):
                             error="NOT_SENT: outside candidate-local send window", payload={}))
     db.commit()
 
-    data = get_thunder_analytics(db, "1", date_from=date.today() - timedelta(days=1), date_to=date.today())
+    data = get_thunder_analytics(db, "1", date_from=now.date() - timedelta(days=1), date_to=now.date())
     email = data["email"]
     assert email["emails_sent"] >= 2 and email["replies_received"] >= 1
     assert data["summary"]["candidates_reached"] >= 2 and data["summary"]["candidates_responded"] >= 1
