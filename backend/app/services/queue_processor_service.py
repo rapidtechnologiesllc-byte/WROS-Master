@@ -892,13 +892,15 @@ class QueueProcessorService:
 
                 # PHASE 2: Use smart retry strategy with per-handler configs
                 # Check if we should retry (handles non-retryable errors)
-                if EmailRetryStrategy.should_retry(message.type, message.retry_count):
+                transient = EmailRetryStrategy.is_transient(handler_err)  # #731: network faults retry for ~24h
+                if transient or EmailRetryStrategy.should_retry(message.type, message.retry_count):
                     # Calculate next retry delay (handles exponential backoff, Retry-After headers, jitter)
-                    retry_delay_seconds = EmailRetryStrategy.calculate_next_retry_delay(
+                    retry_delay_seconds = (EmailRetryStrategy.transient_delay(message.retry_count) if transient
+                                           else EmailRetryStrategy.calculate_next_retry_delay(
                         handler_name=message.type,
                         retry_count=message.retry_count,
                         retry_after_seconds=getattr(handler_err, "retry_after", None),  # set by handlers that hit rate limits
-                    )
+                    ))
 
                     if retry_delay_seconds is not None:
                         message.retry_count += 1
