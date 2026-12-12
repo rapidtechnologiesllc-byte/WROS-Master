@@ -31,6 +31,7 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 TIMEOUT_SECONDS = 30
 FETCH_AFTER_MINUTES = 30  # Teams needs a while to publish the transcript
 FETCH_FOR_DAYS = 14
+NO_TRANSCRIPT_AFTER_HOURS = 6  # Teams publishes within minutes: none after this means the call was not transcribed
 CLOSE_AFTER_HOURS = 1  # the same hour the panel is asked for feedback
 PREPARE_WITHIN_DAYS = 7
 MAX_TRANSCRIPT_CHARS = 500_000
@@ -88,19 +89,21 @@ def _get(http, url: str, headers: Dict, **kwargs):
 
 
 def _organizers(db: Session, interview: Interview) -> List[str]:
-    """Who may have organised the meeting: the panel, then the service mailbox."""
+    """Who may have organised the meeting: the service mailbox first (it creates every interview's Teams event, so it
+    is the organizer, the only one Microsoft lets change the meeting or read its transcript, #740), then the panel
+    (a meeting someone made in their own calendar)."""
     from app.core.config import settings
 
     rows = (db.query(Users.UserEmail).join(PanelMember, PanelMember.interviewer_id == Users.UserID)
             .filter(PanelMember.panel_id == interview.panel_id).all())
-    return list(dict.fromkeys([r[0] for r in rows if r[0]] + [settings.THUNDER_MAILBOX]))
+    return list(dict.fromkeys([settings.THUNDER_MAILBOX] + [r[0] for r in rows if r[0]]))
 
 
-def _find_meeting(http, headers: Dict, organizers: List[str], join_url: str):
-    """(user id, meeting id) of the meeting with this join link, or None. Every possible organizer is tried: one that
-    Microsoft refuses (not covered by the Teams access policy, not the organizer) does not stop the others; if all
-    were refused and none found it, TranscriptAccessDenied says so."""
-    refused = None
+def _meetings(http, headers: Dict, organizers: List[str], join_url: str):
+    """Each (user id, meeting id) under which the meeting with this join link is found, organizer first. A person
+    Microsoft refuses (not covered by the Teams access policy) is skipped; if all were refused and none found it,
+    TranscriptAccessDenied says so."""
+    refused, found_any = None, False
     for email in organizers:
         try:
             user = _get(http, f"{GRAPH}/users/{quote(email)}?$select=id", headers)
@@ -115,18 +118,32 @@ def _find_meeting(http, headers: Dict, organizers: List[str], join_url: str):
             continue
         meetings = found.json().get("value") or [] if found.status_code == 200 else []
         if meetings:
-            return user_id, meetings[0]["id"]
-    if refused is not None:
+            found_any = True
+            yield user_id, meetings[0]["id"]
+    if refused is not None and not found_any:
         raise refused
-    return None
+
+
+def _find_meeting(http, headers: Dict, organizers: List[str], join_url: str):
+    """The first (user id, meeting id) of the meeting with this join link, or None."""
+    return next(_meetings(http, headers, organizers, join_url), None)
 
 
 def fetch_transcript(organizers: List[str], join_url: str, *, http=requests, token: Optional[str] = None) -> Optional[str]:
     """The meeting's transcript as text; None when the meeting has none. Raises TranscriptAccessDenied."""
     headers = {"Authorization": f"Bearer {token or _token()}"}
-    meeting = _find_meeting(http, headers, organizers, join_url)
-    if meeting is None:
-        return None
+    refused = None
+    for meeting in _meetings(http, headers, organizers, join_url):
+        try:  # a person who is not the organizer may be refused the transcript: the next one is tried (#740)
+            return _transcript(http, headers, meeting)
+        except TranscriptAccessDenied as exc:
+            refused = exc
+    if refused is not None:
+        raise refused
+    return None
+
+
+def _transcript(http, headers: Dict, meeting) -> Optional[str]:
     base = f"{GRAPH}/users/{meeting[0]}/onlineMeetings/{meeting[1]}/transcripts"
     listed = _get(http, base, headers)
     transcripts = listed.json().get("value") or [] if listed.status_code == 200 else []
@@ -146,14 +163,17 @@ def fetch_transcript(organizers: List[str], join_url: str, *, http=requests, tok
 def prepare_meeting(organizers: List[str], join_url: str, *, http=requests, token: Optional[str] = None) -> bool:
     """Switch on automatic recording and transcription. True when the meeting was found and updated."""
     headers = {"Authorization": f"Bearer {token or _token()}"}
-    meeting = _find_meeting(http, headers, organizers, join_url)
-    if meeting is None:
-        return False
-    response = http.patch(f"{GRAPH}/users/{meeting[0]}/onlineMeetings/{meeting[1]}", headers=headers,
-                          json={"recordAutomatically": True, "allowTranscription": True}, timeout=TIMEOUT_SECONDS)
-    if response.status_code in (401, 403):
-        raise TranscriptAccessDenied(f"Microsoft refused to update the meeting: {response.text[:200]}")
-    return response.status_code < 300
+    refused = None
+    for meeting in _meetings(http, headers, organizers, join_url):
+        response = http.patch(f"{GRAPH}/users/{meeting[0]}/onlineMeetings/{meeting[1]}", headers=headers,
+                              json={"recordAutomatically": True, "allowTranscription": True}, timeout=TIMEOUT_SECONDS)
+        if response.status_code in (401, 403):  # not the organizer (3003): the next person is tried (#740)
+            refused = TranscriptAccessDenied(f"Microsoft refused to update the meeting: {response.text[:200]}")
+            continue
+        return response.status_code < 300
+    if refused is not None:
+        raise refused
+    return False
 
 
 def _job_and_candidate(db: Session, interview: Interview):
@@ -356,27 +376,52 @@ def run_interview_transcripts_job(db: Session, *, now: Optional[datetime] = None
             created += bool(ensure_online_meeting(db, interview_id, http=http))
         except MeetingNotCreated as exc:
             logger.error(f"[InterviewTranscript] meeting for interview {interview_id} not created: {exc}")
-    if blocked:
-        return {"prepared": 0, "fetched": 0, "created": created, "blocked": blocked}
-    try:
-        upcoming = db.query(Interview).filter(teams, Interview.status == "Scheduled", Interview.start_time > now,
-                                              Interview.start_time <= now + timedelta(days=PREPARE_WITHIN_DAYS)).all()
-        for interview in upcoming:
+    if blocked:  # a run that could do nothing is a failure, shown on the job health screen (#740)
+        raise TranscriptAccessDenied(f"recording and transcripts are not possible: {blocked}")
+    refused: Dict[int, str] = {}  # one meeting Microsoft refuses does not stop the others (#740)
+    upcoming = db.query(Interview).filter(teams, Interview.status == "Scheduled", Interview.start_time > now,
+                                          Interview.start_time <= now + timedelta(days=PREPARE_WITHIN_DAYS)).all()
+    for interview in upcoming:
+        try:
             done = prepare_meeting(_organizers(db, interview), interview.meeting_link, http=http)
-            prepared += bool(done)
-            not_found += not done
-        finished = (db.query(Interview).outerjoin(InterviewLog, InterviewLog.interview_id == Interview.id)
-                    .filter(teams, Interview.status != "Cancelled", InterviewLog.transcript_text.is_(None),
-                            Interview.end_time <= now - timedelta(minutes=FETCH_AFTER_MINUTES),
-                            Interview.end_time >= now - timedelta(days=FETCH_FOR_DAYS)).all())
-        for interview in finished:
+        except TranscriptAccessDenied as exc:
+            refused[interview.id] = f"recording not switched on: {exc}"
+            continue
+        prepared += bool(done)
+        not_found += not done
+    finished = (db.query(Interview).outerjoin(InterviewLog, InterviewLog.interview_id == Interview.id)
+                .filter(teams, Interview.status != "Cancelled", InterviewLog.transcript_text.is_(None),
+                        Interview.end_time <= now - timedelta(minutes=FETCH_AFTER_MINUTES),
+                        Interview.end_time >= now - timedelta(days=FETCH_FOR_DAYS)).all())
+    for interview in finished:
+        try:
             text = fetch_transcript(_organizers(db, interview), interview.meeting_link, http=http)
-            if text:
-                save_transcript(db, interview, text)
-                fetched += 1
-    except TranscriptAccessDenied as exc:
-        logger.error(f"[InterviewTranscript] Teams access is not set up, nothing more fetched this run: {exc}")
-        return {"prepared": prepared, "fetched": fetched, "created": created, "blocked": str(exc)[:300]}
-    logger.info(f"[InterviewTranscript] {created} created, {prepared} prepared ({not_found} not found), {fetched} fetched")
-    return {"prepared": prepared, "fetched": fetched, "created": created, "not_found": not_found,
-            "blocked": None}
+        except TranscriptAccessDenied as exc:
+            refused[interview.id] = f"transcript not read: {exc}"
+            continue
+        if text:
+            save_transcript(db, interview, text)
+            _note(db, interview, "Teams transcript fetched; the post-interview analysis now uses it.")
+            fetched += 1
+        elif interview.end_time <= now - timedelta(hours=NO_TRANSCRIPT_AFTER_HOURS):
+            _note(db, interview, "No Teams transcript: the meeting was not transcribed (transcription was not "
+                                 "switched on in the call). The panel's feedback is used on its own.")
+    summary = {"prepared": prepared, "fetched": fetched, "created": created, "not_found": not_found,
+               "refused": len(refused)}
+    logger.info(f"[InterviewTranscript] {summary}")
+    if refused:
+        detail = "; ".join(f"interview {i}: {why[:160]}" for i, why in sorted(refused.items())[:10])
+        raise TranscriptAccessDenied(f"{summary}. Microsoft refused {len(refused)} meeting(s): {detail}")
+    return summary
+
+
+def _note(db: Session, interview: Interview, note: str) -> None:
+    """One history line per interview and message (the job runs every few minutes)."""
+    from app.models.candidate_history import CandidateHistory
+
+    text = f"Interview {interview.id}: {note}"
+    if db.query(CandidateHistory.id).filter(CandidateHistory.candidateID == interview.candidate_id,
+                                            CandidateHistory.note == text).first() is None:
+        db.add(CandidateHistory(candidateID=interview.candidate_id, event_type="Interview Transcript", note=text,
+                                performed_by_name="Thunder"))
+        db.commit()

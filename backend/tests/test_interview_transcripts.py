@@ -112,9 +112,63 @@ def test_the_job_keeps_the_transcript_once(db, w):
 
 
 def test_a_microsoft_refusal_is_reported_not_hidden(db, w):
-    result = service.run_interview_transcripts_job(db, http=FakeGraph(refuse=True))
-    assert "access policy" in result["blocked"] and result["fetched"] == 0
+    with pytest.raises(service.TranscriptAccessDenied, match="access policy"):  # a failed run, not a "success"
+        service.run_interview_transcripts_job(db, http=FakeGraph(refuse=True))
     assert db.get(InterviewLog, w.interview.id) is None
+
+
+class OrganizerOnly(FakeGraph):
+    """#740: the meeting is found under a panel member too, but only the organizer (the HRMS mailbox) may change it
+    or read its transcript; one upcoming meeting is refused outright."""
+    def __init__(self, refused_link=None):
+        super().__init__()
+        self.refused_link = refused_link
+
+    def get(self, url, headers=None, timeout=None, params=None):
+        if url.endswith("?$select=id"):
+            return Reply(body={"id": "mailbox" if "thunder" in url.lower() or "hrms" in url.lower() else "panel"})
+        if self.refused_link and params and self.refused_link in params.get("$filter", ""):
+            return Reply(body={"value": [{"id": "m-refused"}]})
+        if "/users/panel/" in url and url.endswith("/transcripts"):
+            return Reply(403, text="3003: not the organizer")
+        return super().get(url, headers, timeout, params)
+
+    def patch(self, url, headers=None, json=None, timeout=None):
+        if "/users/panel/" in url or "m-refused" in url:
+            return Reply(403, text='{"error":{"code":"Forbidden","message":"3003: User is not authorized to update meeting"}}')
+        return super().patch(url, headers, json, timeout)
+
+
+def test_the_organizer_is_tried_first(db, w, monkeypatch):
+    from app.core.config import settings
+
+    assert service._organizers(db, w.interview)[0] == settings.THUNDER_MAILBOX
+
+
+def test_one_refused_meeting_does_not_stop_the_others_and_the_run_fails(db, w, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "THUNDER_MAILBOX", "hrms@example.com")
+    upcoming = Interview(panel_id=w.panel.id, candidate_id=w.candidate.candidateID, status="Scheduled", mode="ONLINE",
+                         start_time=datetime.utcnow() + timedelta(days=1), end_time=datetime.utcnow() + timedelta(days=1, hours=1),
+                         meeting_link="https://teams.microsoft.com/meet/refused")
+    db.add(upcoming)
+    db.commit()
+    with pytest.raises(service.TranscriptAccessDenied, match=f"interview {upcoming.id}"):
+        service.run_interview_transcripts_job(db, http=OrganizerOnly(refused_link="meet/refused"))
+    assert "BillingCenter" in db.get(InterviewLog, w.interview.id).transcript_text  # the finished one still fetched
+
+
+def test_no_transcript_is_said_once_on_the_history(db, w):
+    from app.models.candidate_history import CandidateHistory
+
+    w.interview.end_time = datetime.utcnow() - timedelta(hours=8)
+    db.commit()
+    for _ in range(2):
+        service.run_interview_transcripts_job(db, http=FakeGraph(transcripts=False))
+    notes = [h.note for h in db.query(CandidateHistory).filter_by(candidateID=w.candidate.candidateID,
+                                                                    event_type="Interview Transcript")]
+    assert len(notes) == 1 and "not transcribed" in notes[0]
 
 
 def test_upcoming_teams_interviews_get_transcription_on(db, w):
