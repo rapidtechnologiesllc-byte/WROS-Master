@@ -161,6 +161,10 @@ _JOBS = (
     # working days copies the reporting manager, 7 the BU head (#741, CEO 2026-12-11)
     ScheduledJob("task_followups", "app.services.task_followup_service:run_task_followups",
                  timedelta(hours=1), timeout_s=300),
+    # internal only: each employee's morning digest, 8 am their time, Mon-Fri: birthdays, anniversaries, their tasks
+    # due and overdue, and the day's learning (#751, CEO 2026-12-12)
+    ScheduledJob("employee_digest", "app.services.employee_digest_service:run_employee_digest",
+                 timedelta(hours=1), timeout_s=600),
     ScheduledJob("task_due_reminders", "app.services.task_notification_service:run_due_reminders",
                  timedelta(minutes=5), timeout_s=120,
                  backlog_guard="app.services.task_notification_service:backlog_guard"),
@@ -226,7 +230,8 @@ ABOUT: Dict[str, str] = {
     "asset_sweep": "Asset ledger checks: returns, clearances, couriers",
     "performance_reviews": "Schedules performance reviews by the reporting chain",
     "task_due_reminders": "Emails people when their open tasks fall due",
-    "task_followups": "Follows up daily on tasks due soon or overdue, up the chain, until they are done",
+    "task_followups": "Escalates tasks overdue 3+ working days to the manager, 7+ to the BU head",
+    "employee_digest": "Each employee's morning digest: birthdays, anniversaries, tasks and the day's learning",
     "expense_escalations": "Escalates expense approvals left waiting",
     "notification_release": "Sends notifications held outside business hours",
     "reported_issue_retest_close": "Closes reported issues left waiting for a retest",
