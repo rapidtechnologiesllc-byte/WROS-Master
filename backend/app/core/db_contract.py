@@ -105,6 +105,9 @@ def initialize_database():
         # Step 10: candidate certifications typed before the catalogue link the entry they match (#667, idempotent)
         _initialize_certification_links()
 
+        # Step 11: the daily learning topics of the employee digest (#751, idempotent; never overwrites edits)
+        _initialize_daily_learning_topics()
+
         logger.info("[OK] Database contract validated - all systems ready")
 
     except Exception as e:
@@ -563,6 +566,43 @@ def _initialize_linkedin_outreach_tasks():
         logger.error(f"[Contract] LinkedIn outreach task backfill failed (startup continues): {e}", exc_info=True)
     finally:
         db.close()
+
+# CEO 2026-12-12 (#751): week A as given; week B the 5 topics added ("you can add 5 more topics"). Editable in the
+# daily_learning_topics table; this seeds only the ones missing.
+DAILY_LEARNING_TOPICS = [
+    ("A", 0, "Technology", "technology breakthrough workplace"),
+    ("A", 1, "Finance", "personal finance markets economy"),
+    ("A", 2, "Personal Health", "health study wellbeing tips"),
+    ("A", 3, "Organizational Health, Growth and Well-being", "workplace culture employee wellbeing study"),
+    ("A", 4, "Fraud and Cyber Safety", "phishing scam cyber fraud warning"),
+    ("B", 0, "AI at Work", "AI tools productivity workplace"),
+    ("B", 1, "Insurance Industry", "property casualty insurance carriers Guidewire"),
+    ("B", 2, "Career Growth and Skills", "career skills in demand jobs"),
+    ("B", 3, "Leadership and Communication", "leadership communication management study"),
+    ("B", 4, "Data Privacy and Compliance", "data privacy law DPDP compliance"),
+]
+
+
+def _initialize_daily_learning_topics():
+    """The two-week rotation of daily learning topics, for each tenant, where missing (#751)."""
+    from app.models.daily_learning import DailyLearningTopic
+    from app.models.tenant import Tenant
+
+    db = SessionLocal()
+    try:
+        for (tenant_id,) in db.query(Tenant.id).all():
+            have = {(t.week, t.weekday) for t in db.query(DailyLearningTopic).filter_by(tenant_id=tenant_id)}
+            for week, weekday, name, query in DAILY_LEARNING_TOPICS:
+                if (week, weekday) not in have:
+                    db.add(DailyLearningTopic(tenant_id=tenant_id, week=week, weekday=weekday, name=name,
+                                              news_query=query))
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[Contract] daily learning topics not seeded (startup continues): {e}", exc_info=True)
+    finally:
+        db.close()
+
 
 def _initialize_certification_links():
     """Link free-text candidate certifications to the catalogue entry they match exactly (#667)."""

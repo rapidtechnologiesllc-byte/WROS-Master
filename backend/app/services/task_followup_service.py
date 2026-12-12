@@ -111,7 +111,7 @@ def run_task_followups(db: Session, now: Optional[datetime] = None) -> Dict:
         by_person[task.assigned_to_user_id].append(task)
     users = {u.UserID: u for u in db.query(Users).filter(Users.UserID.in_(list(by_person))).all()} if by_person else {}
 
-    result = {"people": 0, "managers": 0, "bu_heads": 0, "failed": 0}
+    result = {"managers": 0, "bu_heads": 0, "failed": 0}
     escalations: Dict[tuple, Dict] = {}
     for user_id, own in by_person.items():
         user = users.get(user_id)
@@ -126,12 +126,7 @@ def run_task_followups(db: Session, now: Optional[datetime] = None) -> Dict:
         own.sort(key=lambda t: t.due_date)
         late = [t for t in own if working_days_overdue(t.due_date.date(), today)]
         try:
-            subject = (f"{len(late)} overdue task{'s' if len(late) != 1 else ''} need you" if late
-                       else f"{len(own)} task{'s' if len(own) != 1 else ''} due soon")
-            if _send(db, user, f"task-followup-{user_id}-{today:%Y%m%d}", subject,
-                     "These tasks are waiting on you. Each one stops appearing here once it is done:",
-                     [_line(t, today) for t in own], own):
-                result["people"] += 1
+            # #751: the person's own list is in their morning digest (employee_digest); only escalations here
             for role, threshold in (("manager", MANAGER_AFTER_DAYS), ("bu_head", BU_HEAD_AFTER_DAYS)):
                 stuck = [t for t in late if working_days_overdue(t.due_date.date(), today) >= threshold]
                 boss = _bosses(db, user).get(role) if stuck else None
