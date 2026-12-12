@@ -17,6 +17,7 @@ from tests import factories
 from tests.hiring_fixtures import full_access_role
 from tests.scope_fixtures import ApiClient
 
+_REAL_RECORD_AND_TRANSCRIBE = performance_teams.record_and_transcribe  # tests stub it; one test checks it
 JOINED = date(2026, 1, 5)
 TODAY = date(2026, 1, 20)
 
@@ -26,6 +27,8 @@ def _teams_off_unless_a_test_turns_it_on(monkeypatch):
     """Teams booking and fetching are on in production; the tests fake Microsoft where they need it."""
     monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", False)
     monkeypatch.setattr(settings, "PERF_REVIEW_FETCH_RECORDINGS", False)
+    monkeypatch.setattr(performance_teams, "find_series", lambda subject: None)  # no meeting booked before
+    monkeypatch.setattr(performance_teams, "record_and_transcribe", lambda join_url: None)
 
 
 @pytest.fixture
@@ -215,7 +218,8 @@ def test_the_bu_head_and_partner_review_only_their_reporting_tree(db, world):
     assert plan == {"MANAGER": world.manager.UserID, "BU_HEAD": world.bu_head.UserID, "PARTNER": world.partner.UserID}
 
 
-def test_a_booking_failure_is_recorded_and_not_retried(db, world, monkeypatch):
+def test_a_booking_failure_is_recorded_and_tried_again_next_run(db, world, monkeypatch):
+    """#741: a failure was final, so Troy's reviews were never booked; now each run tries again."""
     calls = []
 
     def fail(**kw):
@@ -229,7 +233,7 @@ def test_a_booking_failure_is_recorded_and_not_retried(db, world, monkeypatch):
     assert review.status == "PENDING" and "HTTP 403" in review.meeting_note
     count = len(calls)
     _open(db, world)
-    assert len(calls) == count
+    assert len(calls) == count + 1
 
 
 def _scheduled(db, world):
@@ -400,3 +404,77 @@ def test_my_performance_works_without_an_employee_record(db, api, world):
     data = owed.json()
     assert data["employee_id"] is None and data["reviews"] == []
     assert [r["level_label"] for r in data["to_review"]] == ["Reporting manager"]
+
+
+# --- #741: meetings that were booked but lost, retried bookings, and a one-off at a free time ------------------
+
+def test_a_series_already_on_the_calendars_is_adopted_not_booked_twice(db, world, monkeypatch):
+    """#741: the series was booked, then the recording step failed and its id was thrown away."""
+    booked = []
+    monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
+    monkeypatch.setattr(performance_teams, "find_series", lambda subject: ("event-old", "https://teams.example/join/old"))
+    monkeypatch.setattr(performance_teams, "record_and_transcribe", lambda join_url: None)
+    monkeypatch.setattr(performance_teams, "book_series", lambda **kw: booked.append(kw) or ("x", "y"))
+    _open(db, world)
+    review = _reviews(db, world, level="MANAGER")[0]
+    assert booked == [] and review.status == "SCHEDULED"
+    assert review.meeting_join_url == "https://teams.example/join/old"
+
+
+def test_a_failed_recording_switch_keeps_the_booked_meeting(monkeypatch):
+    def refuse(join_url):
+        raise performance_teams.GraphError("Finding the Teams meeting: HTTP 400 not a valid GUID")
+
+    monkeypatch.setattr(performance_teams, "_online_meeting_id", refuse)
+    assert "GUID" in _REAL_RECORD_AND_TRANSCRIBE("https://teams.example/join/1")  # reported, not raised
+
+
+def test_the_meeting_lookup_uses_the_mailbox_account_id(monkeypatch):
+    calls = []
+
+    class Reply:
+        status_code = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    def get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        return Reply({"id": "0000-guid"} if url.endswith("?$select=id") else {"value": [{"id": "m1"}]})
+
+    monkeypatch.setattr(performance_teams, "_headers", lambda: {})
+    monkeypatch.setattr(performance_teams.requests, "get", get)
+    performance_teams._organizer_ids.clear()
+    assert performance_teams._online_meeting_id("https://teams.example/join/1") == "m1"
+    assert calls[-1].endswith("/users/0000-guid/onlineMeetings")
+
+
+def test_without_a_series_the_review_is_booked_at_a_free_time_two_days_before_due(db, world, monkeypatch):
+    """CEO 2026-12-11: "start at due date - 2 and try to auto schedule"."""
+    from datetime import date, datetime as dt
+
+    from app.services import interview_slot_service
+
+    monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
+    monkeypatch.setattr(performance_teams, "find_series", lambda subject: None)
+    monkeypatch.setattr(performance_teams, "record_and_transcribe", lambda join_url: None)
+
+    def no_series(**kw):
+        raise performance_teams.GraphError("Booking the recurring Teams meeting: HTTP 403")
+
+    one_off = []
+    monkeypatch.setattr(performance_teams, "book_series", no_series)
+    monkeypatch.setattr(performance_teams, "book_meeting",
+                        lambda **kw: one_off.append(kw) or ("event-2", "https://teams.example/join/2"))
+    _open(db, world)  # 20 Jan: due 31 Jan is more than 2 days away -- not booked yet, the reason kept
+    review = _reviews(db, world, level="MANAGER")[0]
+    assert one_off == [] and review.meeting_start is None and "HTTP 403" in review.meeting_note
+    slot = (dt(2026, 1, 30, 10, 0), dt(2026, 1, 30, 10, 30))
+    monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: [slot])
+    _open(db, world, today=date(2026, 1, 29))
+    review = _reviews(db, world, level="MANAGER")[0]
+    assert review.status == "SCHEDULED" and review.meeting_start == slot[0]
+    assert one_off[0]["attendee_emails"] == [world.manager.UserEmail, world.employee.email]

@@ -507,7 +507,7 @@ class Settings:
     SCHEDULED_JOBS_DEFAULT: str = (
         "timesheet_draft_creation,timesheet_reminders,ar_follow_up,expire_bu_ownerships,expense_escalations,"
         "daily_revenue_scan,engagement_metrics,hiring_pipeline_sweep,client_start_date,auto_invoicing,"
-        "utilization_snapshot,renewal_alerts,po_expiry_alerts,performance_reviews,task_due_reminders,"
+        "utilization_snapshot,renewal_alerts,po_expiry_alerts,performance_reviews,task_due_reminders,task_followups,"
         "notification_release,certification_expiry,reconciliation_scan,sub_vendor_new_roles,interview_transcripts,flash_auto_missions,welcome_followup,m365_license_check,occasion_emails,interview_feedback,resume_refresh,submitted_candidates_backfill,client_contact_hold_sweep,reported_issue_retest_close,interview_consistency"
     )
     SCHEDULED_JOBS_ENABLED: str = os.getenv("SCHEDULED_JOBS_ENABLED", "")

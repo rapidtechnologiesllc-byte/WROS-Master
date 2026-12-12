@@ -8,6 +8,7 @@ Permissions the Graph app needs (granted by an Azure / Teams admin):
 
 Every failure raises GraphError with Microsoft's message, so the caller records why on the review.
 """
+import logging
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 from urllib.parse import quote
@@ -17,6 +18,7 @@ import requests
 from app.services.email_service import EmailService
 
 GRAPH = "https://graph.microsoft.com/v1.0"
+logger = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 30
 
 
@@ -42,6 +44,20 @@ def _organizer() -> str:
     return quote(EmailService.SERVICE_EMAIL)
 
 
+_organizer_ids: dict = {}
+
+
+def _organizer_id() -> str:
+    """The organizer's account id: Microsoft's onlineMeetings paths take the id, not the address (#741: "The userId
+    in request URL is not a valid GUID" stopped every review meeting)."""
+    email = EmailService.SERVICE_EMAIL
+    if email not in _organizer_ids:
+        response = _check(requests.get(f"{GRAPH}/users/{quote(email)}?$select=id", headers=_headers(),
+                                       timeout=TIMEOUT_SECONDS), "Finding the HRMS mailbox account")
+        _organizer_ids[email] = response.json()["id"]
+    return _organizer_ids[email]
+
+
 def book_meeting(*, subject: str, body_html: str, start: datetime, end: datetime, timezone: str,
                  attendee_emails: list) -> Tuple[str, Optional[str]]:
     """Create the Teams calendar event on every attendee's calendar. Returns (event id, join url)."""
@@ -63,7 +79,7 @@ def book_meeting(*, subject: str, body_html: str, start: datetime, end: datetime
 
 
 def _online_meeting_id(join_url: str) -> str:
-    response = _check(requests.get(f"{GRAPH}/users/{_organizer()}/onlineMeetings", headers=_headers(),
+    response = _check(requests.get(f"{GRAPH}/users/{_organizer_id()}/onlineMeetings", headers=_headers(),
                                    params={"$filter": f"JoinWebUrl eq '{join_url}'"}, timeout=TIMEOUT_SECONDS),
                       "Finding the Teams meeting")
     meetings = response.json().get("value") or []
@@ -75,7 +91,7 @@ def _online_meeting_id(join_url: str) -> str:
 def record_automatically(join_url: str) -> None:
     """Turn on automatic recording, so the session is recorded without anyone pressing Record."""
     meeting_id = _online_meeting_id(join_url)
-    _check(requests.patch(f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}", headers=_headers(),
+    _check(requests.patch(f"{GRAPH}/users/{_organizer_id()}/onlineMeetings/{meeting_id}", headers=_headers(),
                           json={"recordAutomatically": True}, timeout=TIMEOUT_SECONDS),
            "Turning on automatic recording")
 
@@ -84,7 +100,7 @@ def fetch_recording(join_url: str, max_bytes: int) -> Optional[bytes]:
     """The meeting's first recording, or None when Teams has none yet (still processing, or the
     meeting did not happen)."""
     meeting_id = _online_meeting_id(join_url)
-    base = f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}/recordings"
+    base = f"{GRAPH}/users/{_organizer_id()}/onlineMeetings/{meeting_id}/recordings"
     recordings = _check(requests.get(base, headers=_headers(), timeout=TIMEOUT_SECONDS),
                         "Listing the meeting recordings").json().get("value") or []
     if not recordings:
@@ -130,11 +146,36 @@ def book_series(*, subject: str, body_html: str, first_start: datetime, minutes:
     event = response.json()
     join_url = (event.get("onlineMeeting") or {}).get("joinUrl")
     if join_url:
+        record_and_transcribe(join_url)
+    return event["id"], join_url
+
+
+def record_and_transcribe(join_url: str) -> Optional[str]:
+    """Switch on automatic recording and transcription. Returns why it could not be done, or None. The meeting is
+    already on everyone's calendar, so a failure here never loses it (#741)."""
+    try:
         meeting_id = _online_meeting_id(join_url)
-        _check(requests.patch(f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}", headers=_headers(),
+        _check(requests.patch(f"{GRAPH}/users/{_organizer_id()}/onlineMeetings/{meeting_id}", headers=_headers(),
                               json={"recordAutomatically": True, "allowTranscription": True}, timeout=TIMEOUT_SECONDS),
                "Turning on automatic recording and transcription")
-    return event["id"], join_url
+    except GraphError as exc:
+        logger.error(f"[PerformanceTeams] recording not switched on for {join_url[:60]}: {exc}")
+        return str(exc)
+    return None
+
+
+def find_series(subject: str) -> Optional[Tuple[str, Optional[str]]]:
+    """A recurring meeting with this subject already on the HRMS calendar (booked before its id was lost): (event
+    id, join url), so it is adopted rather than booked twice."""
+    escaped = subject.replace("'", "''")
+    response = _check(requests.get(f"{GRAPH}/users/{_organizer()}/events", headers=_headers(),
+                                   params={"$filter": f"subject eq '{escaped}'",
+                                           "$select": "id,type,subject,onlineMeeting,isCancelled", "$top": "10"},
+                                   timeout=TIMEOUT_SECONDS), "Looking for the recurring meeting")
+    for event in response.json().get("value") or []:
+        if event.get("type") == "seriesMaster" and not event.get("isCancelled"):
+            return event["id"], (event.get("onlineMeeting") or {}).get("joinUrl")
+    return None
 
 
 def cancel_series(event_id: str, note: str) -> None:
@@ -160,7 +201,7 @@ def _in_window(item: dict, start: datetime, end: datetime) -> bool:
 def fetch_occurrence_recording(join_url: str, start: datetime, end: datetime, max_bytes: int) -> Optional[bytes]:
     """The recording made at this occurrence of a recurring meeting (by its time), or None."""
     meeting_id = _online_meeting_id(join_url)
-    base = f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}/recordings"
+    base = f"{GRAPH}/users/{_organizer_id()}/onlineMeetings/{meeting_id}/recordings"
     recordings = [r for r in _check(requests.get(base, headers=_headers(), timeout=TIMEOUT_SECONDS),
                                     "Listing the meeting recordings").json().get("value") or []
                   if _in_window(r, start, end)]
@@ -182,7 +223,7 @@ def fetch_occurrence_transcript(join_url: str, start: datetime, end: datetime) -
     from app.services.interview_transcript_service import vtt_to_text
 
     meeting_id = _online_meeting_id(join_url)
-    base = f"{GRAPH}/users/{_organizer()}/onlineMeetings/{meeting_id}/transcripts"
+    base = f"{GRAPH}/users/{_organizer_id()}/onlineMeetings/{meeting_id}/transcripts"
     transcripts = [t for t in _check(requests.get(base, headers=_headers(), timeout=TIMEOUT_SECONDS),
                                      "Listing the meeting transcripts").json().get("value") or []
                    if _in_window(t, start, end)]
