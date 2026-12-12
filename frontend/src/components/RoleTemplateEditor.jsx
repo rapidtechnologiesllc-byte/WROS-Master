@@ -173,6 +173,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
     setSaving(true);
     try {
       if (mode === 'create') {
+        // One request with the permission list, as on edit (#759): the template and its permissions are saved together
         const response = await apiRequest('/admin/role-templates', {
           method: 'POST',
           body: JSON.stringify({
@@ -180,13 +181,9 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
             display_name: formData.name,
             description: formData.description,
             specialization: formData.specialization,
-            permissions: []
+            permissions: permissionPayload()
           })
         });
-
-        // Store permissions after creating template
-        const newTemplateId = response.data.id;
-        await savePermissions(newTemplateId);
 
         setActionSuccess('Role template created successfully');
 
@@ -197,17 +194,16 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
         if (onSuccess) onSuccess(response.data);
         onClose();
       } else {
+        // One request with the whole permission list: the server replaces them in one commit (#759). A save
+        // that fails now fails visibly and the editor stays open, instead of closing on a half-applied save.
         await apiRequest(`/admin/role-templates/${templateId}`, {
           method: 'PUT',
           body: JSON.stringify({
             description: formData.description,
             ...(ownerRole ? {} : { specialization: formData.specialization }),
-            permissions: []
+            permissions: permissionPayload()
           })
         });
-
-        // Update permissions for existing template
-        await savePermissions(templateId);
 
         setActionSuccess('Role template updated successfully');
 
@@ -225,47 +221,28 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
     }
   };
 
-  const savePermissions = async (tId) => {
-    // Get all resources from modules
-    const allResources = {};
-    if (Array.isArray(modules)) {
-      modules.forEach(module => {
-        const resources = module.resources || [];
-        resources.forEach(resource => {
-          const resName = resource.name || resource.resource_name;
-          allResources[resName] = resource;
-        });
+  // The permission list as the server takes it: { resource_id, can_view, ... } for every resource on the screen.
+  // A resource with no id on the screen fails the save; it is never left out silently (#759).
+  const permissionPayload = () => {
+    const ids = {};
+    (Array.isArray(modules) ? modules : []).forEach((module) => {
+      (module.resources || []).forEach((resource) => {
+        ids[resource.name || resource.resource_name] = resource.id;
       });
-    }
-
-    // Grant or revoke permissions
-    for (const [resourceName, perms] of Object.entries(permissions)) {
-      for (const [action, enabled] of Object.entries(perms)) {
-        try {
-          if (enabled) {
-            await apiRequest(`/admin/role-templates/${tId}/grant-permission`, {
-              method: 'POST',
-              body: JSON.stringify({
-                resource_name: resourceName,
-                action: action
-              })
-            });
-          } else {
-            await apiRequest(`/admin/role-templates/${tId}/revoke-permission`, {
-              method: 'POST',
-              body: JSON.stringify({
-                resource_name: resourceName,
-                action: action
-              })
-            });
-          }
-        } catch (err) {
-          const errorMsg = `Failed to ${enabled ? 'grant' : 'revoke'} ${resourceName} ${action}: ${err.message}`;
-          console.error(errorMsg, err);
-          throw new Error(errorMsg);
-        }
+    });
+    return Object.entries(permissions).map(([resourceName, perms]) => {
+      const resourceId = ids[resourceName] ?? (/^resource_(\d+)$/.exec(resourceName) || [])[1];
+      if (resourceId === undefined) {
+        throw new Error(`The screen does not know the resource "${resourceName}". Reload the page and try again.`);
       }
-    }
+      return {
+        resource_id: Number(resourceId),
+        can_view: Boolean(perms.view),
+        can_create: Boolean(perms.create),
+        can_edit: Boolean(perms.edit),
+        can_delete: Boolean(perms.delete),
+      };
+    });
   };
 
   if (loading) {
