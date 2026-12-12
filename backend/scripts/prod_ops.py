@@ -536,6 +536,80 @@ def thunder_why(candidate_id: str) -> int:
         db.close()
 
 
+def perf_meetings(action: str) -> int:
+    """#755: review meetings. cancel-dry (default) lists every future review meeting and recurring series; cancel
+    cancels them in Outlook (attendees told) and clears them in WROS, so the job books each pair again at a time both
+    work and are free; plan shows the times the job would book now, sending nothing."""
+    from datetime import date, datetime
+
+    from app.core.database import SessionLocal
+    from app.models.performance import PerformanceReview, PerformanceReviewSeries
+    from app.services import performance_teams
+    from app.services import review_meeting_service as meetings
+
+    db = SessionLocal()
+    now = datetime.utcnow()
+    try:
+        if action == "plan":
+            booked = meetings.auto_book(db, now=now, today=date.today(), dry_run=True)
+            rows = (db.query(PerformanceReview).filter(PerformanceReview.status == "SCHEDULED",
+                                                       PerformanceReview.meeting_start >= now)
+                    .order_by(PerformanceReview.reviewer_user_id, PerformanceReview.meeting_start).all())
+            for review in rows:
+                pair = meetings.pair_for(db, review)
+                hours = meetings._hours_pair(db, pair)
+                say(f"  {review.meeting_start:%a %d %b %H:%M} UTC | {pair.reviewer.UserName if pair.reviewer else '?'} "
+                    f"({hours[0].label}) with {pair.employee.first_name} {pair.employee.last_name} ({hours[1].label})"
+                    f" | {review.level} {review.period_start}..{review.period_end}")
+            waiting = db.query(PerformanceReview).filter(PerformanceReview.status.in_(("PENDING", "MISSED")),
+                                                         PerformanceReview.meeting_start.is_(None),
+                                                         PerformanceReview.meeting_note.isnot(None)).all()
+            for review in waiting:
+                say(f"  not booked: {review.id[:8]} {review.meeting_note[:140]}")
+            say(f"perf-meetings plan: {booked} would be booked now (nothing sent)")
+            db.rollback()
+            return 0
+        real = action == "cancel"
+        note = ("This review meeting was booked at a time that did not suit. A new time is being found from both "
+                "calendars, in both people's working hours.")
+        events = {}
+        for series in db.query(PerformanceReviewSeries).filter(PerformanceReviewSeries.cancelled_at.is_(None)).all():
+            if series.event_id:
+                events[series.event_id] = f"series {series.id[:8]} reviewer {series.reviewer_user_id[-8:]}"
+            if real:
+                series.cancelled_at = now
+        reviews = db.query(PerformanceReview).filter(PerformanceReview.meeting_start >= now).all()
+        for review in reviews:
+            if review.meeting_event_id and review.meeting_event_id not in events:
+                events[review.meeting_event_id] = f"review {review.id[:8]} at {review.meeting_start:%d %b %H:%M} UTC"
+        failed = 0
+        for event_id, what in events.items():
+            if not real:
+                say(f"  would cancel {what}")
+                continue
+            try:
+                performance_teams.cancel_meeting(event_id, note)
+                say(f"  cancelled {what}")
+            except performance_teams.GraphError as exc:
+                failed += 1
+                say(f"  FAILED {what}: {exc}")
+        if real and not failed:
+            for review in reviews:
+                review.meeting_start = review.meeting_end = None
+                review.meeting_event_id = review.meeting_join_url = None
+                if review.status == "SCHEDULED":
+                    review.status = "PENDING" if review.due_date >= date.today() else "MISSED"
+                review.meeting_note = "Meeting cancelled (#755): a new time is being found from both calendars."
+            db.commit()
+        elif real:
+            db.rollback()
+        say(f"perf-meetings {action}: {len(events)} meetings, {len(reviews)} reviews"
+            f"{'' if real else ' (dry run: nothing cancelled)'}{f', {failed} failed: nothing cleared' if failed else ''}")
+        return 1 if failed else 0
+    finally:
+        db.close()
+
+
 def perf_probe() -> int:
     """Read-only: what the app loads at login, timed on the live server, and the tables Postgres reads without an
     index. Calls GETs as an org-level user (the widest scope, as the CEO sees it)."""
@@ -797,7 +871,6 @@ def ai_check() -> int:
     """Read-only: is Gemini usable from production? Never prints the key. One tiny call, then the last 7 days of
     logged AI calls (prompt_execution_log) by outcome."""
     import os
-    import re as _re
     import time
     from datetime import datetime, timedelta, timezone
 
@@ -1246,6 +1319,8 @@ def main() -> int:
         return interview_repair(reference)
     if command == "issue-fixed":
         return issue_fixed(os.getenv("OPS_REFERENCE", ""), os.getenv("OPS_NOTE", ""))
+    if command == "perf-meetings":
+        return perf_meetings(os.getenv("OPS_REFERENCE", "").strip() or "cancel-dry")
     if command == "perf-probe":
         return perf_probe()
     if command == "load-stats":

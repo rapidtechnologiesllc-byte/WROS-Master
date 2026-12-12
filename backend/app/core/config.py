@@ -442,19 +442,17 @@ class Settings:
     ASSET_DEFECT_MAX_OPEN_DAYS: int = int(os.getenv("ASSET_DEFECT_MAX_OPEN_DAYS", "7"))
     ASSET_WARRANTY_ALERT_DAYS: int = int(os.getenv("ASSET_WARRANTY_ALERT_DAYS", "30"))
 
-    # Performance reviews (CEO 2026-10-24, app.services.performance_service): the reporting manager
-    # reviews every PERF_REVIEW_MANAGER_DAYS, the BU head every calendar month, the partner every
-    # calendar quarter. The reviewer's task is due at the period end; the meeting is booked in the
-    # last PERF_REVIEW_BOOK_WITHIN_DAYS working days, at PERF_REVIEW_MEETING_HOUR (tenant time).
-    PERF_REVIEW_MANAGER_DAYS: int = int(os.getenv("PERF_REVIEW_MANAGER_DAYS", "14"))  # no longer used (monthly)
+    # Performance reviews (CEO 2026-10-24, app.services.performance_service): the reviewer's task is due at the
+    # period end; the meeting is booked by app.services.review_meeting_service (#755).
     # months between reviews (CEO 2026-12-01): reporting manager, BU head, partner
     PERF_REVIEW_MONTHS: str = os.getenv("PERF_REVIEW_MONTHS", "MANAGER=1,BU_HEAD=2,PARTNER=3")
-    # the recurring meeting: the last such weekday of each period (MO..FR)
-    PERF_REVIEW_WEEKDAY: str = os.getenv("PERF_REVIEW_WEEKDAY", "thursday")
     PERF_REVIEW_RATING_MAX: int = int(os.getenv("PERF_REVIEW_RATING_MAX", "5"))
     PERF_REVIEW_MEETING_MINUTES: int = int(os.getenv("PERF_REVIEW_MEETING_MINUTES", "30"))
-    PERF_REVIEW_MEETING_HOUR: int = int(os.getenv("PERF_REVIEW_MEETING_HOUR", "11"))
-    PERF_REVIEW_BOOK_WITHIN_DAYS: int = int(os.getenv("PERF_REVIEW_BOOK_WITHIN_DAYS", "3"))
+    # #755: a reviewer's review meetings are spread out -- at most this many a day, never two at once -- booked at
+    # least MIN_LEAD_HOURS ahead and within HORIZON_DAYS, in both people's working hours (work_hours_rules)
+    PERF_REVIEW_MAX_PER_DAY: int = int(os.getenv("PERF_REVIEW_MAX_PER_DAY", "2"))
+    PERF_REVIEW_MIN_LEAD_HOURS: int = int(os.getenv("PERF_REVIEW_MIN_LEAD_HOURS", "18"))
+    PERF_REVIEW_HORIZON_DAYS: int = int(os.getenv("PERF_REVIEW_HORIZON_DAYS", "21"))
     # Book the Teams meeting through Microsoft Graph (the Graph app needs Calendars.ReadWrite and
     # OnlineMeetings.ReadWrite.All); off -> the reviewer's task says to set the meeting themselves
     PERF_REVIEW_TEAMS_ENABLED: bool = os.getenv("PERF_REVIEW_TEAMS_ENABLED", "true").lower() == "true"
