@@ -51,6 +51,9 @@ class PerformanceReview(Base):
     meeting_event_id = Column(Text, nullable=True)
     meeting_join_url = Column(Text, nullable=True)
     meeting_note = Column(Text, nullable=True)  # why no meeting was booked, when one was not
+    # #755: a meeting cancelled by a person in WROS is not booked again automatically until someone reschedules it
+    meeting_cancelled_at = Column(DateTime, nullable=True)
+    meeting_cancelled_by = Column(String(512), nullable=True)
     # the recording: fetched from Teams, uploaded, or linked
     recording_source = Column(Enum(*RECORDING_SOURCES, name="performance_recording_source", native_enum=False,
                                    create_constraint=True), nullable=True)
@@ -98,8 +101,8 @@ class PerformanceNote(Base):
 
 
 class PerformanceReviewSeries(Base):
-    """One recurring Teams meeting: a reviewer and an employee at one level, every PERF_REVIEW_MONTHS months on the
-    last PERF_REVIEW_WEEKDAY of the period. Cancelled (and a new one made) when the reviewer changes."""
+    """A recurring Teams meeting a reviewer and an employee had until #755 (2026-12-12), kept as history: each review
+    now gets its own meeting at a time both work and are free. All were cancelled by the perf-meetings ops command."""
     __tablename__ = "performance_review_series"
 
     id = Column(String(64), primary_key=True, default=_uuid)

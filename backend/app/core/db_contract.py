@@ -108,6 +108,9 @@ def initialize_database():
         # Step 11: the daily learning topics of the employee digest (#751, idempotent; never overwrites edits)
         _initialize_daily_learning_topics()
 
+        # Step 12: working hours by country, for staff meetings across time zones (#755, idempotent; never overwrites)
+        _initialize_work_hours_rules()
+
         logger.info("[OK] Database contract validated - all systems ready")
 
     except Exception as e:
@@ -581,6 +584,35 @@ DAILY_LEARNING_TOPICS = [
     ("B", 3, "Leadership and Communication", "leadership communication management study"),
     ("B", 4, "Data Privacy and Compliance", "data privacy law DPDP compliance"),
 ]
+
+
+# CEO 2026-12-12 (#755): "IST works 1-10 IST, US employees 8-5 EST". Editable in work_hours_rules; this seeds the
+# missing ones only.
+WORK_HOURS_RULES = [
+    ("IN", "Asia/Kolkata", "13:00", "22:00"),
+    ("US", "America/New_York", "08:00", "17:00"),
+]
+
+
+def _initialize_work_hours_rules():
+    """Each country's working hours, for each tenant, where missing (#755)."""
+    from app.models.tenant import Tenant
+    from app.models.work_hours import WorkHoursRule
+
+    db = SessionLocal()
+    try:
+        for (tenant_id,) in db.query(Tenant.id).all():
+            have = {r.country_code for r in db.query(WorkHoursRule).filter_by(tenant_id=tenant_id)}
+            for code, zone, start, end in WORK_HOURS_RULES:
+                if code not in have:
+                    db.add(WorkHoursRule(tenant_id=tenant_id, country_code=code, timezone=zone, start_time=start,
+                                         end_time=end))
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[Contract] work hours rules not seeded (startup continues): {e}", exc_info=True)
+    finally:
+        db.close()
 
 
 def _initialize_daily_learning_topics():
@@ -2305,6 +2337,10 @@ def _apply_schema_migrations(db: Session):
         _migration_step(db, f"ticket_templates.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.ticket_templates ADD COLUMN IF NOT EXISTS {column} {kind}")
     # performance reviews keep the occurrence's Teams transcript (CEO 2026-12-01)
+    # #755: a meeting a person cancelled is not booked again on its own
+    for column, kind in (("meeting_cancelled_at", "TIMESTAMP NULL"), ("meeting_cancelled_by", "VARCHAR(512) NULL")):
+        _migration_step(db, f"performance_reviews.{column}",
+                        f"ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS {column} {kind}")
     _migration_step(db, "performance_reviews.transcript_text",
                     "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS transcript_text TEXT NULL")
     _migration_step(db, "performance_reviews.transcript_fetched_at",

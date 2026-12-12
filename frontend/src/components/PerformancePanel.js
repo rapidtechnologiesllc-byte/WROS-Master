@@ -8,7 +8,8 @@ import cx from "../utils/cx";
 import { pill } from "../utils/pill";
 import { alertDialog } from "../utils/dialogs";
 import {
-  addNote, giveFeedback, linkRecording, recordingBlobUrl, uploadRecording, writeReview,
+  addNote, bookReviewMeeting, cancelReviewMeeting, getMeetingTimes, giveFeedback, linkRecording, recordingBlobUrl,
+  uploadRecording, writeReview,
 } from "../services/api/performance";
 
 const STATUS_TONE = {
@@ -51,6 +52,175 @@ function Recording({ review }) {
         <Button variant="secondary" size="sm" onClick={load}><Video className="h-4 w-4" /> Play recording</Button>
       )}
       {error ? <div className="text-xs text-rose-700">{error}</div> : null}
+    </div>
+  );
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const localTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const minutesBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 60000);
+
+// #755: the review meeting -- shown with its join link; its reviewer, their chain or HR can book it at a time both
+// work and are free, move it, change its length or note, or cancel it with a reason. Outlook tells both.
+export function MeetingBox({ review, onSaved }) {
+  const [mode, setMode] = useState(null); // null | "book" | "cancel"
+  const [form, setForm] = useState({ date: "", time: "", minutes: "30", note: "" });
+  const [reason, setReason] = useState("");
+  const [times, setTimes] = useState(null);
+  const [blockers, setBlockers] = useState([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const has = Boolean(review.meeting_start);
+
+  const openBook = () => {
+    const start = has ? new Date(review.meeting_start) : null;
+    setForm({
+      date: start ? localDate(start) : "", time: start ? localTime(start) : "",
+      minutes: String(has && review.meeting_end ? minutesBetween(review.meeting_start, review.meeting_end) : 30),
+      note: "",
+    });
+    setTimes(null);
+    setBlockers([]);
+    setError("");
+    setMode("book");
+  };
+  const close = () => {
+    setMode(null);
+    setError("");
+    setBlockers([]);
+    setReason("");
+  };
+  const findTimes = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      setTimes(await getMeetingTimes(review.id, Number(form.minutes) || 30));
+    } catch (err) {
+      console.error("[Performance] Failed to find meeting times:", err);
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async (anyway) => {
+    if (!form.date || !form.time) {
+      setError("Pick a date and a start time, or one of the free times.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      await bookReviewMeeting(review.id, {
+        start: new Date(`${form.date}T${form.time}`).toISOString(), minutes: Number(form.minutes) || 30,
+        note: form.note.trim() || null, anyway,
+      });
+      close();
+      onSaved && onSaved();
+    } catch (err) {
+      console.error("[Performance] Failed to book the review meeting:", err);
+      if (err.status === 409 && Array.isArray(err.detail?.blockers)) {
+        setBlockers(err.detail.blockers);
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = async () => {
+    if (!reason.trim()) {
+      setError("Say why the meeting is cancelled; both people are told.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      await cancelReviewMeeting(review.id, reason.trim());
+      close();
+      onSaved && onSaved();
+    } catch (err) {
+      console.error("[Performance] Failed to cancel the review meeting:", err);
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl border bg-gray-50 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {has ? (
+          <div>
+            Meeting {when(review.meeting_start)}
+            {review.meeting_end ? ` · ${minutesBetween(review.meeting_start, review.meeting_end)} min` : ""}
+            {review.meeting_join_url ? <> · <a href={review.meeting_join_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">Join on Teams</a></> : null}
+          </div>
+        ) : (
+          <div className="text-gray-500">{review.meeting_note || "No meeting booked yet."}</div>
+        )}
+        {review.can_manage_meeting && mode === null ? (
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" onClick={openBook}>{has ? "Reschedule or change" : "Book a meeting"}</Button>
+            {has ? <Button variant="secondary" size="sm" onClick={() => { setError(""); setMode("cancel"); }}>Cancel meeting</Button> : null}
+          </div>
+        ) : null}
+      </div>
+      {mode === "book" ? (
+        <div className="space-y-2">
+          <div className="grid gap-2 md:grid-cols-3">
+            <Input label="Date" type="date" value={form.date} onChange={(v) => setForm({ ...form, date: v })} />
+            <Input label="Start (your time)" type="time" value={form.time} onChange={(v) => setForm({ ...form, time: v })} />
+            <Input label="Length (minutes)" type="number" value={form.minutes} onChange={(v) => setForm({ ...form, minutes: v })} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={findTimes} disabled={busy}>Show free times</Button>
+            {times ? (
+              <span className="text-xs text-gray-500">
+                Reviewer works {times.reviewer_hours}; employee works {times.employee_hours}.
+              </span>
+            ) : null}
+          </div>
+          {times ? (
+            times.times.length ? (
+              <div className="flex flex-wrap gap-2">
+                {times.times.map((t) => (
+                  <button key={t.start} type="button"
+                    className="rounded-lg border bg-white px-2 py-1 text-xs hover:border-gray-900"
+                    onClick={() => setForm({ ...form, date: localDate(new Date(t.start)), time: localTime(new Date(t.start)) })}>
+                    {when(t.start)}
+                  </button>
+                ))}
+              </div>
+            ) : <div className="text-xs text-gray-500">No time in the next weeks when both work and are free.</div>
+          ) : null}
+          <TextArea label="Note for both (optional)" value={form.note} onChange={(v) => setForm({ ...form, note: v })} />
+          {blockers.length ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+              <div className="font-semibold">That time does not suit:</div>
+              <ul className="list-disc pl-4">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+            </div>
+          ) : null}
+          {error ? <div className="text-sm text-rose-700">{error}</div> : null}
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => save(false)} disabled={busy}>{has ? "Save the new time" : "Book"}</Button>
+            {blockers.length && !blockers.includes("That time has passed.") ? (
+              <Button variant="secondary" size="sm" onClick={() => save(true)} disabled={busy}>Book anyway</Button>
+            ) : null}
+            <Button variant="secondary" size="sm" onClick={close} disabled={busy}>Close</Button>
+          </div>
+        </div>
+      ) : null}
+      {mode === "cancel" ? (
+        <div className="space-y-2">
+          <TextArea label="Why is it cancelled? (both are told)" value={reason} onChange={setReason} />
+          {error ? <div className="text-sm text-rose-700">{error}</div> : null}
+          <div className="flex gap-2">
+            <Button size="sm" onClick={cancel} disabled={busy}>Cancel the meeting</Button>
+            <Button variant="secondary" size="sm" onClick={close} disabled={busy}>Keep it</Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -150,13 +320,8 @@ function ReviewCard({ review, open, onToggle, ratingMax, visibilities, onSaved }
       </button>
       {open && (
         <div className="mt-4 space-y-3 text-sm">
-          {review.meeting_start ? (
-            <div>
-              Meeting {when(review.meeting_start)}
-              {review.meeting_join_url ? <> · <a href={review.meeting_join_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">Join on Teams</a></> : null}
-            </div>
-          ) : review.status === "PENDING" ? (
-            <div className="text-gray-500">{review.meeting_note || "No meeting booked yet: set up a Teams meeting and record it."}</div>
+          {review.meeting_start || review.can_manage_meeting || review.status === "PENDING" ? (
+            <MeetingBox review={review} onSaved={onSaved} />
           ) : null}
           <Recording review={review} />
           {review.recording_fetch_error && !review.has_recording ? (
