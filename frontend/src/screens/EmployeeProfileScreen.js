@@ -38,7 +38,7 @@ const TABS = [
   ["about", "About"], ["profile", "Profile"], ["job", "Job"], ["documents", "Documents"],
   ["finance", "Finances"], ["assets", "Assets"], ["performance", "Performance"], ["timeline", "Timeline"],
 ];
-const COMPANIES_PATH = "/api/v1/api/admin/users-access-control/delivery-centers";
+const COMPANIES_PATH = "/employees/company-options";  // #742: its own right (employees edit), not Users & Access
 
 const money = (cents) => (cents == null ? "—" : `$${(cents / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
 const initials = (emp) => `${(emp.first_name || "?")[0]}${(emp.last_name || "")[0] || ""}`.toUpperCase();
@@ -760,7 +760,7 @@ export default function EmployeeProfileScreen() {
   useEffect(() => {
     if (!canEditOrg) return;
     Promise.all([apiRequest(COMPANIES_PATH), apiRequest("/rbac/business-units")])
-      .then(([c, b]) => setOrgOptions({ companies: c.data?.delivery_centers || [], businessUnits: b.data?.business_units || [] }))
+      .then(([c, b]) => setOrgOptions({ companies: c.data?.companies || [], businessUnits: b.data?.business_units || [] }))
       .catch((err) => setError(`Could not load companies/business units: ${err.message}`));
     getEmployeeImportTemplate()
       .then((template) => setManagers(template?.managers || []))

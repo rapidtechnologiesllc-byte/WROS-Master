@@ -383,12 +383,6 @@ def _is_our_own_address(address: Optional[str], company_domains) -> bool:
     return bool(address) and (address.rsplit("@", 1)[-1].lower() in company_domains or is_non_person_email(address))
 
 
-def _company_domains(db: Session, tenant_id) -> set:
-    """The domains our own people's logins are on: nobody at one of them is a candidate."""
-    rows = db.query(Users.UserEmail).filter(Users.tenant_id == tenant_id, Users.terminated_at.is_(None)).all()
-    return {r[0].rsplit("@", 1)[-1].lower() for r in rows if r[0] and "@" in r[0]}
-
-
 def _candidate_email(db: Session, row, forwarder: Users, reading: ForwardReading, mailbox) -> Dict:
     from app.services.candidate_email_guard import client_reason, refuses_test_data, test_data_reason
 
@@ -402,7 +396,10 @@ def _candidate_email(db: Session, row, forwarder: Users, reading: ForwardReading
     if client_reason(db, details.get("email"), row.tenant_id) and _existing_candidate(db, row, reading) is None:
         reading.kind = row.kind = "OTHER"
         return _file_by_address(db, row, forwarder, reading, mailbox)  # filed on the client
-    if _is_our_own_address((reading.candidate or {}).get("email"), _company_domains(db, row.tenant_id)):
+    from app.core.mail_domains import own_domains
+
+    # #742: the one list of our domains (employees' and the HRMS mailbox's), as every other way in uses
+    if _is_our_own_address((reading.candidate or {}).get("email"), own_domains(db, row.tenant_id)):
         # an internal meeting or a mailing list (employees@...): nobody to recruit, and nothing for anyone to do
         row.status, row.review_reason, row.processed_at = "IGNORED", "Internal address: not a candidate", datetime.utcnow()
         db.commit()

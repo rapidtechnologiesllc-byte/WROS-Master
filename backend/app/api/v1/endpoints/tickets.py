@@ -45,10 +45,12 @@ from app.services.ticket_service import (
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
+# CEO 2026-12-11 (#742): every employee can raise a help desk ticket; my-tasks view is the right every
+# signed-in employee holds. Routing administration stays on ticket-routing edit.
 @router.post(
     "",
     response_model=TaskResponse,
-    dependencies=[Depends(require_resource_permission("ticket-routing", "create"))]
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
 )
 def create_ticket_endpoint(
     body: TicketCreateRequest, current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db),
@@ -73,7 +75,7 @@ def create_ticket_endpoint(
 @router.get(
     "/categories",
     response_model=list[TicketCategoryResponse],
-    dependencies=[Depends(require_resource_permission("ticket-routing", "view"))]
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
 )
 def get_categories(current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
     return list_categories(db)
@@ -131,7 +133,7 @@ def _check_people(db: Session, user: Users, assigned_to_user_id: Optional[str], 
 @router.get(
     "/templates",
     response_model=list[TicketTemplateResponse],
-    dependencies=[Depends(require_resource_permission("ticket-routing", "view"))]
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
 )
 def get_templates(current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
     return list_templates(db, current_user.tenant_id)
@@ -140,7 +142,7 @@ def get_templates(current_user: Users = Depends(get_current_internal_user), db: 
 @router.post(
     "/from-template",
     response_model=TaskResponse,
-    dependencies=[Depends(require_resource_permission("ticket-routing", "create"))]
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]
 )
 def create_from_template(body: TicketFromTemplateRequest, current_user: Users = Depends(get_current_internal_user),
                          db: Session = Depends(get_db)):
@@ -187,7 +189,7 @@ def create_from_template(body: TicketFromTemplateRequest, current_user: Users = 
 
 @router.get(
     "/people",
-    dependencies=[Depends(require_resource_permission("ticket-routing", "view"))]
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))]  # part of raising a ticket (#742)
 )
 def ticket_people(q: str = "", current_user: Users = Depends(get_current_internal_user), db: Session = Depends(get_db)):
     """Employees and candidates a ticket can be about, by name or email, within the caller's business-unit scope."""

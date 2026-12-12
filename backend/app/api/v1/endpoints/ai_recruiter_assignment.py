@@ -25,8 +25,8 @@ router = APIRouter(tags=["ai-recruiter-assignment"])
 @router.get(
     "/admin/tenant/thunder-enabled",
     response_model=TenantThunderEnabledResponse,
-    summary="Get this org's Thunder global kill switch — Super User only",
-    dependencies=[Depends(require_resource_permission("ai-config", "view"))],
+    summary="Whether Thunder is on for this org (shown on every candidate's Thunder switch)",
+    dependencies=[Depends(require_resource_permission("my-tasks", "view"))],  # #742: reading it is not admin
     description=(
         "S-075/HRMS-0475 BR-03 -- global pause takes precedence over "
         "every individual conversation's own pause flag. Same "
@@ -44,8 +44,8 @@ def get_tenant_thunder_enabled(
 @router.patch(
     "/admin/tenant/thunder-enabled",
     response_model=TenantThunderEnabledResponse,
-    summary="Set this org's Thunder global kill switch — Super User only",
-    dependencies=[Depends(require_resource_permission("ai-config", "view"))],
+    summary="Set this org's Thunder global kill switch",
+    dependencies=[Depends(require_resource_permission("ai-config", "edit"))],  # #742: a write, was view
     description="S-075/HRMS-0475 Step 2 -- disabling this halts every automated Thunder send across the whole org.",
 )
 def update_tenant_thunder_enabled(
