@@ -21,6 +21,20 @@ def app_link(path: str) -> str:
     return f"{settings.FRONTEND_BASE_URL.rstrip('/')}{path}"
 
 
+def queue_staff_html(user: Users, *, key: str, subject: str, html_body: str) -> bool:
+    """Queue one email whose body the caller laid out (already escaped), e.g. the morning digest (#751). Same
+    once-per-key rule as queue_staff_email; sent from the HRMS mailbox."""
+    from app.services.thunder_mail.cadence_service import enqueue_once
+
+    if not user.UserEmail:
+        raise ValueError(f"User {user.UserID} has no email address; cannot send '{subject}'.")
+    task_id = f"staff-email-{key}"
+    queued = enqueue_once(STAFF_EMAIL_TASK, task_id, {"user_id": user.UserID, "subject": subject, "html": html_body,
+                                                      "sender_user_id": None}, user.tenant_id)
+    logger.info(f"[StaffEmail] {task_id} {'queued' if queued else 'already queued'} for {user.UserID}")
+    return queued
+
+
 def queue_staff_email(user: Users, *, key: str, subject: str, paragraphs, link_path: Optional[str] = None,
                       link_label: str = "Open in WROS", sender_user_id: Optional[str] = None) -> bool:
     """Queue one email to `user`. Returns False when this key was already queued. A user without
