@@ -218,12 +218,17 @@ def fix_profile(db: Session, candidate: Candidate, parsed: Dict[str, Any]) -> Li
     return changed
 
 
-def read_resume_file(db: Session, candidate: Candidate, name: str, content: bytes) -> List[str]:
+def read_resume_file(db: Session, candidate: Candidate, name: str, content: bytes,
+                     document_id: Optional[int] = None) -> List[str]:
     """A resume file just stored for the candidate (a screen upload): kept as text, parsed, and used to fill what is
-    still empty, as for a resume that arrives by email. Raises ValueError for a file with no readable text. Flushes."""
+    still empty, as for a resume that arrives by email. The file's own version is kept with its date (document_id;
+    resume_versions). Raises ValueError for a file with no readable text. Flushes."""
     from app.services.resume_text import extract_text
+    from app.services.resume_versions import record_version
 
-    parsed = save_parsed_resume(db, candidate, extract_text(name, content))
+    text = extract_text(name, content)
+    parsed = save_parsed_resume(db, candidate, text)
+    record_version(db, candidate, document_id, text, parsed)
     return fill_empty_sections(db, candidate, parsed)
 
 
@@ -266,8 +271,6 @@ def _same(a: Any, b: Any) -> bool:
 def refresh_from_resume(db: Session, row) -> List[str]:
     """Read a resume on file again with the current parser. What the older parser wrote goes (a row is the parser's only
     if it still reads exactly as parsed); what a person typed stays; what was missed is added. Flushes."""
-    from app.services.candidate_service import experience_years
-
     candidate = db.get(Candidate, row.candidate_id)
     old = {"jobs": [j for j in row.work_history or [] if isinstance(j, dict)],
            "education": [e for e in row.education or [] if isinstance(e, dict)],
@@ -329,7 +332,7 @@ def run_resume_refresh_job(db: Session, limit: int = 200) -> Dict[str, int]:
             if candidate is None:
                 continue
             read_resume_file(db, candidate, document.original_filename or document.stored_filename,
-                             _stored_resume_bytes(document))
+                             _stored_resume_bytes(document), document_id=document.id)
             db.commit()
             first_read += 1
         except ValueError as exc:  # no text layer (a scan) or an unsupported file: recorded as read, never fetched again
@@ -349,7 +352,11 @@ def run_resume_refresh_job(db: Session, limit: int = 200) -> Dict[str, int]:
     if refreshed or failed or first_read or unreadable:
         logger.info(f"[ResumeIntake] resumes read again: {refreshed} refreshed, {first_read} read for the first time, "
                     f"{unreadable} without text, {failed} failed")
-    return {"refreshed": refreshed, "first_read": first_read, "unreadable": unreadable, "failed": failed}
+    from app.services.resume_versions import backfill_versions
+
+    versions = backfill_versions(db)  # every resume file gets its dated version, the older ones from SharePoint
+    return {"refreshed": refreshed, "first_read": first_read, "unreadable": unreadable, "failed": failed,
+            "versions_read": versions["read"], "versions_failed": versions["failed"]}
 
 
 def store_resume_document(db: Session, candidate: Candidate, name: str, content: bytes, uploaded_by: str,
