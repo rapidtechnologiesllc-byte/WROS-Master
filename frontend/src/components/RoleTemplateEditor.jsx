@@ -85,6 +85,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
           <h2 className="text-lg font-semibold text-gray-900 mb-2">Access Denied</h2>
           <p className="text-gray-600 mb-4">You do not have permission to manage role templates.</p>
           <button
+            type="button"
             onClick={onClose}
             className="w-full px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
           >
@@ -139,17 +140,14 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
   };
 
   const handleEnableAllForModule = (moduleName, resources) => {
-    const newPerms = { ...permissions };
-    resources.forEach(resource => {
-      const resName = resource.name || resource.resource_name;
-      if (!newPerms[resName]) {
-        newPerms[resName] = {};
-      }
-      ['view', 'create', 'edit', 'delete'].forEach(action => {
-        newPerms[resName][action] = true;
+    setPermissions(prev => {
+      const next = { ...prev };
+      resources.forEach(resource => {
+        const resName = resource.name || resource.resource_name;
+        next[resName] = { view: true, create: true, edit: true, delete: true };
       });
+      return next;
     });
-    setPermissions(newPerms);
   };
 
   const handleSave = async () => {
@@ -272,6 +270,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
           >
@@ -288,6 +287,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                 <p className="text-red-700 text-sm font-medium">{actionError}</p>
               </div>
               <button
+                type="button"
                 onClick={() => setActionError(null)}
                 className="text-red-600 hover:text-red-800 flex-shrink-0"
               >
@@ -306,6 +306,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                 <p className="text-green-700 text-sm font-medium">{actionSuccess}</p>
               </div>
               <button
+                type="button"
                 onClick={() => setActionSuccess(null)}
                 className="text-green-600 hover:text-green-800 flex-shrink-0"
               >
@@ -450,6 +451,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                             Used to track state: checkbox status → permissions state → grant/revoke calls
                         */}
                           <button
+                            type="button"
                             onClick={() => {
                               setExpandedModules(prev => ({
                                 ...prev,
@@ -481,6 +483,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                         {(enabledCount > 0 || isExpanded) && (
                           <div className="flex gap-2 pl-7">
                             <button
+                              type="button"
                               onClick={() => handleEnableAllForModule(moduleName, resources)}
                               className="text-xs px-3 py-1 bg-green-100 text-green-700 hover:bg-green-200 rounded font-medium transition"
                             >
@@ -488,6 +491,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                             </button>
                             {enabledCount > 0 && enabledCount < totalPossible && (
                               <button
+                                type="button"
                                 onClick={() => handleToggleModule(moduleName, resources, false)}
                                 className="text-xs px-3 py-1 bg-gray-200 text-gray-700 hover:bg-gray-300 rounded font-medium transition"
                               >
@@ -515,6 +519,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                                   <div className="grid grid-cols-4 gap-2">
                                     {['view', 'create', 'edit', 'delete'].map(action => (
                                       <button
+                                        type="button"
                                         key={action}
                                         onClick={() => handleTogglePermission(resName, action)}
                                         className={`py-1 px-2 rounded text-xs font-semibold transition ${
@@ -549,6 +554,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
         {/* Footer */}
         <div className="sticky bottom-0 bg-gray-50 border-t px-6 py-4 flex items-center justify-end gap-3">
           <button
+            type="button"
             onClick={onClose}
             disabled={saving}
             className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-100 transition-colors disabled:opacity-50"
@@ -556,6 +562,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSave}
             disabled={saving}
             className="px-4 py-2 bg-bx-orange hover:bg-bx-orange-hover text-white rounded-md font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"

@@ -87,3 +87,41 @@ test("a resource the screen does not know fails the save; it is not dropped", as
   expect(onClose).not.toHaveBeenCalled();
   act(() => root.unmount());
 });
+
+// Enable All and the permission toggles change the form only: the page must not reload or close, and nothing is
+// saved until Save is clicked.
+test("Enable All and the toggles change the form without reloading the page or saving", async () => {
+  const originalLocation = window.location;
+  const reload = jest.fn();
+  delete window.location;
+  window.location = { ...originalLocation, reload };
+  try {
+    const { host, root, onClose, onSuccess } = await openEditor();
+    const enableAll = [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Enable All");
+    await act(async () => enableAll.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await flush();
+    const expand = host.querySelector("button.rounded-full");  // the module switch that opens the resource rows
+    await act(async () => expand.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await flush();
+    const toggle = [...host.querySelectorAll("button")].find((b) => b.title === "Delete");
+    await act(async () => toggle.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await flush();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(apiRequest.mock.calls.some(([, o]) => o?.method === "PUT")).toBe(false);
+
+    await save(host);
+    const puts = apiRequest.mock.calls.filter(([, o]) => o?.method === "PUT");
+    expect(puts).toHaveLength(1);
+    expect(JSON.parse(puts[0][1].body).permissions).toEqual([
+      { resource_id: 11, can_view: true, can_create: true, can_edit: true, can_delete: false },  // toggled off above
+      { resource_id: 12, can_view: true, can_create: true, can_edit: true, can_delete: true },
+    ]);
+    expect(onSuccess).toHaveBeenCalled();
+    act(() => root.unmount());
+  } finally {
+    window.location = originalLocation;
+  }
+});
