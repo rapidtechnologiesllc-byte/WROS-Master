@@ -140,7 +140,7 @@ export default function MessagesTab({ candidateId }) {
 
   const conversations = thread?.conversations || [];
   const thunder = thread?.thunder;
-  const hasThunderItems = !!thunder?.items?.length;
+  const hasThunderItems = !!thunder?.items?.length || !!thunder?.planned?.length;
 
   return (
     <div className="space-y-6">
@@ -526,6 +526,21 @@ function ThunderEmailsCard({ thunder }) {
       <div className="mt-4 space-y-3 border-t border-gray-100 pt-4">
         {items.map((item) => (
           <ThunderItemRow key={item.id} item={item} isStopper={item.id === thunder.stopped_by_item_id} />
+        ))}
+        {(thunder.planned || []).map((plan) => (
+          <div key={plan.id} className="flex gap-3" data-testid="thunder-planned">
+            <div className="mt-1.5 h-2 w-2 flex-shrink-0 rounded-full bg-amber-400" />
+            <div className="text-sm text-gray-700">
+              <div className="font-medium">
+                Planned{plan.step ? ` step ${plan.step}` : ""} — {plan.at ? `goes ${formatDateTime(plan.at)}` : "queued"}
+              </div>
+              <div className="mt-0.5 text-xs text-gray-500">
+                {plan.waiting_for
+                  ? `Waiting: ${plan.waiting_for}`
+                  : plan.status === "PROCESSING" ? "Sending now" : "Queued, not sent yet"}
+              </div>
+            </div>
+          </div>
         ))}
       </div>
     </div>
