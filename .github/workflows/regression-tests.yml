@@ -121,7 +121,7 @@ jobs:
           WATCH=$!
           # pytest writes straight to a file, not the step's pipe: if the pipe is the problem, the file still has
           # the stack dump and it is printed by the "Show regression output" step, which runs even after a timeout
-          timeout -s ABRT 600 pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 "$FILE" > "$OUT_DIR/$(basename "$FILE").log" 2>&1 || FAILED=1
+          timeout -s ABRT 600 pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 --timeout=180 --timeout-method=signal "$FILE" > "$OUT_DIR/$(basename "$FILE").log" 2>&1 || FAILED=1
           kill $WATCH 2>/dev/null || true
         done < "$WORK/all"
         exit $FAILED
