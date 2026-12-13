@@ -126,10 +126,10 @@ jobs:
         done < "$WORK/all"
         exit $FAILED
 
-      - name: Show regression output
-        if: always()
-        run: |
-          for F in "$RUNNER_TEMP"/regression/*.log; do echo "===== $F"; tail -c 60000 "$F" 2>/dev/null; done
+    - name: Show regression output
+      if: always()
+      run: |
+        for F in "$RUNNER_TEMP"/regression/*.log; do echo "===== $F"; tail -c 60000 "$F" 2>/dev/null; done
 
 
   required-status-check:
