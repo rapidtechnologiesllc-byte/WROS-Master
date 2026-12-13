@@ -31,7 +31,12 @@ jobs:
 
   regression-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    # 8 parallel shards, each with its own Postgres: the suite's ~245 files run in about 10 minutes instead of 30+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
 
     services:
       postgres:
@@ -111,7 +116,8 @@ jobs:
         WORK=$(mktemp -d)
         OUT_DIR="$RUNNER_TEMP/regression"; mkdir -p "$OUT_DIR"
         grep -v '^#' tests/DEPLOY_GATE | xargs -I{} find {} -name 'test_*.py' -o -name 'regression_suite.py' | sort > "$WORK/all"
-        echo "== $(wc -l < "$WORK/all") files, one pytest process each"
+        awk -v s=${{ matrix.shard }} 'NR % 8 == s' "$WORK/all" > "$WORK/mine"
+        echo "== shard ${{ matrix.shard }}: $(wc -l < "$WORK/mine") files, one pytest process each"
         FAILED=0
         while read -r FILE; do
           echo "== $FILE"
@@ -121,9 +127,9 @@ jobs:
           WATCH=$!
           # pytest writes straight to a file, not the step's pipe: if the pipe is the problem, the file still has
           # the stack dump and it is printed by the "Show regression output" step, which runs even after a timeout
-          timeout -s ABRT 600 pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 --timeout=180 --timeout-method=signal "$FILE" > "$OUT_DIR/$(basename "$FILE").log" 2>&1 || FAILED=1
+          timeout -s ABRT 300 pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 --timeout=120 --timeout-method=signal "$FILE" > "$OUT_DIR/$(basename "$FILE").log" 2>&1 || FAILED=1
           kill $WATCH 2>/dev/null || true
-        done < "$WORK/all"
+        done < "$WORK/mine"
         exit $FAILED
 
     - name: Show regression output
