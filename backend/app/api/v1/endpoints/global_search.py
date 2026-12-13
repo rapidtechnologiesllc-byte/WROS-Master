@@ -41,6 +41,7 @@ def _candidates(db: Session, user: Users, term: str) -> list[dict]:
     rows = apply_bu_scope_to_candidate_query(
         db, db.query(Candidate).filter(Candidate.tenant_id == user.tenant_id), user,
     ).filter(or_(
+        Candidate.candidateID.ilike(pattern),
         Candidate.candidateFirstName.ilike(pattern),
         Candidate.candidateLastName.ilike(pattern),
         full_name.ilike(pattern),
