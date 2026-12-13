@@ -373,6 +373,13 @@ const MessageQueueMonitorEnhanced = () => {
                                 <tr className={`status-${row.status.toLowerCase()}`}>
                                   <td colSpan="7" style={{padding: '12px', background: '#f9fafb', borderTop: '1px solid #e5e7eb'}}>
                                     <div style={{fontSize: '12px'}}>
+                                      {row.candidate && (
+                                        <div style={{marginBottom: '8px', color: '#1a1a1a'}} data-testid="queue-candidate">
+                                          <strong>{row.candidate.name || 'Unnamed candidate'}</strong>
+                                          {row.candidate.email ? ` · ${row.candidate.email}` : ''}
+                                          {` · ${row.candidate.id}`}
+                                        </div>
+                                      )}
                                       <div style={{fontWeight: '600', marginBottom: '8px', color: '#1a1a1a'}}>Message Payload:</div>
                                       <pre style={{
                                         background: '#1a1a1a',
