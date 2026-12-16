@@ -1,5 +1,6 @@
 import { browserTimeZone, timeZoneOptions, zonedToDate } from "../utils/zonedTime";
 import ZonePreview from "../components/ZonePreview";
+import { Link } from "react-router-dom";
 import { apiFetch, showError } from "../services/api/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/ui";
@@ -365,6 +366,8 @@ export default function CandidateDetailsScreen({
   const waivableLevel =
     isBuLeader() && hasPermission("convert-to-employee", "edit") && !hiringStage?.closed_at &&
     ["L1", "L2"].includes(hiringStage?.stage) ? hiringStage.stage : null;
+  // the pipeline says the round was sat and needs the hiring manager's decision (mixed feedback)
+  const decisionPending = (hiringStage?.blockers || []).some((b) => b.includes("hiring manager to decide"));
   useEffect(() => {
     if (!candidate?.id) return undefined;
     let live = true;
@@ -1312,7 +1315,16 @@ ${jobDescription}
                           · {w.level} waived{w.waived_by ? ` by ${w.waived_by}` : ""}: {w.reason}
                         </span>
                       ))}
-                      {waivableLevel ? (
+                      {waivableLevel && decisionPending ? (
+                        // The round was sat and its feedback is mixed: the hiring manager decides it (Pass / Fail),
+                        // a waiver is for a round never sat.
+                        <Link
+                          to="/hiring-pipeline"
+                          className="ml-2 rounded-lg border border-amber-300 px-2 py-0.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                        >
+                          Decide {waivableLevel} (mixed feedback)
+                        </Link>
+                      ) : waivableLevel ? (
                         <button
                           type="button"
                           className="ml-2 rounded-lg border border-amber-300 px-2 py-0.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
