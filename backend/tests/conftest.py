@@ -138,7 +138,10 @@ engine = create_engine(
     connect_args={
         "application_name": "wros_test_suite",
         # Naive timestamps vs datetime.utcnow(): run the session in UTC (as app.core.database does)
-        "options": "-c timezone=UTC",
+        # The app's pool sets lock_timeout/statement_timeout (app.core.database); this engine did not, so a test
+        # connection waiting on a row or schema lock held by another session waited forever and the CI job hung for
+        # 30 minutes with no error. With these limits a blocked statement fails in seconds, with its SQL in the log.
+        "options": "-c timezone=UTC -c lock_timeout=10s -c statement_timeout=60s",
     }
 )
 

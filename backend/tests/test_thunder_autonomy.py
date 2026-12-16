@@ -174,8 +174,8 @@ def test_the_five_year_rule_stops_the_booking(db, w, monkeypatch, employee):
 
 
 def test_an_external_candidate_is_asked_for_a_time_and_the_recruiter_coordinates(db, w, queued, monkeypatch):
-    """#659 (CEO 2026-12-10): no call is booked for an external candidate; the reply asks what time suits them and
-    the task stays with their recruiter to agree it."""
+    """CEO 2026-12-14: no call is booked for an interested candidate; the recruiter gets a task asking whether to speak
+    with them."""
     from app.models.user import Interview
 
     from app.services import interview_slot_service
@@ -183,12 +183,10 @@ def test_an_external_candidate_is_asked_for_a_time_and_the_recruiter_coordinates
     monkeypatch.setattr(autonomy, "book_call", lambda *a, **k: pytest.fail("an external candidate was booked"))
     monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: [])  # no calendar time read (#733)
     candidate, task, draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
-    assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "asked for a time"
+    assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "asked the recruiter"
     db.expire_all()
-    assert db.get(ReplyDraft, draft.id).status == "APPROVED"  # the reply goes: "What time suits you this week?"
-    open_task = db.get(Task, task.id)
-    assert open_task.status == "NEW" and open_task.title == "Coordinate a call time with Ria Das"
-    assert open_task.assigned_to_user_id == w.org_user.UserID
+    decision = db.query(Task).filter(Task.title == "Speak with Ria Das or not?").one()
+    assert decision.assigned_to_user_id == w.org_user.UserID
     assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 0
 
 

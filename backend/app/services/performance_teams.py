@@ -115,39 +115,6 @@ def fetch_recording(join_url: str, max_bytes: int) -> Optional[bytes]:
     return bytes(data)
 
 
-_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday")
-
-
-def book_series(*, subject: str, body_html: str, first_start: datetime, minutes: int, timezone: str,
-                attendee_emails: list, interval_months: int, weekday: str) -> Tuple[str, Optional[str]]:
-    """A recurring Teams meeting on every attendee's calendar: the last `weekday` of every `interval_months`-th
-    month from first_start's month, no end date, recorded and transcribed automatically. Returns (event id, join url)."""
-    weekday = weekday.lower() if weekday.lower() in _WEEKDAYS else "thursday"
-    end = first_start + timedelta(minutes=minutes)
-    payload = {
-        "subject": subject,
-        "body": {"contentType": "HTML", "content": body_html},
-        "start": {"dateTime": first_start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": timezone},
-        "end": {"dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": timezone},
-        "attendees": [{"emailAddress": {"address": e}, "type": "required"} for e in attendee_emails],
-        "isOnlineMeeting": True,
-        "onlineMeetingProvider": "teamsForBusiness",
-        "allowNewTimeProposals": True,
-        "recurrence": {
-            "pattern": {"type": "relativeMonthly", "interval": interval_months, "daysOfWeek": [weekday],
-                        "index": "last"},
-            "range": {"type": "noEnd", "startDate": first_start.strftime("%Y-%m-01")},
-        },
-    }
-    from app.services import outbound_transport  # invites attendees: the one way out
-    response = _check(outbound_transport.graph("POST", f"{GRAPH}/users/{_organizer()}/events",
-                                               token=EmailService._get_token(), json=payload,
-                                               timeout=TIMEOUT_SECONDS), "Booking the recurring Teams meeting")
-    event = response.json()
-    join_url = (event.get("onlineMeeting") or {}).get("joinUrl")
-    if join_url:
-        record_and_transcribe(join_url)
-    return event["id"], join_url
 
 
 def record_and_transcribe(join_url: str) -> Optional[str]:
@@ -164,29 +131,29 @@ def record_and_transcribe(join_url: str) -> Optional[str]:
     return None
 
 
-def find_series(subject: str) -> Optional[Tuple[str, Optional[str]]]:
-    """A recurring meeting with this subject already on the HRMS calendar (booked before its id was lost): (event
-    id, join url), so it is adopted rather than booked twice."""
-    escaped = subject.replace("'", "''")
-    response = _check(requests.get(f"{GRAPH}/users/{_organizer()}/events", headers=_headers(),
-                                   params={"$filter": f"subject eq '{escaped}'",
-                                           "$select": "id,type,subject,onlineMeeting,isCancelled", "$top": "10"},
-                                   timeout=TIMEOUT_SECONDS), "Looking for the recurring meeting")
-    for event in response.json().get("value") or []:
-        if event.get("type") == "seriesMaster" and not event.get("isCancelled"):
-            return event["id"], (event.get("onlineMeeting") or {}).get("joinUrl")
-    return None
+def update_meeting(event_id: str, *, start: datetime, end: datetime, timezone: str,
+                   body_html: Optional[str] = None) -> None:
+    """Move a booked meeting or change its length or text (#755); every attendee gets Outlook's update."""
+    payload = {"start": {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": timezone},
+               "end": {"dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": timezone}}
+    if body_html is not None:
+        payload["body"] = {"contentType": "HTML", "content": body_html}
+    from app.services import outbound_transport  # tells attendees: the one way out
+
+    _check(outbound_transport.graph("PATCH", f"{GRAPH}/users/{_organizer()}/events/{quote(event_id, safe='')}",
+                                    token=EmailService._get_token(), json=payload, timeout=TIMEOUT_SECONDS),
+           "Moving the Teams meeting")
 
 
-def cancel_series(event_id: str, note: str) -> None:
-    """Cancel a recurring meeting (the attendees are told)."""
+def cancel_meeting(event_id: str, note: str) -> None:
+    """Cancel a meeting, single or recurring; the attendees are told, with the note. One already gone is fine."""
     from app.services import outbound_transport
 
     response = outbound_transport.graph("POST", f"{GRAPH}/users/{_organizer()}/events/{quote(event_id, safe='')}/cancel",
                                         token=EmailService._get_token(), json={"comment": note},
                                         timeout=TIMEOUT_SECONDS)
     if response.status_code not in (202, 204, 404):
-        _check(response, "Cancelling the recurring Teams meeting")
+        _check(response, "Cancelling the Teams meeting")
 
 
 def _in_window(item: dict, start: datetime, end: datetime) -> bool:

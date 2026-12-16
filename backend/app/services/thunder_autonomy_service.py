@@ -127,11 +127,24 @@ def act_on_reply(db: Session, candidate: Candidate, intent: str, words: str, tas
 
         done, offered = "answered", []
         moving = calls.wants_call_time(intent, words) and calls.call_to_move(db, candidate.candidateID) is not None
-        coordinate = moving or (intent == "INTERESTED" and not is_employee(db, candidate.candidateID))
+        # A new interested candidate is never booked or offered times automatically: the recruiter decides (see below).
+        coordinate = moving
         if coordinate:
             # times read from the calendars of the people on the call; their choice is booked (#733)
             offered = calls.offer_times(db, candidate, recruiter, draft, moving=moving)
             done = "offered times" if offered else "asked for a time"  # no calendar time: they are asked (#659)
+        elif intent == "INTERESTED" and not is_employee(db, candidate.candidateID):
+            # The recruiter is asked by task (and by its email) whether to speak with the candidate; nothing is booked.
+            from app.services.task_service import create_task
+
+            person = " ".join(p for p in (candidate.candidateFirstName, candidate.candidateLastName) if p) or "the candidate"
+            create_task(
+                db, title=f"Speak with {person} or not?", tenant_id=candidate.tenant_id,
+                description=f"{person} replied that they are interested. Reply yes to set up a call, or no to decline. "
+                            "Nothing has been booked in your calendar.",
+                priority="HIGH", assigned_to_user_id=recruiter.UserID, candidate_id=candidate.candidateID, task_type="GENERAL",
+            )
+            done = "asked the recruiter"
         elif intent == "INTERESTED":
             interview = book_call(db, candidate, recruiter)
             if interview is not None:

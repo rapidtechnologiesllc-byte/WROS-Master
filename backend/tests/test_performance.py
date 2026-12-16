@@ -1,6 +1,6 @@
 """Employee performance (CEO 2026-10-24): scheduled reviews by the reporting chain, Teams meeting and
 recording, the reviewer's write-up and who sees it, peer praise / feedback, internal notes."""
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +27,9 @@ def _teams_off_unless_a_test_turns_it_on(monkeypatch):
     """Teams booking and fetching are on in production; the tests fake Microsoft where they need it."""
     monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", False)
     monkeypatch.setattr(settings, "PERF_REVIEW_FETCH_RECORDINGS", False)
-    monkeypatch.setattr(performance_teams, "find_series", lambda subject: None)  # no meeting booked before
+    from app.core.graph_auth import GraphServiceAuth
+
+    monkeypatch.setattr(GraphServiceAuth, "is_configured", staticmethod(lambda: False))  # Outlook faked where needed
     monkeypatch.setattr(performance_teams, "record_and_transcribe", lambda join_url: None)
 
 
@@ -109,7 +111,6 @@ def test_periods_manager_fortnights_from_joining_month_and_quarter(world):
     assert perf.period("BU_HEAD", world.employee, TODAY) == (date(2026, 1, 1), date(2026, 2, 28))
     assert perf.period("BU_HEAD", world.employee, date(2026, 4, 9)) == (date(2026, 3, 1), date(2026, 4, 30))
     assert perf.period("PARTNER", world.employee, date(2026, 5, 9)) == (date(2026, 4, 1), date(2026, 6, 30))
-    assert perf.meeting_day(date(2026, 1, 31)) == date(2026, 1, 29)  # the last Thursday
 
 
 def test_reviewer_at_each_level(db, world):
@@ -184,24 +185,6 @@ def test_reviews_past_due_are_missed_and_the_next_period_opens(db, world):
         (date(2026, 1, 1), "MISSED"), (date(2026, 2, 1), "PENDING")]
 
 
-def test_one_recurring_recorded_meeting_per_pair(db, world, monkeypatch):
-    """CEO 2026-12-01: auto-scheduled on both Teams calendars, recurring, recorded and transcribed."""
-    booked = []
-    monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
-    monkeypatch.setattr(performance_teams, "book_series",
-                        lambda **kw: (booked.append(kw) or ("event-1", "https://teams.example/join/1")))
-    _open(db, world)
-    review = _reviews(db, world, level="MANAGER")[0]
-    assert review.status == "SCHEDULED" and review.meeting_join_url == "https://teams.example/join/1"
-    assert review.meeting_start.date() == perf.meeting_day(review.period_end) <= review.due_date
-    assert review.meeting_start.hour == settings.PERF_REVIEW_MEETING_HOUR
-    assert booked[0]["attendee_emails"] == [world.manager.UserEmail, world.employee.email]
-    assert booked[0]["interval_months"] == 1
-    _open(db, world, today=date(2026, 2, 3))  # next month: the same series, no second booking
-    assert len(booked) == 1
-    assert _reviews(db, world, level="MANAGER", status="SCHEDULED")[0].meeting_join_url == "https://teams.example/join/1"
-
-
 def test_the_bu_head_and_partner_review_only_their_reporting_tree(db, world):
     """The BU head (every 2 months) and the partner (quarterly) review the employee only when they are above them
     in the org chart; otherwise only the reporting manager does (never BU- or org-wide)."""
@@ -227,12 +210,12 @@ def test_a_booking_failure_is_recorded_and_tried_again_next_run(db, world, monke
         raise performance_teams.GraphError("Booking the Teams meeting: HTTP 403 Access denied")
 
     monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
-    monkeypatch.setattr(performance_teams, "book_series", fail)
-    _open(db, world)
+    monkeypatch.setattr(performance_teams, "book_meeting", fail)
+    _open(db, world, today=date(2026, 1, 29))  # 2 days before the 31 Jan due date
     review = _reviews(db, world, level="MANAGER")[0]
     assert review.status == "PENDING" and "HTTP 403" in review.meeting_note
     count = len(calls)
-    _open(db, world)
+    _open(db, world, today=date(2026, 1, 29))
     assert len(calls) == count + 1
 
 
@@ -408,19 +391,6 @@ def test_my_performance_works_without_an_employee_record(db, api, world):
 
 # --- #741: meetings that were booked but lost, retried bookings, and a one-off at a free time ------------------
 
-def test_a_series_already_on_the_calendars_is_adopted_not_booked_twice(db, world, monkeypatch):
-    """#741: the series was booked, then the recording step failed and its id was thrown away."""
-    booked = []
-    monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
-    monkeypatch.setattr(performance_teams, "find_series", lambda subject: ("event-old", "https://teams.example/join/old"))
-    monkeypatch.setattr(performance_teams, "record_and_transcribe", lambda join_url: None)
-    monkeypatch.setattr(performance_teams, "book_series", lambda **kw: booked.append(kw) or ("x", "y"))
-    _open(db, world)
-    review = _reviews(db, world, level="MANAGER")[0]
-    assert booked == [] and review.status == "SCHEDULED"
-    assert review.meeting_join_url == "https://teams.example/join/old"
-
-
 def test_a_failed_recording_switch_keeps_the_booked_meeting(monkeypatch):
     def refuse(join_url):
         raise performance_teams.GraphError("Finding the Teams meeting: HTTP 400 not a valid GUID")
@@ -452,29 +422,172 @@ def test_the_meeting_lookup_uses_the_mailbox_account_id(monkeypatch):
     assert calls[-1].endswith("/users/0000-guid/onlineMeetings")
 
 
-def test_without_a_series_the_review_is_booked_at_a_free_time_two_days_before_due(db, world, monkeypatch):
-    """CEO 2026-12-11: "start at due date - 2 and try to auto schedule"."""
-    from datetime import date, datetime as dt
 
-    from app.services import interview_slot_service
 
+# --- #755: review meetings in both people's working hours, both calendars checked, spread out --------------------
+
+from app.models.employee import Employee  # noqa: E402
+from app.models.work_hours import WorkHoursRule  # noqa: E402
+from app.services import review_meeting_service as meetings  # noqa: E402
+
+BOOKED = []
+
+
+@pytest.fixture
+def teams(db, monkeypatch):
+    """Microsoft faked: bookings, moves and cancels recorded; every country's working hours seeded."""
+    from app.core.db_contract import WORK_HOURS_RULES
+
+    have = {r.country_code for r in db.query(WorkHoursRule).filter_by(tenant_id=1)}
+    for code, zone, start, end in WORK_HOURS_RULES:
+        if code not in have:
+            db.add(WorkHoursRule(tenant_id=1, country_code=code, timezone=zone, start_time=start, end_time=end))
+    db.commit()
+    calls = SimpleNamespace(booked=[], moved=[], cancelled=[])
     monkeypatch.setattr(settings, "PERF_REVIEW_TEAMS_ENABLED", True)
-    monkeypatch.setattr(performance_teams, "find_series", lambda subject: None)
-    monkeypatch.setattr(performance_teams, "record_and_transcribe", lambda join_url: None)
+    monkeypatch.setattr(performance_teams, "book_meeting", lambda **kw: calls.booked.append(kw) or (
+        f"event-{len(calls.booked)}", f"https://teams.example/join/{len(calls.booked)}"))
+    monkeypatch.setattr(performance_teams, "update_meeting", lambda event_id, **kw: calls.moved.append((event_id, kw)))
+    monkeypatch.setattr(performance_teams, "cancel_meeting", lambda event_id, note: calls.cancelled.append(event_id))
+    return calls
 
-    def no_series(**kw):
-        raise performance_teams.GraphError("Booking the recurring Teams meeting: HTTP 403")
 
-    one_off = []
-    monkeypatch.setattr(performance_teams, "book_series", no_series)
-    monkeypatch.setattr(performance_teams, "book_meeting",
-                        lambda **kw: one_off.append(kw) or ("event-2", "https://teams.example/join/2"))
-    _open(db, world)  # 20 Jan: due 31 Jan is more than 2 days away -- not booked yet, the reason kept
-    review = _reviews(db, world, level="MANAGER")[0]
-    assert one_off == [] and review.meeting_start is None and "HTTP 403" in review.meeting_note
-    slot = (dt(2026, 1, 30, 10, 0), dt(2026, 1, 30, 10, 30))
-    monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: [slot])
+def _company(db, country):
+    company = Location(tenant_id=1, name=f"co-{factories.uid()}", country=country)
+    db.add(company)
+    db.flush()
+    return company
+
+
+def _place(db, world, manager_country, employee_country):
+    manager_row = db.query(Employee).filter(Employee.wros_user_id == world.manager.UserID).one()
+    manager_row.company_id = _company(db, manager_country).id
+    world.employee.company_id = _company(db, employee_country).id
+    db.commit()
+
+
+def _pair(db, world, today=date(2026, 1, 29)):
+    _open(db, world, today=today) if not _reviews(db, world, level="MANAGER") else None
+    return meetings.pair_for(db, _reviews(db, world, level="MANAGER")[-1])
+
+
+def test_working_hours_come_from_where_each_person_works(db, world, teams):
+    _place(db, world, "USA", "India")
+    pair = _pair(db, world)
+    reviewer, employee = meetings._hours_pair(db, pair)
+    assert (reviewer.zone, reviewer.start, reviewer.end) == ("America/New_York", time(8), time(17))
+    assert (employee.zone, employee.start, employee.end) == ("Asia/Kolkata", time(13), time(22))
+
+
+def test_an_india_us_pair_meets_only_in_the_overlap(db, world, teams):
+    """CEO: IST 1-10 PM and US 8-5 Eastern: the common time is 8:00-11:30 Eastern (18:30-22:00 IST)."""
+    _place(db, world, "USA", "India")
+    pair = _pair(db, world)
+    times = meetings.find_times(db, pair, now=datetime(2026, 2, 2, 0, 0), count=5)
+    assert len(times) == 5
+    for start, end in times:
+        assert time(13, 0) <= start.time() and end.time() <= time(16, 30), (start, end)  # UTC; EST is UTC-5 in Feb
+        assert start.weekday() < 5
+
+
+def test_a_same_country_pair_meets_in_their_own_hours(db, world, teams):
+    _place(db, world, "India", "India")
+    pair = _pair(db, world)
+    for start, end in meetings.find_times(db, pair, now=datetime(2026, 2, 2, 0, 0), count=3):
+        assert time(7, 30) <= start.time() and end.time() <= time(16, 30)  # 13:00-22:00 IST in UTC
+
+
+def test_outlook_busy_times_are_avoided_and_an_unreadable_calendar_books_nothing(db, world, teams):
+    _place(db, world, "India", "India")
+    pair = _pair(db, world)
+    now = datetime(2026, 2, 2, 0, 0)
+    first = meetings.find_times(db, pair, now=now, count=1, one_per_day=False)[0]
+    busy = lambda email, s, e: [(first[0], first[0] + timedelta(hours=2))]  # noqa: E731
+    later = meetings.find_times(db, pair, now=now, count=1, one_per_day=False, graph_call=busy)[0]
+    assert later[0] >= first[0] + timedelta(hours=2)
+
+    def down(email, s, e):
+        raise RuntimeError("HTTP 403")
+
+    with pytest.raises(meetings.CalendarUnreadable):
+        meetings.find_times(db, pair, now=now, graph_call=down)
+
+
+def test_a_managers_reviews_are_spread_out_never_at_once(db, world, teams, monkeypatch):
+    """CEO: "all the reporting manager tasks are for the same day and time, it has to be round robin"."""
+    _place(db, world, "India", "India")
+    for n in range(4):
+        factories.employee(db, wros_user_id=factories.user(db).UserID, first_name=f"Report{n}", last_name="X",
+                           status="BENCH", joining_date=JOINED, company_id=world.employee.company_id,
+                           reporting_manager_user_id=world.manager.UserID)
+    db.commit()
+    _open(db, world, today=date(2026, 1, 29))
+    starts = sorted(r.meeting_start for r in db.query(PerformanceReview).filter_by(
+        reviewer_user_id=world.manager.UserID, status="SCHEDULED"))
+    assert len(starts) == 5 and len(teams.booked) == 5
+    assert len(set(starts)) == 5  # never two at once
+    per_day = {}
+    for start in starts:
+        per_day[start.date()] = per_day.get(start.date(), 0) + 1
+    assert max(per_day.values()) <= settings.PERF_REVIEW_MAX_PER_DAY
+
+
+def test_one_meeting_per_pair_covers_older_missed_reviews(db, world, teams):
+    _place(db, world, "India", "India")
+    settings_off = settings.PERF_REVIEW_TEAMS_ENABLED
+    settings.PERF_REVIEW_TEAMS_ENABLED = False
+    try:
+        _open(db, world, today=date(2026, 1, 20))
+        _open(db, world, today=date(2026, 2, 2))
+        _open(db, world, today=date(2026, 3, 2))  # January and February missed, March open
+    finally:
+        settings.PERF_REVIEW_TEAMS_ENABLED = settings_off
+    _open(db, world, today=date(2026, 3, 2))
+    reviews = _reviews(db, world, level="MANAGER")
+    booked = [r for r in reviews if r.meeting_start]
+    assert len(booked) == 1 and len(teams.booked) == 1
+    assert booked[0].period_start == max(r.period_start for r in reviews)
+    assert all("Covered by" in r.meeting_note for r in reviews if not r.meeting_start)
+
+
+def _book_body(start, **extra):
+    return {"start": start.isoformat() + "Z", "minutes": 30, **extra}
+
+
+def test_the_reviewer_reschedules_changes_and_cancels_in_the_app(db, api, world, teams):
+    _place(db, world, "India", "India")
     _open(db, world, today=date(2026, 1, 29))
     review = _reviews(db, world, level="MANAGER")[0]
-    assert review.status == "SCHEDULED" and review.meeting_start == slot[0]
-    assert one_off[0]["attendee_emails"] == [world.manager.UserEmail, world.employee.email]
+    assert review.status == "SCHEDULED"
+    url = f"/api/v1/performance/reviews/{review.id}/meeting"
+    future = datetime.utcnow() + timedelta(days=7)
+    good = datetime.combine(future.date() + timedelta(days=(7 - future.weekday()) % 7), time(9, 0))  # a Monday 14:30 IST
+
+    response = api.post(world.peer, url, json=_book_body(good))
+    assert response.status_code == 403
+    times = api.get(world.manager, f"{url}/times").json()
+    assert times["times"] and "Asia/Kolkata" in times["employee_hours"]
+
+    night = datetime.combine(good.date(), time(20, 0))  # 01:30 IST: nobody works then
+    response = api.post(world.manager, url, json=_book_body(night))
+    assert response.status_code == 409 and any("works 13:00-22:00" in b for b in response.json()["detail"]["blockers"])
+
+    response = api.post(world.manager, url, json=_book_body(good, minutes=45, note="Bring your goals"))
+    assert response.status_code == 200, response.text
+    assert teams.moved and teams.moved[-1][0] == "event-1" and response.json()["meeting_end"]
+    db.expire_all()
+    assert (review.meeting_end - review.meeting_start) == timedelta(minutes=45)
+
+    response = api.post(world.hr, f"{url}/cancel", json={"reason": "On leave that week"})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert teams.cancelled == ["event-1"] and review.meeting_start is None and review.status != "SCHEDULED"
+    assert review.meeting_cancelled_by == world.hr.UserID and "On leave" in review.meeting_note
+    _open(db, world, today=date(2026, 1, 30))
+    db.expire_all()
+    assert review.meeting_start is None  # a person's cancel is not undone by the job
+
+    response = api.post(world.manager, url, json=_book_body(night, anyway=True))
+    assert response.status_code == 200, response.text  # booked anyway, the problems having been shown
+    db.expire_all()
+    assert review.status == "SCHEDULED" and review.meeting_cancelled_at is None
