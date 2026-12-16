@@ -85,6 +85,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
           <h2 className="text-lg font-semibold text-gray-900 mb-2">Access Denied</h2>
           <p className="text-gray-600 mb-4">You do not have permission to manage role templates.</p>
           <button
+            type="button"
             onClick={onClose}
             className="w-full px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
           >
@@ -139,17 +140,14 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
   };
 
   const handleEnableAllForModule = (moduleName, resources) => {
-    const newPerms = { ...permissions };
-    resources.forEach(resource => {
-      const resName = resource.name || resource.resource_name;
-      if (!newPerms[resName]) {
-        newPerms[resName] = {};
-      }
-      ['view', 'create', 'edit', 'delete'].forEach(action => {
-        newPerms[resName][action] = true;
+    setPermissions(prev => {
+      const next = { ...prev };
+      resources.forEach(resource => {
+        const resName = resource.name || resource.resource_name;
+        next[resName] = { view: true, create: true, edit: true, delete: true };
       });
+      return next;
     });
-    setPermissions(newPerms);
   };
 
   const handleSave = async () => {
@@ -173,6 +171,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
     setSaving(true);
     try {
       if (mode === 'create') {
+        // One request with the permission list, as on edit (#759): the template and its permissions are saved together
         const response = await apiRequest('/admin/role-templates', {
           method: 'POST',
           body: JSON.stringify({
@@ -180,13 +179,9 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
             display_name: formData.name,
             description: formData.description,
             specialization: formData.specialization,
-            permissions: []
+            permissions: permissionPayload()
           })
         });
-
-        // Store permissions after creating template
-        const newTemplateId = response.data.id;
-        await savePermissions(newTemplateId);
 
         setActionSuccess('Role template created successfully');
 
@@ -197,17 +192,16 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
         if (onSuccess) onSuccess(response.data);
         onClose();
       } else {
+        // One request with the whole permission list: the server replaces them in one commit (#759). A save
+        // that fails now fails visibly and the editor stays open, instead of closing on a half-applied save.
         await apiRequest(`/admin/role-templates/${templateId}`, {
           method: 'PUT',
           body: JSON.stringify({
             description: formData.description,
             ...(ownerRole ? {} : { specialization: formData.specialization }),
-            permissions: []
+            permissions: permissionPayload()
           })
         });
-
-        // Update permissions for existing template
-        await savePermissions(templateId);
 
         setActionSuccess('Role template updated successfully');
 
@@ -225,47 +219,28 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
     }
   };
 
-  const savePermissions = async (tId) => {
-    // Get all resources from modules
-    const allResources = {};
-    if (Array.isArray(modules)) {
-      modules.forEach(module => {
-        const resources = module.resources || [];
-        resources.forEach(resource => {
-          const resName = resource.name || resource.resource_name;
-          allResources[resName] = resource;
-        });
+  // The permission list as the server takes it: { resource_id, can_view, ... } for every resource on the screen.
+  // A resource with no id on the screen fails the save; it is never left out silently (#759).
+  const permissionPayload = () => {
+    const ids = {};
+    (Array.isArray(modules) ? modules : []).forEach((module) => {
+      (module.resources || []).forEach((resource) => {
+        ids[resource.name || resource.resource_name] = resource.id;
       });
-    }
-
-    // Grant or revoke permissions
-    for (const [resourceName, perms] of Object.entries(permissions)) {
-      for (const [action, enabled] of Object.entries(perms)) {
-        try {
-          if (enabled) {
-            await apiRequest(`/admin/role-templates/${tId}/grant-permission`, {
-              method: 'POST',
-              body: JSON.stringify({
-                resource_name: resourceName,
-                action: action
-              })
-            });
-          } else {
-            await apiRequest(`/admin/role-templates/${tId}/revoke-permission`, {
-              method: 'POST',
-              body: JSON.stringify({
-                resource_name: resourceName,
-                action: action
-              })
-            });
-          }
-        } catch (err) {
-          const errorMsg = `Failed to ${enabled ? 'grant' : 'revoke'} ${resourceName} ${action}: ${err.message}`;
-          console.error(errorMsg, err);
-          throw new Error(errorMsg);
-        }
+    });
+    return Object.entries(permissions).map(([resourceName, perms]) => {
+      const resourceId = ids[resourceName] ?? (/^resource_(\d+)$/.exec(resourceName) || [])[1];
+      if (resourceId === undefined) {
+        throw new Error(`The screen does not know the resource "${resourceName}". Reload the page and try again.`);
       }
-    }
+      return {
+        resource_id: Number(resourceId),
+        can_view: Boolean(perms.view),
+        can_create: Boolean(perms.create),
+        can_edit: Boolean(perms.edit),
+        can_delete: Boolean(perms.delete),
+      };
+    });
   };
 
   if (loading) {
@@ -295,6 +270,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
           >
@@ -311,6 +287,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                 <p className="text-red-700 text-sm font-medium">{actionError}</p>
               </div>
               <button
+                type="button"
                 onClick={() => setActionError(null)}
                 className="text-red-600 hover:text-red-800 flex-shrink-0"
               >
@@ -329,6 +306,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                 <p className="text-green-700 text-sm font-medium">{actionSuccess}</p>
               </div>
               <button
+                type="button"
                 onClick={() => setActionSuccess(null)}
                 className="text-green-600 hover:text-green-800 flex-shrink-0"
               >
@@ -473,6 +451,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                             Used to track state: checkbox status → permissions state → grant/revoke calls
                         */}
                           <button
+                            type="button"
                             onClick={() => {
                               setExpandedModules(prev => ({
                                 ...prev,
@@ -504,6 +483,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                         {(enabledCount > 0 || isExpanded) && (
                           <div className="flex gap-2 pl-7">
                             <button
+                              type="button"
                               onClick={() => handleEnableAllForModule(moduleName, resources)}
                               className="text-xs px-3 py-1 bg-green-100 text-green-700 hover:bg-green-200 rounded font-medium transition"
                             >
@@ -511,6 +491,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                             </button>
                             {enabledCount > 0 && enabledCount < totalPossible && (
                               <button
+                                type="button"
                                 onClick={() => handleToggleModule(moduleName, resources, false)}
                                 className="text-xs px-3 py-1 bg-gray-200 text-gray-700 hover:bg-gray-300 rounded font-medium transition"
                               >
@@ -538,6 +519,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
                                   <div className="grid grid-cols-4 gap-2">
                                     {['view', 'create', 'edit', 'delete'].map(action => (
                                       <button
+                                        type="button"
                                         key={action}
                                         onClick={() => handleTogglePermission(resName, action)}
                                         className={`py-1 px-2 rounded text-xs font-semibold transition ${
@@ -572,6 +554,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
         {/* Footer */}
         <div className="sticky bottom-0 bg-gray-50 border-t px-6 py-4 flex items-center justify-end gap-3">
           <button
+            type="button"
             onClick={onClose}
             disabled={saving}
             className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-100 transition-colors disabled:opacity-50"
@@ -579,6 +562,7 @@ const RoleTemplateEditor = ({ mode = 'create', templateId = null, onClose, onSuc
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSave}
             disabled={saving}
             className="px-4 py-2 bg-bx-orange hover:bg-bx-orange-hover text-white rounded-md font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
