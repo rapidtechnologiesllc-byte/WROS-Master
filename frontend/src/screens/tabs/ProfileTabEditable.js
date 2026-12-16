@@ -17,7 +17,8 @@ import { getHrCandidateFullDetails } from "../../services/api/candidateSelfServi
 import { saveCandidateCertifications, saveCandidateEducation, saveCandidateExperience, saveCandidateLicenses, saveCandidateSkills } from "../../services/api/candidates";
 import CertificationNameField from "../../components/CertificationNameField";
 import LicensesEditor, { licensePayload } from "../../components/LicensesEditor";
-import { getCandidateDocuments, uploadResume } from "../../services/api/documents";
+import { getCandidateDocuments, getResumeVersions, uploadResume } from "../../services/api/documents";
+import ResumeVersions from "../../components/ResumeVersions";
 import ThunderContactCard from "../../components/thunder/ThunderContactCard";
 
 // The employment-type picker for a country: its accepted types first; types it never accepts
@@ -64,6 +65,7 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
   // Resume state
   const [resumeExpanded, setResumeExpanded] = useState(false);
   const [resumeData, setResumeData] = useState(null);
+  const [resumeVersions, setResumeVersions] = useState(null);
 
   // Skills state
   const [showSkillsModal, setShowSkillsModal] = useState(false);
@@ -130,12 +132,18 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
         // Load resume data
         try {
           const docs = await getCandidateDocuments(candidateId);
-          const resumeDoc = (Array.isArray(docs?.documents) ? docs.documents : []).find(
-            (doc) => String(doc?.document_type ?? "").toLowerCase() === "resume" && !doc?.is_deleted,
-          );
+          // the newest resume on file is the one shown (documents come back in no fixed order)
+          const resumeDocs = (Array.isArray(docs?.documents) ? docs.documents : [])
+            .filter((doc) => String(doc?.document_type ?? "").toLowerCase() === "resume" && !doc?.is_deleted)
+            .sort((a, b) => String(b?.uploaded_at ?? "").localeCompare(String(a?.uploaded_at ?? "")));
+          const resumeDoc = resumeDocs[0];
           setResumeData(resumeDoc
             ? { file_name: resumeDoc.original_filename, file_url: resumeDoc.sharepoint_url }
             : null);
+          setResumeVersions(await getResumeVersions(candidateId).catch((versionErr) => {
+            console.error("[ProfileTabEditable] Failed to load resume versions", versionErr);
+            return null;
+          }));
         } catch (docErr) {
           console.error("[ProfileTabEditable] Failed to load the resume", docErr);
           setActionError(`Could not load the resume: ${docErr.message}`);
@@ -650,6 +658,7 @@ export default function ProfileTabEditable({ candidateId, candidate = {}, onRefr
         {!resumeData && (
           <p className="text-sm text-gray-600">No resume available. Click "Upload Resume" to add one.</p>
         )}
+        <ResumeVersions versions={resumeVersions?.versions} />
       </div>
 
       {/* Skills */}

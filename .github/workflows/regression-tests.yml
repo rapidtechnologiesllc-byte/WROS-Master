@@ -40,7 +40,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:18
+        # Google's public mirror of Docker Hub: Docker Hub rate-limits CI runners (429) before any test runs
+        image: mirror.gcr.io/library/postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test_password

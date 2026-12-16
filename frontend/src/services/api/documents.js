@@ -77,6 +77,12 @@ export const uploadUanPfDocument = async (file) => {
   return _uploadDocument("/documents/upload/uan-pf", file, token);
 };
 
+// Every resume the candidate has, dated, newest first, each compared with the one before (#resume versions).
+export const getResumeVersions = async (candidateId) => {
+  const { data } = await apiRequest(`/candidates/${encodeURIComponent(candidateId)}/resume-versions`, { method: "GET" });
+  return data;
+};
+
 export const getCandidateDocuments = async (candidateId) => {
   const { data } = await apiRequest(`/documents/candidate/${candidateId}`, {
     method: "GET",
