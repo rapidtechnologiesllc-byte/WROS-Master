@@ -44,6 +44,31 @@ def get_queue_types(db: Session = Depends(get_db)):
 
 
 
+def _candidate_id(payload) -> str | None:
+    if isinstance(payload, dict) and payload.get("candidate_id"):
+        return str(payload["candidate_id"])
+    return None
+
+
+def _candidates_for(db: Session, current_user, messages) -> dict:
+    from app.models.candidate import Candidate
+
+    wanted = {cid for cid in (_candidate_id(m.payload) for m in messages) if cid}
+    if not wanted:
+        return {}
+    rows = db.query(Candidate).filter(
+        Candidate.tenant_id == current_user.tenant_id, Candidate.candidateID.in_(wanted),
+    ).all()
+    return {
+        c.candidateID: {
+            "id": c.candidateID,
+            "name": " ".join(p for p in [c.candidateFirstName, c.candidateLastName] if p) or None,
+            "email": c.candidateEmail,
+        }
+        for c in rows
+    }
+
+
 @router.get("/display", dependencies=[Depends(require_resource_permission("message-queue", "view"))])
 def get_message_queue_display(
     status: str = Query("", description="Filter by status: PENDING, PROCESSING, COMPLETED, FAILED"),
@@ -71,13 +96,16 @@ def get_message_queue_display(
     from app.services.delivery_tracking import by_queue_message
 
     deliveries = by_queue_message(db, [msg.id for msg in messages])  # #684: sent / bounced per email
+    candidates = _candidates_for(db, current_user, messages)
 
     # Format for display
     return {
         "total": db.query(ChannelQueueItem).count(),
         "messages": [
             {
+                "id": msg.id,
                 "message_id": msg.message_id,  # FIXED: Show message_id (task_id), not internal db id
+                "candidate": candidates.get(_candidate_id(msg.payload)),
                 "type": msg.type,
                 "status": msg.status,
                 "created_at": msg.created_at.isoformat() if msg.created_at else None,
@@ -183,7 +211,7 @@ def fail_queue_message(message_id: str, reason: str = Query("Manual failure"), d
         "status": "message_failed",
         "message_id": message_id,
         "error": message.error,
-        "message": f"Message marked as FAILED. Can be retried with /retry endpoint."
+        "message": "Message marked as FAILED. Can be retried with /retry endpoint."
     }
 
 

@@ -168,3 +168,57 @@ def test_a_round_with_no_interview_left_does_not_block_the_next_booking(db):
     _round(db, candidate, "L1 Interview", "L1")  # a failed booking left an empty round after the live one
     with pytest.raises(PriorRoundNotPassed):  # the live screening still has to pass first
         enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")
+
+
+def _completed_round(db, candidate, name, level, recommendations):
+    from datetime import datetime, timedelta
+
+    from app.models.user import Interview, InterviewFeedback
+
+    panel = _round(db, candidate, name, level)
+    start = datetime.utcnow() - timedelta(days=1)
+    for recommendation in recommendations:
+        interview = Interview(panel_id=panel.id, candidate_id=candidate.candidateID, start_time=start,
+                              end_time=start + timedelta(hours=1), status="Completed")
+        db.add(interview)
+        db.flush()
+        db.add(InterviewFeedback(interview_id=interview.id, interviewer_id=world_user_id(db),
+                                 recommendation=recommendation))
+    db.flush()
+    return panel
+
+
+def world_user_id(db):
+    from app.models.user import Users
+
+    return db.query(Users.UserID).first()[0]
+
+
+def _block_message(db, candidate):
+    with pytest.raises(PriorRoundNotPassed) as blocked:
+        enforce_interview_sequencing_gate(db, candidate.candidateID, level="L1")
+    return str(blocked.value)
+
+
+def test_mixed_feedback_says_the_hiring_manager_must_decide(db):
+    candidate = _candidate(db)
+    _completed_round(db, candidate, "Screening", "SCREEN", ["Hire", "Hold"])
+
+    message = _block_message(db, candidate)
+
+    assert "Waiting for the hiring manager to decide Screening" in message
+    assert "mixed (Hire, Hold)" in message
+
+
+def test_a_failed_round_says_it_was_not_passed(db):
+    candidate = _candidate(db)
+    _completed_round(db, candidate, "Screening", "SCREEN", ["Reject"])
+
+    assert "Screening (panel" in _block_message(db, candidate) and "was not passed" in _block_message(db, candidate)
+
+
+def test_a_round_with_no_feedback_yet_says_it_is_waiting_for_feedback(db):
+    candidate = _candidate(db)
+    _round(db, candidate, "Screening", "SCREEN", booked=True)
+
+    assert "Waiting for panel feedback on Screening" in _block_message(db, candidate)
