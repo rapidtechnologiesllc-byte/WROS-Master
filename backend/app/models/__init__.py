@@ -167,6 +167,8 @@ from app.models.sla_breach import CandidateSLABreach
 from app.models.candidate_memory import CandidateMemory, CandidateMemoryFact
 from app.models.candidate_field_skip import CandidateFieldSkip
 from app.models.candidate_resume_parsed import CandidateResumeParsed
+from app.models.candidate_resume_version import CandidateResumeVersion
+from app.models.scheduled_job_run import ScheduledJobRun
 from app.models.candidate_skill_tag import CandidateSkillTag
 from app.models.prompt_execution_log import PromptExecutionLog
 from app.models.candidate_sentiment_log import CandidateSentimentLog
@@ -372,6 +374,8 @@ __all__ = [
     "CandidateMemoryFact",
     "CandidateFieldSkip",
     "CandidateResumeParsed",
+    "CandidateResumeVersion",
+    "ScheduledJobRun",
     "CandidateSkillTag",
     "PromptExecutionLog",
     "CandidateSentimentLog",

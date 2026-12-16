@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.dependencies import get_current_user, require_role_template_permission
+from app.core.dependencies import get_current_user, require_resource_permission, require_role_template_permission
 from app.core.logging import logger
 from app.core.tenant_context import tenant_id_of
 from app.services.document_service import DOCUMENT_TYPES
@@ -60,3 +60,21 @@ async def parse_resume_file(file: UploadFile = File(...), db: Session = Depends(
     logger.info(f"[ResumeParse] {name}: jobs={len(parsed['work_history'])} education={len(parsed['education'])} "
                 f"certifications={len(parsed['certifications'])} skills={len(parsed['skills'])}")
     return {**parsed, "first_name": first, "middle_name": middle, "last_name": last, "warning": warning}
+
+
+@router.get(
+    "/{candidate_id}/resume-versions",
+    dependencies=[Depends(require_resource_permission("candidates", "view"))],
+)
+def candidate_resume_versions(candidate_id: str, db: Session = Depends(get_db),
+                              current_user=Depends(get_current_user)):
+    """Every resume the candidate has, newest first, dated, each compared with the one before (same resume, or what
+    changed in the jobs, title, skills, education and certifications)."""
+    from app.models.candidate import Candidate
+    from app.services.resume_versions import list_versions
+
+    candidate = db.query(Candidate).filter(Candidate.candidateID == candidate_id,
+                                           Candidate.tenant_id == current_user.tenant_id).first()
+    if candidate is None:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    return list_versions(db, candidate_id)
