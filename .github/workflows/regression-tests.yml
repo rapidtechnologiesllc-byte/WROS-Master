@@ -31,11 +31,17 @@ jobs:
 
   regression-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    # 8 parallel shards, each with its own Postgres: the suite's ~245 files run in about 10 minutes instead of 30+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
 
     services:
       postgres:
-        image: postgres:18
+        # Google's public mirror of Docker Hub: Docker Hub rate-limits CI runners (429) before any test runs
+        image: mirror.gcr.io/library/postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test_password
@@ -101,21 +107,36 @@ jobs:
         # recurs, whatever output was produced before a kill is actually
         # visible instead of lost in an unflushed stdout buffer.
         PYTHONUNBUFFERED: "1"
+        PYTHONFAULTHANDLER: "1"
       run: |
         # Same set as the production deploy gate in test-and-deploy.yml
-        # The suite is split into 8 chunks, one pytest process each, run in turn. One process for all ~2,160 tests
-        # was killed silently by the runner's memory ceiling (run 46927758235: the step died at 7.5 min with no
-        # summary). Every chunk must pass; the step fails if any does.
+        # Each test file runs in its own pytest process. A single process for the whole suite (and even a
+        # 24-way chunk of it) was killed silently by the runner's memory ceiling with no summary, so memory is
+        # released between files. Every file must pass; the step fails if any does.
         cd backend
         WORK=$(mktemp -d)
+        OUT_DIR="$RUNNER_TEMP/regression"; mkdir -p "$OUT_DIR"
         grep -v '^#' tests/DEPLOY_GATE | xargs -I{} find {} -name 'test_*.py' -o -name 'regression_suite.py' | sort > "$WORK/all"
-        split -n l/8 "$WORK/all" "$WORK/chunk_"
+        awk -v s=${{ matrix.shard }} 'NR % 8 == s' "$WORK/all" > "$WORK/mine"
+        echo "== shard ${{ matrix.shard }}: $(wc -l < "$WORK/mine") files, one pytest process each"
         FAILED=0
-        for CHUNK in "$WORK"/chunk_*; do
-          echo "== $(wc -l < "$CHUNK") files in $(basename "$CHUNK")"
-          pytest -q --tb=short -p no:cacheprovider $(cat "$CHUNK") || FAILED=1
-        done
+        while read -r FILE; do
+          echo "== $FILE"
+          # 10 minutes, then SIGABRT: PYTHONFAULTHANDLER dumps every thread's Python stack before the process ends
+          # After 5 minutes, dump the database sessions and their lock waits; the file is still running after 5 min
+          ( sleep 300 && PGPASSWORD=test_password psql -h localhost -U postgres -d wros_test -c "select pid, state, wait_event_type, wait_event, now()-query_start as running, left(query, 160) as query from pg_stat_activity where datname = 'wros_test' order by query_start" -c "select l.pid, l.locktype, l.mode, l.granted, c.relname from pg_locks l left join pg_class c on c.oid = l.relation where not l.granted or l.mode like '%Exclusive%'" ) &
+          WATCH=$!
+          # pytest writes straight to a file, not the step's pipe: if the pipe is the problem, the file still has
+          # the stack dump and it is printed by the "Show regression output" step, which runs even after a timeout
+          timeout -s ABRT 300 pytest -q --tb=short -p no:cacheprovider -o faulthandler_timeout=120 --timeout=120 --timeout-method=signal "$FILE" > "$OUT_DIR/$(basename "$FILE").log" 2>&1 || [ $? -eq 5 ] || FAILED=1  # exit 5 = no tests in the file (a helper module), not a failure
+          kill $WATCH 2>/dev/null || true
+        done < "$WORK/mine"
         exit $FAILED
+
+    - name: Show regression output
+      if: always()
+      run: |
+        for F in "$RUNNER_TEMP"/regression/*.log; do echo "===== $F"; tail -c 60000 "$F" 2>/dev/null; done
 
 
   required-status-check:

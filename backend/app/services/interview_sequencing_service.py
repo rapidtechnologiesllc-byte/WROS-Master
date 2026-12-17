@@ -112,12 +112,22 @@ def enforce_interview_sequencing_gate(db: Session, candidate_id: str, level: str
         return  # first round -- nothing to sequence against
 
     if not _round_has_passed(db, most_recent):
-        raise PriorRoundNotPassed(
-            f"Candidate {candidate_id}'s prior interview round "
-            f"'{most_recent.round_name}' (panel {most_recent.id}) has not "
-            f"been recorded as passed -- a new round cannot be scheduled "
-            f"until it is."
-        )
+        raise PriorRoundNotPassed(_waiting_message(db, most_recent))
+
+
+def _waiting_message(db: Session, panel: InterviewPanel) -> str:
+    from app.services.interview_verdict_service import _recommendations, verdict_for_panel
+
+    name = panel.round_name or panel.level or "the previous round"
+    verdict = verdict_for_panel(db, panel).verdict
+    if verdict == "FAIL":
+        return f"{name} (panel {panel.id}) was not passed, so the next round cannot be booked."
+    if verdict == "NEEDS_DECISION":
+        recs = _recommendations(db, panel.id) or []
+        return (f"Waiting for the hiring manager to decide {name} (panel {panel.id}): the panel's feedback is "
+                f"mixed ({', '.join(str(r) for r in recs)}). They record a Pass or Fail, then the next round can be booked.")
+    return (f"Waiting for panel feedback on {name} (panel {panel.id}). The next round can be booked once the "
+            f"round is decided.")
 
 # ---------------------------------------------------------------------------
 # S-102/HRMS-P207 -- Hiring Manager Candidate Review. app.schemas.interview's

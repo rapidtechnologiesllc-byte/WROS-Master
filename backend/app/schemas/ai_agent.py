@@ -117,6 +117,7 @@ class ThunderThread(BaseModel):
     stop_reason: Optional[str]
     stopped_by_item_id: Optional[str]  # the email or opt-out record that stopped Thunder
     items: List[ThunderThreadItem]     # oldest first
+    planned: List[Dict[str, Any]] = []  # Thunder emails queued and not yet sent: step, when, why waiting
 
 class ConversationThreadResponse(BaseModel):
     candidate_id: str

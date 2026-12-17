@@ -161,6 +161,12 @@ def _build_candidate_response(
             (candidate.assigned_recruiter.UserName or candidate.assigned_recruiter.UserEmail)
             if getattr(candidate, 'assigned_recruiter', None) else None
         ),
+        candidate_owner_id=getattr(candidate, 'candidate_owner_id', None),
+        candidate_owner_name=(
+            (candidate.candidate_owner.UserName or candidate.candidate_owner.UserEmail)
+            if getattr(candidate, 'candidate_owner', None) else None
+        ),
+        candidate_owner_is_org=getattr(candidate, 'candidate_owner_id', None) is None,
         submission_bu_id=getattr(candidate, 'submission_bu_id', None),
         submission_bu_name=(
             candidate.submission_bu.name if getattr(candidate, 'submission_bu', None) else None

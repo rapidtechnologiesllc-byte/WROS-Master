@@ -7,13 +7,13 @@ Reviews
   partner quarterly, each only for people in their own reporting tree (above the employee in the org chart), never
   org- or BU-wide. One reviewer is one touch point: when the BU head or partner is also the reporting manager, the
   monthly one stands. Periods are calendar months, pairs of months and quarters (PERF_REVIEW_MONTHS).
-- Meetings: each reviewer-employee pair has one recurring Teams meeting (PerformanceReviewSeries) on both
-  calendars, on the last PERF_REVIEW_WEEKDAY of each period, recorded and transcribed automatically; after each
-  occurrence its recording and transcript are kept with that period's review, on the employee's record.
-- The daily job (run_performance_reviews) opens the current period's review with a task for the
-  reviewer (due at the period end), books the Teams meeting in the period's last working days
-  (PERF_REVIEW_TEAMS_ENABLED; recorded automatically), pulls the recording from Teams after the
-  meeting (PERF_REVIEW_FETCH_RECORDINGS) and marks reviews not written up by their due date MISSED.
+- Meetings (#755): each review gets its own recorded Teams meeting at a time both people work and are free, spread
+  across the reviewer's days, one per reviewer-employee pair (app.services.review_meeting_service); the reviewer,
+  their chain or HR can move, change or cancel it. Its recording and transcript are kept with the review.
+- The job (run_performance_reviews) opens the current period's review with a task for the reviewer (due at the
+  period end), books the meeting from 2 days before the due date (PERF_REVIEW_TEAMS_ENABLED), pulls the recording
+  from Teams after the meeting (PERF_REVIEW_FETCH_RECORDINGS) and marks reviews not written up by their due date
+  MISSED.
 
 Who sees what (authority from the org chart and the role template's function only)
 - the reporting chain: every manager above the employee in the org chart, their BU head and partner
@@ -27,7 +27,7 @@ Who sees what (authority from the org chart and the role template's function onl
 import logging
 import os
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
@@ -63,16 +63,6 @@ def period(level: str, employee: Employee, today: date) -> Tuple[date, date]:
     first = months * ((today.month - 1) // months) + 1
     last = first + months - 1
     return date(today.year, first, 1), date(today.year, last, monthrange(today.year, last)[1])
-
-
-def meeting_day(period_end: date) -> date:
-    """The last PERF_REVIEW_WEEKDAY of the period's last month (where the recurring meeting falls)."""
-    names = ("monday", "tuesday", "wednesday", "thursday", "friday")
-    target = names.index(settings.PERF_REVIEW_WEEKDAY.lower()) if settings.PERF_REVIEW_WEEKDAY.lower() in names else 3
-    day = period_end
-    while day.weekday() != target:
-        day -= timedelta(days=1)
-    return day
 
 
 def reviewer_for(db: Session, level: str, employee: Employee) -> Optional[Users]:
@@ -190,7 +180,11 @@ def review_item(review: PerformanceReview, names: Dict[str, str], access: Access
         "reviewer_user_id": review.reviewer_user_id, "reviewer_name": names.get(review.reviewer_user_id),
         "period_start": review.period_start.isoformat(), "period_end": review.period_end.isoformat(),
         "due_date": review.due_date.isoformat(), "status": review.status,
-        "meeting_start": review.meeting_start.isoformat() if review.meeting_start else None,
+        # naive UTC in storage: sent with Z so the browser shows the viewer's own time (#755)
+        "meeting_start": f"{review.meeting_start.isoformat()}Z" if review.meeting_start else None,
+        "meeting_end": f"{review.meeting_end.isoformat()}Z" if review.meeting_end else None,
+        "can_manage_meeting": review.status in ("PENDING", "SCHEDULED", "MISSED") and (
+            is_reviewer or access.oversees),
         "meeting_join_url": review.meeting_join_url, "meeting_note": review.meeting_note,
         "recording_source": review.recording_source, "has_recording": has_recording,
         "recording_url": review.recording_url,
@@ -336,118 +330,7 @@ def _open_review(db: Session, employee: Employee, level: str, reviewer: Users, t
     return review
 
 
-def _series(db: Session, review: PerformanceReview, employee: Employee):
-    """The pair's recurring Teams meeting, booked when there is none (and the old one cancelled when the reviewer
-    changed). None with review.meeting_note when it could not be booked."""
-    from app.models.performance import PerformanceReviewSeries
-    from app.services import performance_teams
-
-    active = (db.query(PerformanceReviewSeries).filter(PerformanceReviewSeries.employee_id == employee.id,
-                                                       PerformanceReviewSeries.level == review.level,
-                                                       PerformanceReviewSeries.cancelled_at.is_(None)).all())
-    for series in active:
-        if series.reviewer_user_id == review.reviewer_user_id and series.join_url:
-            return series
-        if series.event_id:
-            try:
-                performance_teams.cancel_series(series.event_id, "The reviewer changed; a new series replaces this one.")
-            except performance_teams.GraphError as exc:
-                logger.error(f"[Performance] series {series.id} not cancelled: {exc}")
-        series.cancelled_at = datetime.utcnow()
-    reviewer = db.query(Users).filter(Users.UserID == review.reviewer_user_id).first()
-    months = months_for(review.level)
-    first = datetime.combine(meeting_day(review.period_end), datetime.min.time()).replace(
-        hour=settings.PERF_REVIEW_MEETING_HOUR)
-    name = f"{employee.first_name} {employee.last_name}".strip()
-    for stale in active:  # a series whose booking failed before (no event id) is replaced, not kept
-        stale.cancelled_at = stale.cancelled_at or datetime.utcnow()
-    series = PerformanceReviewSeries(tenant_id=employee.tenant_id, employee_id=employee.id,
-                                     reviewer_user_id=review.reviewer_user_id, level=review.level,
-                                     interval_months=months)
-    db.add(series)
-    subject = f"{LEVEL_LABEL[review.level]} touch point: {name}"
-    try:
-        # #741: a series booked before its id was lost (the recording step failed) is on the calendars already:
-        # adopted, never booked twice
-        adopted = performance_teams.find_series(subject)
-        if adopted is not None:
-            series.event_id, series.join_url = adopted
-            if series.join_url:
-                performance_teams.record_and_transcribe(series.join_url)
-            return series
-        series.event_id, series.join_url = performance_teams.book_series(
-            subject=subject,
-            body_html=(f"<p>{LEVEL_LABEL[review.level]} touch point with {name}, every "
-                       f"{'month' if months == 1 else f'{months} months'}. It is recorded and transcribed; the "
-                       "recording and transcript are kept with the review on the employee's record.</p>"),
-            first_start=first, minutes=settings.PERF_REVIEW_MEETING_MINUTES,
-            timezone=(reviewer.timezone if reviewer is not None else None) or "UTC",
-            attendee_emails=[e for e in (reviewer.UserEmail if reviewer is not None else None, employee.email) if e],
-            interval_months=months, weekday=settings.PERF_REVIEW_WEEKDAY)
-    except performance_teams.GraphError as exc:
-        series.note = str(exc)
-        review.meeting_note = f"Could not book the recurring meeting: {exc}"
-        logger.error(f"[Performance] review {review.id}: {review.meeting_note}")
-        return None
-    return series
-
-
 AUTO_BOOK_DAYS_BEFORE_DUE = 2  # CEO 2026-12-11: "start at due date - 2 and try to auto schedule"
-
-
-def _schedule(db: Session, review: PerformanceReview, employee: Employee, now: Optional[datetime] = None) -> None:
-    """This period's review sits on its occurrence of the pair's recurring meeting. Without one, from 2 days before
-    the due date a one-off meeting is booked at the first time free in both calendars (#741)."""
-    now = now or datetime.utcnow()
-    series = _series(db, review, employee)
-    if series is None:
-        if review.due_date - timedelta(days=AUTO_BOOK_DAYS_BEFORE_DUE) <= now.date():
-            _book_one_off(db, review, employee, now)
-        return
-    start = datetime.combine(meeting_day(review.period_end), datetime.min.time()).replace(
-        hour=settings.PERF_REVIEW_MEETING_HOUR)
-    if start.date() > review.due_date or start < now:  # the series' day misses this review: a free time instead
-        _book_one_off(db, review, employee, now)
-        return
-    review.meeting_start, review.meeting_end = start, start + timedelta(minutes=settings.PERF_REVIEW_MEETING_MINUTES)
-    review.meeting_event_id, review.meeting_join_url = series.event_id, series.join_url
-    review.status, review.meeting_note = "SCHEDULED", None
-
-
-def _book_one_off(db: Session, review: PerformanceReview, employee: Employee, now: datetime) -> None:
-    """The first time free for the reviewer and the employee before the due date (else the next free time),
-    booked as a recorded Teams meeting. Why it could not be booked is kept on the review."""
-    from app.services import performance_teams
-    from app.services.interview_slot_service import free_slots
-
-    reviewer = db.query(Users).filter(Users.UserID == review.reviewer_user_id).first()
-    person = db.query(Users).filter(Users.UserID == employee.wros_user_id).first() if employee.wros_user_id else None
-    minutes = settings.PERF_REVIEW_MEETING_MINUTES
-    due_end = datetime.combine(review.due_date, datetime.max.time())
-    slots = (free_slots(db, [reviewer, person], None, now=now, count=1, until=due_end, minutes=minutes)
-             or free_slots(db, [reviewer, person], None, now=now, count=1, minutes=minutes))
-    if not slots:
-        review.meeting_note = "No time free for both before the due date or in the next weeks: not booked yet."
-        return
-    start, end = slots[0]
-    name = f"{employee.first_name} {employee.last_name}".strip()
-    try:
-        event_id, join_url = performance_teams.book_meeting(
-            subject=f"{LEVEL_LABEL[review.level]} review: {name}",
-            body_html=(f"<p>{LEVEL_LABEL[review.level]} review with {name} for {review.period_start:%d %b} - "
-                       f"{review.period_end:%d %b}. It is recorded and transcribed; the recording and transcript "
-                       "are kept with the review on the employee's record.</p>"),
-            start=start, end=end, timezone="UTC",
-            attendee_emails=[e for e in (reviewer.UserEmail if reviewer else None, employee.email) if e])
-    except performance_teams.GraphError as exc:
-        review.meeting_note = f"Could not book the review meeting: {exc}"
-        logger.error(f"[Performance] review {review.id}: {review.meeting_note}")
-        return
-    if join_url:
-        performance_teams.record_and_transcribe(join_url)
-    review.meeting_start, review.meeting_end = start, end
-    review.meeting_event_id, review.meeting_join_url = event_id, join_url
-    review.status, review.meeting_note = "SCHEDULED", None
 
 
 def _fetch_transcript(review: PerformanceReview) -> None:
@@ -527,18 +410,11 @@ def run_performance_reviews(db: Session, today: Optional[date] = None, now: Opti
     db.commit()
 
     if settings.PERF_REVIEW_TEAMS_ENABLED:
-        # every review still without a meeting is tried again each run (a failure is recorded, never final), the
-        # missed ones too: the review still has to happen (#741)
-        for review in db.query(PerformanceReview).filter(PerformanceReview.status.in_(("PENDING", "MISSED")),
-                                                         PerformanceReview.meeting_start.is_(None)).all():
-            employee = db.query(Employee).filter(Employee.id == review.employee_id).first()
-            try:
-                _schedule(db, review, employee, now)
-                db.commit()
-            except Exception as exc:  # one pair's booking must not stop the others; recorded on the review
-                db.rollback()
-                logger.error(f"[Performance] review {review.id}: {exc}", exc_info=True)
-            result["booked"] += int(review.status == "SCHEDULED")
+        # each pair without a meeting gets one at a time both work and are free, spread out (#755); a failure is
+        # recorded on the review and tried again next run, the missed ones too: the review still has to happen (#741)
+        from app.services import review_meeting_service
+
+        result["booked"] = review_meeting_service.auto_book(db, now=now, today=today)
 
     if settings.PERF_REVIEW_FETCH_RECORDINGS:
         for review in db.query(PerformanceReview).filter(

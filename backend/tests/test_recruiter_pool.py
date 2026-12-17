@@ -34,6 +34,7 @@ def test_new_candidates_go_to_people_in_recruitment(db):
     # the shared test database may hold other recruiters: assert on eligibility, not on
     # which one the workload weighting picks
     role = scoped_role(db)
+    role.hierarchy_level = 3  # a non-senior recruiter role: #763 keeps Partner/BU Head/CEO/CFO out of rotation
     talent = Department(id=f"D-{uid()}", tenant_id=1, name=f"Talent Acquisition {uid()}")
     sales = Department(id=f"D-{uid()}", tenant_id=1, name=f"Key Accounts {uid()}")
     db.add_all([talent, sales])

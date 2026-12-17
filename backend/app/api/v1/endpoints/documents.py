@@ -164,7 +164,8 @@ async def upload_resume(
         from app.services.candidate_resume_intake import read_resume_file
 
         await file.seek(0)
-        filled = read_resume_file(db, candidate, file.filename or "resume", await file.read())
+        filled = read_resume_file(db, candidate, file.filename or "resume", await file.read(),
+                                  document_id=response.document_id)
         db.commit()
         logger.info(f"[ResumeUpload] {candidate_id}: resume read; filled {filled}")
     except ValueError as read_err:

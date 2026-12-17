@@ -12,7 +12,7 @@ import {
 import { getTaskEmail, resolveTaskEmail } from "../services/api/tasks";
 import { Button, Card, Input, Select, TextArea, LocationCascadeSelect, formatLocation } from "../components/ui";
 import RateField from "../components/ui/RateField";
-import { searchUsers, getHrMe } from "../services/api/users";
+import { getHiringManagerCandidates, getHrMe } from "../services/api/users";
 import { listClientsForJob, getBusinessUnitAssignments } from "../services/api/clients";
 import ScreenErrorDisplay from "../components/ScreenErrorDisplay";
 import {
@@ -256,10 +256,10 @@ export default function JobCreate({
   useEffect(() => {
     const loadHiringManagers = async () => {
       try {
-        // any internal user can be a job's hiring manager (an assignment, not authority)
-        const response = await searchUsers({ limit: 200 });
+        // any internal user in the caller's BU scope can be a job's hiring manager (an assignment, not authority)
+        const users = await getHiringManagerCandidates();
 
-        setHiringManagers(Array.isArray(response?.users) ? response.users : []);
+        setHiringManagers(Array.isArray(users) ? users : []);
       } catch (error) {
         console.error("Failed to load Hiring Managers:", error);
         setHiringManagers([]);

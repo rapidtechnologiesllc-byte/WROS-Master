@@ -40,19 +40,20 @@ def test_a_choice_is_read_and_another_time_is_not(db, w):
     assert calls.picked(candidate, "Can we do Friday instead?", offered) is None
 
 
-def test_an_external_candidate_is_offered_calendar_times_never_invented(db, w, queued, monkeypatch):
+def test_an_interested_candidate_is_never_offered_times_or_booked_the_recruiter_decides(db, w, queued, monkeypatch):
+    """CEO 2026-12-14: Thunder does not put calls in the calendar. The recruiter gets a task (and its email) asking
+    whether to speak with the candidate; no time is offered and nothing is booked."""
     monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: SLOTS)
     candidate, task, draft = _person(db, w)
     draft.intent = "INTERESTED"
     db.commit()
-    assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "offered times"
+    assert autonomy.act_on_reply(db, candidate, "INTERESTED", "Yes, happy to talk", task, draft) == "asked the recruiter"
     db.expire_all()
     sent = db.get(ReplyDraft, draft.id)
-    assert sent.status == "APPROVED" and len(json.loads(sent.offered_slots)) == 3
-    assert "1. Monday 16 December, 9:30 AM" in sent.body_html and "America/New_York" in sent.body_html
-    open_task = db.get(Task, task.id)
-    assert open_task.status == "NEW" and open_task.title == "Confirm a call time with Ria Das"
-    assert "Monday 16 December 2030, 9:30 AM" in open_task.description
+    assert sent.offered_slots is None
+    decision = db.query(Task).filter(Task.title == "Speak with Ria Das or not?").one()
+    assert decision.assigned_to_user_id is not None  # the recruiter who owns the candidate
+    assert "Nothing has been booked" in decision.description
     assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 0
 
 

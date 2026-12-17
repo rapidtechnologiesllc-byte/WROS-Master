@@ -128,8 +128,18 @@ class RecruiterAssignmentServiceForCandidates:
                         'days_active': None
                     }
 
+            # #763: inside the 90-day owner window the owner is the recruiter (no rotation).
+            # Otherwise the rotation pool excludes senior roles (Partner, BU Head, CEO, CFO), who stay
+            # assignable by hand.
+            from app.services.candidate_ownership_rules import effective_owner_id, is_rotation_exempt
+            owner_id = effective_owner_id(candidate, datetime.utcnow())
+            owner_user = db.query(Users).filter(Users.UserID == owner_id).first() if owner_id else None
+
             # Guard 3: the recruiter pool (role template only, never UserRole text)
-            recruiters = active_recruiters(db, tenant_id)
+            if owner_user is not None:
+                recruiters = [owner_user]
+            else:
+                recruiters = [r for r in active_recruiters(db, tenant_id) if not is_rotation_exempt(db, r)]
 
             if not recruiters:
                 logger.error(f"[CandidateRecruiterAssignment] No recruiters in tenant {tenant_id}")
