@@ -20,7 +20,7 @@ OWNERSHIP_WINDOW_DAYS = 90
 
 
 # Sources that belong to the organization, not to one recruiter: online applications and referrals.
-ORGANIZATION_SOURCES = frozenset({"form_submission", "Employee Referral", "EMPLOYEE_REFERRAL"})
+ORGANIZATION_SOURCES = frozenset({"Employee Referral", "EMPLOYEE_REFERRAL"})
 
 
 def is_organization_sourced(source: Optional[str]) -> bool:
@@ -34,7 +34,9 @@ def ownership_at_creation(creator_id: Optional[str], referrer_id: Optional[str],
     Online applicants and referrals belong to the organization: no individual owner (owner NULL).
     Otherwise the owner is the creator. A referrer never owns the candidate or counts as the
     sourcing recruiter (addendum E3)."""
-    if is_organization_sourced(source):
+    # Organization-owned: an employee referral, or a self-application with no recruiter who uploaded it.
+    # A recruiter who uploads a resume (creator set) owns the candidate, even on the default form source.
+    if is_organization_sourced(source) or not creator_id:
         # Organization-sourced: no owner and no sourcing recruiter, so no individual incentive attaches.
         return {
             "candidate_owner_id": None,

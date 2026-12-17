@@ -240,7 +240,7 @@ def create_candidate(
     from datetime import datetime as _dt
     from app.services.candidate_ownership_rules import ownership_at_creation
 
-    _source = fields.get("candidate_source") or fields.get("recruitment_source")
+    _source = fields.get("candidateSource") or fields.get("candidate_source") or fields.get("recruitment_source")
     for _field, _value in ownership_at_creation(creator_user_id, None, _dt.utcnow(), _source).items():
         setattr(candidate, _field, _value)
 

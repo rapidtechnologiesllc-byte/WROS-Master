@@ -45,6 +45,13 @@ def test_online_applicant_belongs_to_organization():
     assert fields["sourcing_recruiter_id"] is None
 
 
+def test_recruiter_uploaded_resume_is_owned_by_the_uploader():
+    # Default form source, but a recruiter uploaded the resume: the uploader owns and sources it
+    fields = ownership_at_creation("uploader-3", None, NOW, source="form_submission")
+    assert fields["candidate_owner_id"] == "uploader-3"
+    assert fields["sourcing_recruiter_id"] == "uploader-3"
+
+
 def test_referral_belongs_to_organization_with_no_sourcing_recruiter():
     # Referred candidates belong to the organization (CEO), with no sourcing recruiter (CEO: none)
     fields = ownership_at_creation("creator-1", None, NOW, source="Employee Referral")
