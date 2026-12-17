@@ -14,6 +14,7 @@ from app.services.candidate_ownership_rules import (
     OWNERSHIP_WINDOW_DAYS,
     effective_owner_id,
     is_in_owner_window,
+    onboarding_incentive_recipient,
     ownership_at_creation,
 )
 
@@ -89,6 +90,27 @@ def test_senior_role_is_rotation_exempt_but_junior_is_not(db):
     db.flush()
     assert is_rotation_exempt(db, senior_user) is True
     assert is_rotation_exempt(db, junior_user) is False
+
+
+def test_thunder_converts_on_applied_job_gets_incentive():
+    assert onboarding_incentive_recipient(onboarding_job_id="J1", applied_job_id="J1",
+                                          submitter_id=None, converted_by_thunder=True) == "THUNDER"
+
+
+def test_recruiter_submission_to_other_job_gets_incentive_even_for_online_applicant():
+    # Applied online to J1; a recruiter submitted to J2, and J2 converted to onboarding
+    assert onboarding_incentive_recipient(onboarding_job_id="J2", applied_job_id="J1",
+                                          submitter_id="rec-5", converted_by_thunder=False) == "rec-5"
+
+
+def test_thunder_conversion_on_other_job_falls_to_that_jobs_submitter():
+    assert onboarding_incentive_recipient(onboarding_job_id="J2", applied_job_id="J1",
+                                          submitter_id="rec-5", converted_by_thunder=True) == "rec-5"
+
+
+def test_no_submitter_and_no_thunder_means_no_recipient():
+    assert onboarding_incentive_recipient(onboarding_job_id="J2", applied_job_id="J1",
+                                          submitter_id=None, converted_by_thunder=False) is None
 
 
 def test_reentry_does_not_restart_window():

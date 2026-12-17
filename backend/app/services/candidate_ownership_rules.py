@@ -64,6 +64,22 @@ def effective_owner_id(candidate, now: datetime) -> Optional[str]:
     return None
 
 
+THUNDER_RECIPIENT = "THUNDER"
+
+
+def onboarding_incentive_recipient(*, onboarding_job_id, applied_job_id, submitter_id, converted_by_thunder: bool):
+    """Who receives the recruitment incentive when a candidate is onboarded (E8).
+
+    - Thunder converted the candidate on the job they applied to: Thunder receives it.
+    - Otherwise the recruiter who submitted the candidate to the onboarding job receives it,
+      even when that job is not the one the candidate applied to online (CEO).
+    - None when nobody submitted the candidate to the onboarding job.
+    """
+    if converted_by_thunder and onboarding_job_id is not None and onboarding_job_id == applied_job_id:
+        return THUNDER_RECIPIENT
+    return submitter_id
+
+
 def is_rotation_exempt(db, user) -> bool:
     """Senior roles are never picked by the automatic rotation (#763 rule R10). Role templates only."""
     from app.core import authority
