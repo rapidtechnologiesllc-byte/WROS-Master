@@ -146,6 +146,7 @@ def get_user_directory(
             business_unit_id=u.business_unit_id,
             business_unit_name=u.business_unit.name if u.business_unit else None,
             active=u.terminated_at is None,
+            recruits=bool(u.recruits),
         )
         for u in users
     ]

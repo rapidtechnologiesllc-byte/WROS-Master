@@ -357,3 +357,25 @@ def list_role_templates(
     }
 
 
+
+
+class RecruitsUpdate(BaseModel):
+    recruits: bool
+
+
+@router.put(
+    "/users/{user_id}/recruits",
+    dependencies=[Depends(require_resource_permission("users-access-control", "edit"))],
+)
+def set_recruits_flag(user_id: str, body: RecruitsUpdate, db: Session = Depends(get_db),
+                      current_user: Users = Depends(get_current_internal_user)):
+    """#727: turn the Recruits flag on or off for a login. Only flagged people appear in the Recruiters table
+    and can be picked as a recruiter. Tenant-scoped; the change is logged."""
+    target = db.query(Users).filter(Users.UserID == user_id, Users.tenant_id == current_user.tenant_id).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    target.recruits = body.recruits
+    db.commit()
+    logging.getLogger(__name__).info(
+        f"[Recruits] {target.UserID} recruits={body.recruits} (set by {current_user.UserID})")
+    return {"user_id": target.UserID, "recruits": bool(target.recruits)}

@@ -480,11 +480,12 @@ def get_brains() -> Brains:
         return Brains(small_offline_reason=reason, large_offline_reason=reason)
     large, large_reason = None, None
     gemini = _gemini_brain()  # any provider (#689): Gemini plans and parses when Claude is not configured
-    if not settings.ANTHROPIC_API_KEY:
+    # #739: try every connected model before reporting one offline. A Claude key without a model name falls back to Gemini.
+    if not settings.ANTHROPIC_API_KEY or not settings.FLASH_LARGE_LLM_MODEL:
         large = gemini
-        large_reason = None if gemini else "neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is set"
-    elif not settings.FLASH_LARGE_LLM_MODEL:
-        large_reason = "FLASH_LARGE_LLM_MODEL is not set"
+        if gemini is None:
+            large_reason = ("neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is set"
+                            if not settings.ANTHROPIC_API_KEY else "FLASH_LARGE_LLM_MODEL is not set")
     else:
         large = LargeBrain(client=_anthropic_client(settings.ANTHROPIC_API_KEY, settings.FLASH_LARGE_LLM_TIMEOUT_S),
                            model=settings.FLASH_LARGE_LLM_MODEL, effort=settings.FLASH_LARGE_LLM_EFFORT,
@@ -492,8 +493,8 @@ def get_brains() -> Brains:
                            max_tool_rounds=settings.FLASH_LARGE_LLM_MAX_TOOL_ROUNDS,
                            fallbacks=settings.FLASH_LARGE_LLM_FALLBACKS_ENABLED)
     small, small_reason = None, None
-    if not settings.FLASH_SMALL_LLM_BASE_URL and gemini:
-        small = gemini
+    if gemini is not None and (not settings.FLASH_SMALL_LLM_BASE_URL or not settings.FLASH_SMALL_LLM_MODEL):
+        small = gemini  # #739: the small tier also falls back to any connected model
     elif not settings.FLASH_SMALL_LLM_BASE_URL:
         small_reason = "FLASH_SMALL_LLM_BASE_URL is not set"
     elif not settings.FLASH_SMALL_LLM_MODEL:
