@@ -166,6 +166,7 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
 
   if (!isEditing) {
     return (
+      <>
       <div className="bg-white border rounded-2xl shadow-sm">
         <div className="border-b px-5 py-4 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-gray-900">Users & BU Details</h3>
@@ -184,17 +185,6 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
             <div className="text-gray-600 font-medium mb-1">Recruiter</div>
             <div className="text-gray-900 font-semibold">{candidate?.assigned_recruiter_name || "—"}</div>
           </div>
-
-          {/* #763: shown only when the candidate's owner differs from the recruiter. Read-only. */}
-          {(candidate?.candidate_owner_is_org ||
-            (candidate?.candidate_owner_name || "") !== (candidate?.assigned_recruiter_name || "")) && (
-            <div>
-              <div className="text-gray-600 font-medium mb-1">Candidate owner</div>
-              <div className="text-gray-900 font-semibold">
-                {candidate?.candidate_owner_is_org ? "Organization" : candidate?.candidate_owner_name || "—"}
-              </div>
-            </div>
-          )}
 
           <div className="border-t pt-3">
             <div className="text-gray-600 font-medium mb-1">Business Unit</div>
@@ -237,6 +227,21 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
           )}
         </div>
       </div>
+      {/* #763: its own card, between Users & BU Details and Notes. Read-only. Shown only when the owner differs from the recruiter. */}
+      {(candidate?.candidate_owner_is_org ||
+        (candidate?.candidate_owner_name || "") !== (candidate?.assigned_recruiter_name || "")) && (
+        <div className="bg-white border rounded-2xl shadow-sm mt-4">
+          <div className="border-b px-5 py-4">
+            <h3 className="text-sm font-semibold text-gray-900">Candidate Owner</h3>
+          </div>
+          <div className="px-5 py-4 text-xs">
+            <div className="text-gray-900 font-semibold">
+              {candidate?.candidate_owner_is_org ? "Organization" : candidate?.candidate_owner_name || "—"}
+            </div>
+          </div>
+        </div>
+      )}
+      </>
     );
   }
 
