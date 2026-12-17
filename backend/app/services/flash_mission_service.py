@@ -479,6 +479,9 @@ def _schedule(db: Session, mission: FlashMission, job: Jobs, user: Users, track:
                                     f"{level} interview panel, hiring manager or BU head.",
                      "link": f"/jobs/{job.jobID}"})
         return False
+    if not settings.THUNDER_AUTO_BOOK_CALLS:  # CEO 2026-12-17: no autonomous booking; the round waits for a person
+        logger.info(f"[FlashMission] automatic booking is off: {label} is not booked")
+        return False
     if not scheduling.is_employee(db, track.candidate_id):
         return _coordinate(db, mission, job, track, level, interviewer, candidate, now, graph_call=graph_call)
     slot = next_free_slot(db, interviewer, candidate, now=now, graph_call=graph_call)
