@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 HIRING_MANAGER_LINK_TTL = timedelta(days=7)
-ALLOWED_CLIENT_START_DATE_ROLES = ("BU_HEAD", "HRBP")
 
 
 def can_submit_to_client(*, on_bench: bool) -> bool:
@@ -46,6 +45,7 @@ def onboarding_can_start(internal_start_date) -> bool:
     return internal_start_date is not None
 
 
-def client_start_date_allowed(actor_role: str, *, client_interview_passed: bool) -> bool:
-    """Only the BU head or the HRBP may enter the client start date, and only after the client interview."""
-    return actor_role in ALLOWED_CLIENT_START_DATE_ROLES and bool(client_interview_passed)
+def client_start_date_allowed(*, is_bu_leader: bool, has_hr_permission: bool, client_interview_passed: bool) -> bool:
+    """Only a BU leader or HR (authority from the role template, never a role name) may enter the
+    client start date, and only after the client interview."""
+    return (bool(is_bu_leader) or bool(has_hr_permission)) and bool(client_interview_passed)

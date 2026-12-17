@@ -24,6 +24,12 @@ export const getSubmissions = async (demandId) => {
 
 // Open client jobs and bench/active/allocated employees in the caller's scope; each
 // candidate carries the experience / employment-type issues that would block it.
+// A candidate's submissions, newest first: the candidate's Activities card (#762).
+export const getCandidateSubmissions = async (candidateId) => {
+  const { data } = await apiRequest(`/submissions?candidate_id=${encodeURIComponent(candidateId)}`, { method: "GET" });
+  return data;
+};
+
 export const getSubmissionOptions = async () => {
   const { data } = await apiRequest("/submissions/options", { method: "GET" });
   return data;
