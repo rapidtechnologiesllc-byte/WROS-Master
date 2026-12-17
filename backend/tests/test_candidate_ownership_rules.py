@@ -41,13 +41,14 @@ def test_online_applicant_belongs_to_organization():
     fields = ownership_at_creation(None, None, NOW, source="form_submission")
     assert fields["candidate_owner_id"] is None
     assert fields["owner_since"] is None
+    assert fields["sourcing_recruiter_id"] is None
 
 
-def test_referral_belongs_to_organization_and_referrer_is_not_sourcing():
-    # Referred candidates belong to the organization (CEO), and a referrer never counts as sourcing (E3)
+def test_referral_belongs_to_organization_with_no_sourcing_recruiter():
+    # Referred candidates belong to the organization (CEO), with no sourcing recruiter (CEO: none)
     fields = ownership_at_creation("creator-1", None, NOW, source="Employee Referral")
     assert fields["candidate_owner_id"] is None
-    assert fields["sourcing_recruiter_id"] == "creator-1"
+    assert fields["sourcing_recruiter_id"] is None
 
 
 def test_window_stamps_first_hrms_entry_and_owner_since():
