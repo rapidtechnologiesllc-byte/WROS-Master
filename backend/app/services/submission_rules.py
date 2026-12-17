@@ -45,7 +45,7 @@ def onboarding_can_start(internal_start_date) -> bool:
     return internal_start_date is not None
 
 
-def client_start_date_allowed(*, may_enter_start_date: bool, client_interview_passed: bool) -> bool:
-    """The client start date is entered only by someone whose role template grants it (the caller checks the
-    permission; authority is never decided by a role's name), and only after the client interview."""
-    return bool(may_enter_start_date) and bool(client_interview_passed)
+def client_start_date_allowed(*, is_bu_leader: bool, has_hr_permission: bool, client_interview_passed: bool) -> bool:
+    """Only a BU leader or HR (authority from the role template, never a role name) may enter the
+    client start date, and only after the client interview."""
+    return (bool(is_bu_leader) or bool(has_hr_permission)) and bool(client_interview_passed)

@@ -204,12 +204,15 @@ def submit_candidate(
 )
 def list_submissions(
     demand_id: Optional[str] = None,
+    candidate_id: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Users = Depends(get_current_internal_user),
 ):
     query = _submissions_in_scope(db, current_user)
     if demand_id:
         query = query.filter(Submission.demand_id == demand_id)
+    if candidate_id:
+        query = query.filter(Submission.candidate_id == candidate_id)
     submissions = query.order_by(Submission.submitted_at.desc()).all()
     return SubmissionListResponse(submissions=[_to_item(db, s) for s in submissions])
 
