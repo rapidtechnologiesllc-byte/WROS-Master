@@ -2405,6 +2405,11 @@ def _apply_schema_migrations(db: Session):
         ("assigned_recruiter_changed_at", "TIMESTAMP NULL"),
         ("assigned_recruiter_changed_by", "VARCHAR(512) NULL"),
         ("country", "VARCHAR(2) NULL"),
+        # #763 candidate ownership (owner window, permanent sourcing attribution)
+        ("candidate_owner_id", "VARCHAR(512) NULL"),
+        ("owner_since", "TIMESTAMP NULL"),
+        ("first_hrms_entry_at", "TIMESTAMP NULL"),
+        ("sourcing_recruiter_id", "VARCHAR(512) NULL"),
     ]
     for column_name, column_def in candidate_columns:
         _migration_step(db, f"candidates.{column_name}",
