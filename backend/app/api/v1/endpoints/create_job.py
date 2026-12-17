@@ -28,7 +28,9 @@ from app.schemas.user import (
     AllJobsResponse, DeleteResponse,
     LinkedInPostRequest, LinkedInPostResponse,
     JobApproveResponse,
+    UserDirectoryEntry, UserDirectoryResponse,
 )
+from app.core.visibility import scope_bu_ids, sees_every_business_unit
 from app.schemas.candidate import (
     EducationEntry, ExperienceEntry, JobApplicationResponse
 )
@@ -577,6 +579,42 @@ def get_job_history(job_id: str, db: Session = Depends(get_db), user=Depends(get
 
     job = visible_job_or_404(db, user, job_id, f"Job '{job_id}'")
     return {"events": job_history(db, job), "summary": job_summary(db, job)}
+
+
+@router.get(
+    "/hiring-manager-candidates",
+    response_model=UserDirectoryResponse,
+    dependencies=[Depends(require_resource_permission("jobs", "create"))],
+)
+def list_hiring_manager_candidates(db: Session = Depends(get_db), user=Depends(get_current_internal_user)):
+    """Active colleagues who can be named hiring manager on a job (#764).
+
+    Narrow by design: it needs job:create, not users-access-control:view, so a Partner or Recruiter
+    who creates jobs can pick a hiring manager. Scope follows the caller's business units
+    (scope_bu_ids); org-level users (sees_every_business_unit) see every active user in the tenant.
+    Returns the directory shape, with no roles or access."""
+    query = db.query(Users).filter(Users.tenant_id == user.tenant_id, Users.terminated_at.is_(None))
+    if not sees_every_business_unit(user):
+        bu_ids = scope_bu_ids(db, user) or set()
+        if not bu_ids:
+            return UserDirectoryResponse(total_users=0, users=[])
+        query = query.filter(Users.business_unit_id.in_(bu_ids))
+    users = query.order_by(Users.UserName).all()
+    entries = [
+        UserDirectoryEntry(
+            user_id=u.UserID,
+            user_name=u.UserName or "",
+            user_email=u.UserEmail,
+            job_title=u.job_title,
+            department_id=u.department_id,
+            department_name=u.department.name if u.department else None,
+            business_unit_id=u.business_unit_id,
+            business_unit_name=u.business_unit.name if u.business_unit else None,
+            active=True,
+        )
+        for u in users
+    ]
+    return UserDirectoryResponse(total_users=len(entries), users=entries)
 
 
 @router.post(
