@@ -47,11 +47,10 @@ def test_onboarding_needs_internal_start_date():
     assert onboarding_can_start(date(2027, 1, 4)) is True
 
 
-@pytest.mark.parametrize("role", ["BU_HEAD", "HRBP"])
-def test_client_start_date_by_bu_head_or_hrbp_after_client_interview(role):
-    assert client_start_date_allowed(role, client_interview_passed=True) is True
-    assert client_start_date_allowed(role, client_interview_passed=False) is False
+def test_client_start_date_once_the_client_interview_has_passed():
+    assert client_start_date_allowed(may_enter_start_date=True, client_interview_passed=True) is True
+    assert client_start_date_allowed(may_enter_start_date=True, client_interview_passed=False) is False
 
 
 def test_recruiter_cannot_set_client_start_date():
-    assert client_start_date_allowed("RECRUITER", client_interview_passed=True) is False
+    assert client_start_date_allowed(may_enter_start_date=False, client_interview_passed=True) is False

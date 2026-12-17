@@ -142,3 +142,17 @@ def test_thunders_own_booking_reply_is_not_overtaken_by_it(db, w):
     db.add(CandidateHistory(candidateID=candidate.candidateID, event_type="Interview Scheduled", note="booked"))
     db.commit()
     assert calls.overtaken(db, draft) is False
+
+
+def test_an_external_candidates_chosen_time_is_never_booked_by_thunder(db, w, queued, monkeypatch):
+    """CEO 2026-12-16: the system auto-scheduled an intro call ("Introductory call: <candidate> and BlitzenX") for an
+    external candidate who picked a time. Thunder books employees only; an external pick becomes a recruiter task."""
+    monkeypatch.setattr(interview_slot_service, "free_slots", lambda *a, **k: SLOTS)
+    candidate, _, _ = _person(db, w)
+    recruiter = w.org_user
+    interview = calls.book_pick(db, candidate, recruiter, _offered()[0])
+    assert interview is None
+    assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 0
+    handed = db.query(Task).filter(Task.candidate_id == candidate.candidateID,
+                                   Task.title.like("Book the call%")).one()
+    assert handed.assigned_to_user_id == recruiter.UserID
