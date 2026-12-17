@@ -192,6 +192,8 @@ class Candidate(Base):
     owner_since = Column(DateTime, nullable=True)
     first_hrms_entry_at = Column(DateTime, nullable=True)
     sourcing_recruiter_id = Column(String(512), ForeignKey("users.UserID"), nullable=True, index=True)
+    # Online applicants and referrals belong to the organization: candidate_owner_id stays NULL.
+    candidate_owner = relationship("Users", foreign_keys=[candidate_owner_id], lazy="select")
 
     # Progressive Upload Status Tracking
     upload_status = Column(String(50), nullable=True, default="uploading")  # uploading, queued, processing, complete, error

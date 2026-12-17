@@ -19,11 +19,28 @@ from typing import Optional
 OWNERSHIP_WINDOW_DAYS = 90
 
 
-def ownership_at_creation(creator_id: Optional[str], referrer_id: Optional[str], now: datetime) -> dict:
-    """The ownership fields to store when a candidate is first entered in the HRMS."""
+# Sources that belong to the organization, not to one recruiter: online applications and referrals.
+ORGANIZATION_SOURCES = frozenset({"form_submission", "Employee Referral", "EMPLOYEE_REFERRAL"})
+
+
+def is_organization_sourced(source: Optional[str]) -> bool:
+    return (source or "") in ORGANIZATION_SOURCES
+
+
+def ownership_at_creation(creator_id: Optional[str], referrer_id: Optional[str], now: datetime,
+                          source: Optional[str] = None) -> dict:
+    """The ownership fields to store when a candidate is first entered in the HRMS.
+
+    Online applicants and referrals belong to the organization: no individual owner (owner NULL).
+    Otherwise the owner is the creator. A referrer never owns the candidate or counts as the
+    sourcing recruiter (addendum E3)."""
+    if is_organization_sourced(source):
+        candidate_owner_id = None
+    else:
+        candidate_owner_id = creator_id
     return {
-        "candidate_owner_id": referrer_id or creator_id,
-        "owner_since": now,
+        "candidate_owner_id": candidate_owner_id,
+        "owner_since": now if candidate_owner_id else None,
         "first_hrms_entry_at": now,
         "sourcing_recruiter_id": creator_id,
     }

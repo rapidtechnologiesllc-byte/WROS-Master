@@ -184,6 +184,10 @@ class CandidateCompleteResponse(BaseModel):
     # ── Recruiter & Business Unit Assignment ──────────────────────────────────
     assigned_recruiter_id: str | None = None
     assigned_recruiter_name: str | None = None
+    # Candidate owner (#763): an individual recruiter, or the organization (online applicants and referrals)
+    candidate_owner_id: str | None = None
+    candidate_owner_name: str | None = None
+    candidate_owner_is_org: bool = False
     submission_bu_id: int | None = None
     submission_bu_name: str | None = None
     associated_bu_id: int | None = None

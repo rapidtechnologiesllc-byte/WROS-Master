@@ -37,10 +37,16 @@ def test_owner_is_creator_without_referral():
     assert fields["sourcing_recruiter_id"] == "creator-1"
 
 
-def test_owner_is_referrer_but_sourcing_stays_creator():
-    # #763 rule 1 (referrer owns) and addendum E3 (a referrer never counts as sourcing)
-    fields = ownership_at_creation("creator-1", "referrer-9", NOW)
-    assert fields["candidate_owner_id"] == "referrer-9"
+def test_online_applicant_belongs_to_organization():
+    fields = ownership_at_creation(None, None, NOW, source="form_submission")
+    assert fields["candidate_owner_id"] is None
+    assert fields["owner_since"] is None
+
+
+def test_referral_belongs_to_organization_and_referrer_is_not_sourcing():
+    # Referred candidates belong to the organization (CEO), and a referrer never counts as sourcing (E3)
+    fields = ownership_at_creation("creator-1", None, NOW, source="Employee Referral")
+    assert fields["candidate_owner_id"] is None
     assert fields["sourcing_recruiter_id"] == "creator-1"
 
 
