@@ -1,0 +1,91 @@
+"""
+#763 candidate ownership rules (pure functions, no database).
+
+Covers: owner at creation (referrer or creator), sourcing recruiter fixed at creation,
+the 90-day window from first HRMS entry, and the owner used inside the window only.
+"""
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.services.candidate_ownership_rules import (
+    OWNERSHIP_WINDOW_DAYS,
+    effective_owner_id,
+    is_in_owner_window,
+    ownership_at_creation,
+)
+
+NOW = datetime(2026, 12, 16, 9, 0, 0)
+
+
+@pytest.fixture
+def db(test_db_engine):
+    connection = test_db_engine.connect()
+    outer = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    yield session
+    session.close()
+    outer.rollback()
+    connection.close()
+
+
+def test_owner_is_creator_without_referral():
+    fields = ownership_at_creation("creator-1", None, NOW)
+    assert fields["candidate_owner_id"] == "creator-1"
+    assert fields["sourcing_recruiter_id"] == "creator-1"
+
+
+def test_owner_is_referrer_but_sourcing_stays_creator():
+    # #763 rule 1 (referrer owns) and addendum E3 (a referrer never counts as sourcing)
+    fields = ownership_at_creation("creator-1", "referrer-9", NOW)
+    assert fields["candidate_owner_id"] == "referrer-9"
+    assert fields["sourcing_recruiter_id"] == "creator-1"
+
+
+def test_window_stamps_first_hrms_entry_and_owner_since():
+    fields = ownership_at_creation("creator-1", None, NOW)
+    assert fields["first_hrms_entry_at"] == NOW
+    assert fields["owner_since"] == NOW
+
+
+def test_window_open_on_day_zero_and_day_ninety():
+    assert is_in_owner_window(NOW, NOW)
+    assert is_in_owner_window(NOW, NOW + timedelta(days=OWNERSHIP_WINDOW_DAYS))
+
+
+def test_window_closed_after_day_ninety():
+    assert not is_in_owner_window(NOW, NOW + timedelta(days=OWNERSHIP_WINDOW_DAYS, seconds=1))
+
+
+def test_window_closed_when_never_entered_in_hrms():
+    assert not is_in_owner_window(None, NOW)
+
+
+def test_effective_owner_inside_window_and_none_after():
+    candidate = SimpleNamespace(first_hrms_entry_at=NOW, candidate_owner_id="owner-7")
+    assert effective_owner_id(candidate, NOW + timedelta(days=10)) == "owner-7"
+    assert effective_owner_id(candidate, NOW + timedelta(days=91)) is None
+
+
+def test_senior_role_is_rotation_exempt_but_junior_is_not(db):
+    # #763 R10: Partner / BU Head / CEO / CFO are never picked by the rotation.
+    from tests.scope_fixtures import person, scoped_role
+    from app.services.candidate_ownership_rules import is_rotation_exempt
+
+    senior = scoped_role(db)  # hierarchy 16: partner-level
+    junior_role = scoped_role(db)
+    junior_role.hierarchy_level = 3
+    senior_user = person(db, senior, "Partner")
+    junior_user = person(db, junior_role, "Recruiter")
+    db.flush()
+    assert is_rotation_exempt(db, senior_user) is True
+    assert is_rotation_exempt(db, junior_user) is False
+
+
+def test_reentry_does_not_restart_window():
+    # The window is anchored to first_hrms_entry_at; a later edit must not move it.
+    candidate = SimpleNamespace(first_hrms_entry_at=NOW, candidate_owner_id="owner-7")
+    later = NOW + timedelta(days=91)
+    assert effective_owner_id(candidate, later) is None

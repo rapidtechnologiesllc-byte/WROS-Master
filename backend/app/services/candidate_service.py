@@ -220,6 +220,10 @@ def create_candidate(
     if tenant_id is None:
         tenant_id = 1
 
+    # #763: ownership is stamped at first HRMS entry (creator, or referrer; sourcing = creator, permanent)
+    referrer_user_id = fields.pop("referrer_user_id", None)
+    creator_user_id = fields.get("created_by_user_id")
+
     candidate = Candidate(
         candidateID=candidate_id,
         candidateEmail=email,
@@ -232,6 +236,12 @@ def create_candidate(
         tenant_id=tenant_id,  # CRITICAL FIX: Explicitly set integer tenant_id
         **fields,
     )
+
+    from datetime import datetime as _dt
+    from app.services.candidate_ownership_rules import ownership_at_creation
+
+    for _field, _value in ownership_at_creation(creator_user_id, referrer_user_id, _dt.utcnow()).items():
+        setattr(candidate, _field, _value)
 
     # Verify candidate doesn't already exist (double-check duplicates)
     try:
