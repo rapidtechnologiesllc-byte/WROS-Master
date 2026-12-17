@@ -46,6 +46,7 @@ import MergeCandidateModal from "../components/MergeCandidateModal";
 import StatusDropdown from "../components/ui/StatusDropdown";
 import PreonboardingModal from "./PreonboardingModal";
 import { getCandidateNotes, createCandidateNote } from "../services/api/notes";
+import { getCandidateSubmissions } from "../services/api/submissions";
 import { getCandidateApplications, getActiveJobs } from "../services/api/jobs";
 import { getSubmissionReadiness } from "../services/api/submissions";
 import { AcceptButton } from "../styles/CandidateSearchStyles";
@@ -88,6 +89,61 @@ const initialScheduleForm = {
 
 
 const meetingPlatformOptions = ["Microsoft Teams", "Other"];
+
+// #762: the candidate's submissions (Activities). Internal and client submissions share one list.
+function SubmissionsPanel({ candidateId }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!candidateId) return undefined;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        setLoading(true);
+        setError("");
+        const response = await getCandidateSubmissions(candidateId);
+        if (!cancelled) setItems(response?.submissions || []);
+      } catch (err) {
+        if (!cancelled) setError(err?.message || "Could not load submissions");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    load();
+    return () => { cancelled = true; };
+  }, [candidateId]);
+
+  return (
+    <div className="bg-white border rounded-2xl shadow-sm">
+      <div className="border-b px-5 py-4 flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-gray-900">Submissions</h3>
+        <span className="text-xs text-gray-500">{items.length}</span>
+      </div>
+      <div className="px-5 py-4 text-xs space-y-3">
+        {loading && <div className="text-gray-500">Loading...</div>}
+        {error && <div className="text-red-600">{error}</div>}
+        {!loading && !error && items.length === 0 && (
+          <div className="text-gray-500 italic">No submissions yet.</div>
+        )}
+        {items.map((item) => (
+          <div key={item.id} className="border-b pb-3 last:border-b-0 last:pb-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-gray-900 font-semibold">{item.demand_job_title || "Job"}</span>
+              <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">{item.status_label || item.status}</span>
+            </div>
+            <div className="text-gray-600 mt-1">
+              {item.client_name ? `Client: ${item.client_name}` : "Internal"}
+              {item.submitted_at ? ` · ${new Date(item.submitted_at).toLocaleDateString()}` : ""}
+            </div>
+            {item.client_feedback && <div className="text-gray-500 mt-1">{item.client_feedback}</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function UsersBUDetailsPanel({ candidate, onUpdate }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -1709,6 +1765,9 @@ ${jobDescription}
                   await onReloadCandidate?.();
                 }}
               />
+
+              {/* Submissions (#762) */}
+              <SubmissionsPanel candidateId={candidate?.id} />
 
               {/* Notes Panel */}
               <div className="bg-white border rounded-2xl shadow-sm h-fit flex flex-col">
