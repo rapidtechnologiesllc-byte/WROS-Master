@@ -612,11 +612,21 @@ def _complete_scheduling_tasks(db: Session, candidate_id: str, level: str) -> No
 
 def _chase(db: Session, mission: FlashMission, job: Jobs, track: FlashMissionCandidate, interview: Interview,
            now: datetime) -> None:
-    from app.services.interview_feedback_task_service import sync_pending_feedback_tasks_for_interview
+    """Flash's own reminder about missing feedback (#738). It goes through the own-steps guard, so a step that
+    needs a person can never run from here."""
+    from app.services.flash_proactive_guard import run_own_step
 
     since = track.last_chased_at or interview.end_time
     if since is None or now - since < timedelta(hours=settings.FLASH_FEEDBACK_CHASE_HOURS):
         return
+    run_own_step("remind_missing_feedback", {"remind_missing_feedback": lambda: _send_feedback_chase(
+        db, mission, job, track, interview, now)})
+
+
+def _send_feedback_chase(db: Session, mission: FlashMission, job: Jobs, track: FlashMissionCandidate,
+                         interview: Interview, now: datetime) -> None:
+    from app.services.interview_feedback_task_service import sync_pending_feedback_tasks_for_interview
+
     candidate = db.query(Candidate).filter(Candidate.candidateID == track.candidate_id).first()
     name, label = candidate_label(candidate), _job_label(db, job)
     sync_pending_feedback_tasks_for_interview(db, interview)
