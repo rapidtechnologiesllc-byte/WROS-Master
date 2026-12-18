@@ -2337,6 +2337,9 @@ def _apply_schema_migrations(db: Session):
         _migration_step(db, f"ticket_templates.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.ticket_templates ADD COLUMN IF NOT EXISTS {column} {kind}")
     # performance reviews keep the occurrence's Teams transcript (CEO 2026-12-01)
+    # #756: why an interview has no transcript
+    _migration_step(db, "interview_logs.transcript_note",
+                    "ALTER TABLE IF EXISTS app_schema.interview_logs ADD COLUMN IF NOT EXISTS transcript_note VARCHAR(512) NULL")
     # #755: a meeting a person cancelled is not booked again on its own
     for column, kind in (("meeting_cancelled_at", "TIMESTAMP NULL"), ("meeting_cancelled_by", "VARCHAR(512) NULL")):
         _migration_step(db, f"performance_reviews.{column}",

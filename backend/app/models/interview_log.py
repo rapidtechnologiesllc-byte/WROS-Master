@@ -28,7 +28,9 @@ class InterviewLog(Base):
     # Claude's suggested recommendation from the transcript; the interviewer's pick is the record
     suggested_recommendation = Column(String(20), nullable=True)
     summary_by = Column(String(16), nullable=True)  # "interviewer" / "claude"
-    analysis = Column(JSON, nullable=True)  # Claude's scores and recommendation (interview_transcript_service)
+    analysis = Column(JSON, nullable=True)  # the AI's scores and recommendation (interview_transcript_service)
+    # #756: why there is no transcript (e.g. Microsoft refused it), shown where the transcript would be
+    transcript_note = Column(String(512), nullable=True)
     experience_unverified = Column(Boolean, nullable=False, default=False, server_default="false")
     experience_note = Column(String(512), nullable=True)
     logged_by = Column(String(512), ForeignKey("users.UserID"), nullable=True)

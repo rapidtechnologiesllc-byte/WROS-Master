@@ -1419,13 +1419,16 @@ function InterviewDetailsModal({ open, onClose, loading, error, interview, flash
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm">
                   <div className="flex items-center justify-between mb-4">
                     <h4 className="text-sm font-semibold text-amber-900">
-                      {flashAnalysis.source === "rules" ? "Recommendation (rules, no AI)" : "Flash AI Analysis"}
+                      {flashAnalysis.source === "rules" ? "Panel's own scores (AI recommendation pending)" : "AI recommendation"}
                     </h4>
                     <span className="text-xs font-medium text-amber-700 bg-white px-2 py-1 rounded">
                       {flashAnalysis.recommendation || "No recommendation yet"}
                       {flashAnalysis.confidence_pct != null ? ` • ${flashAnalysis.confidence_pct}%` : ""}
                     </span>
                   </div>
+                  {flashAnalysis.source !== "rules" && flashAnalysis.based_on?.length ? (
+                    <div className="mb-1 text-xs text-amber-900">Based on {flashAnalysis.based_on.join(", ")}.</div>
+                  ) : null}
                   {flashAnalysis.state_text ? (
                     <div className="mb-3 text-xs text-amber-900">{flashAnalysis.state_text}</div>
                   ) : null}
@@ -2158,7 +2161,7 @@ function TranscriptSection({ interviewId }) {
   if (!data?.transcript_text) {
     return (
       <div className="rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-700">
-        <div>No transcript yet. Teams transcripts are fetched automatically when the meeting was transcribed.</div>
+        <div>{data?.transcript_note || "No transcript yet. Teams transcripts are fetched automatically when the meeting was transcribed."}</div>
         {adding ? (
           <div className="mt-2 grid gap-2">
             <textarea aria-label="Transcript text" rows={5} className="w-full rounded-lg border p-2 text-xs" placeholder="Paste the transcript"
