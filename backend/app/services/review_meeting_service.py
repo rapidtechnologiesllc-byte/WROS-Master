@@ -13,6 +13,8 @@ employee location we need to drive this."
   never a blind booking.
 - Spread out: a reviewer has at most PERF_REVIEW_MAX_PER_DAY review meetings a day (their own day), never two at
   once; the job books pairs round robin across reviewers.
+- Consent (#776, CEO 2026-12-16): Flash never books a review meeting on its own. It proposes a time; the reviewer
+  AND the employee must each accept it before it is put in Outlook. A decline clears it.
 - One meeting per employee and reviewer: the latest open review. Older missed periods are covered by it.
 - A person can cancel, move or change a meeting in WROS; Outlook tells the attendees. One a person cancelled is not
   booked again automatically until someone books it.
@@ -129,6 +131,27 @@ def working_windows(hours: Hours, first: date, last: date) -> List[Span]:
     return windows
 
 
+def _extended(hours: Hours, first: date, last: date) -> List[Span]:
+    """The person's local day from PERF_EXTENDED_START_HOUR to PERF_EXTENDED_END_HOUR (#780 overnight rule)."""
+    zone = ZoneInfo(hours.zone)
+    spans, day = [], first
+    while day <= last:
+        start = datetime.combine(day, time(settings.PERF_EXTENDED_START_HOUR), tzinfo=zone)
+        end_day = day + timedelta(days=1) if settings.PERF_EXTENDED_END_HOUR <= settings.PERF_EXTENDED_START_HOUR else day
+        end = datetime.combine(end_day, time(settings.PERF_EXTENDED_END_HOUR), tzinfo=zone)
+        spans.append((start.astimezone(dt_timezone.utc), end.astimezone(dt_timezone.utc)))
+        day += timedelta(days=1)
+    return spans
+
+
+def allowed_windows(reviewer: Hours, employee: Hours, first: date, last: date) -> List[Span]:
+    """When a meeting may run: both in working hours, or one in working hours and the other in their extended day."""
+    rw, ew = working_windows(reviewer, first, last), working_windows(employee, first, last)
+    re_, ee = _extended(reviewer, first, last), _extended(employee, first, last)
+    # both in their extended day covers the cross-time-zone evening call (CEO 2026-12-17)
+    return sorted(set(_intersect(rw, ew) + _intersect(rw, ee) + _intersect(re_, ew) + _intersect(re_, ee)))
+
+
 def _intersect(a: List[Span], b: List[Span]) -> List[Span]:
     out = [(max(s1, s2), min(e1, e2)) for s1, e1 in a for s2, e2 in b if max(s1, s2) < min(e1, e2)]
     return sorted(out)
@@ -166,12 +189,16 @@ def _wros_busy(db: Session, pair: Pair, start: datetime, end: datetime) -> List[
     reviewer_employee = (db.query(Employee.id).filter(Employee.wros_user_id == pair.review.reviewer_user_id).first()
                          if pair.review.reviewer_user_id else None)
     employee_ids = {pair.employee.id} | ({reviewer_employee[0]} if reviewer_employee else set())
-    rows = (db.query(PerformanceReview.meeting_start, PerformanceReview.meeting_end)
-            .filter(PerformanceReview.id != pair.review.id, PerformanceReview.status == "SCHEDULED",
-                    PerformanceReview.meeting_start.isnot(None), PerformanceReview.meeting_start < _naive(end),
-                    PerformanceReview.meeting_end > _naive(start),
-                    PerformanceReview.reviewer_user_id.in_(user_ids) | PerformanceReview.employee_id.in_(employee_ids))
-            .all())
+    # booked meetings and times still waiting for both to accept (#776) both hold the time
+    rows = []
+    for start_col, end_col, status_ok in ((PerformanceReview.meeting_start, PerformanceReview.meeting_end, True),
+                                          (PerformanceReview.proposed_start, PerformanceReview.proposed_end, False)):
+        query = db.query(start_col, end_col).filter(
+            PerformanceReview.id != pair.review.id, start_col.isnot(None), start_col < _naive(end),
+            end_col > _naive(start),
+            PerformanceReview.reviewer_user_id.in_(user_ids) | PerformanceReview.employee_id.in_(employee_ids))
+        rows += query.filter(PerformanceReview.status == "SCHEDULED").all() if status_ok else \
+            query.filter(PerformanceReview.status.in_(("PENDING", "MISSED"))).all()
     busy = [(_aware(s), _aware(e)) for s, e in rows if s and e]
     for user in (pair.reviewer, pair.person):
         if user is not None:
@@ -202,11 +229,17 @@ def _per_day(db: Session, pair: Pair, hours: Hours, start: datetime, end: dateti
     """How many review meetings the reviewer already has on each of their own days."""
     zone = ZoneInfo(hours.zone)
     counts: Dict[date, int] = {}
-    for (when,) in (db.query(PerformanceReview.meeting_start)
-                    .filter(PerformanceReview.reviewer_user_id == pair.review.reviewer_user_id,
-                            PerformanceReview.id != pair.review.id, PerformanceReview.status == "SCHEDULED",
-                            PerformanceReview.meeting_start >= _naive(start) - timedelta(days=1),
-                            PerformanceReview.meeting_start < _naive(end) + timedelta(days=1))):
+    whens = []
+    for column in (PerformanceReview.meeting_start, PerformanceReview.proposed_start):  # proposals count too (#776)
+        whens += [when for (when,) in (db.query(column)
+                  .filter(PerformanceReview.reviewer_user_id == pair.review.reviewer_user_id,
+                          PerformanceReview.id != pair.review.id,
+                          PerformanceReview.status.in_(("SCHEDULED", "PENDING", "MISSED")) if column is PerformanceReview.proposed_start
+                          else PerformanceReview.status == "SCHEDULED",
+                          column.isnot(None),
+                          column >= _naive(start) - timedelta(days=1),
+                          column < _naive(end) + timedelta(days=1)))]
+    for when in whens:
         day = _aware(when).astimezone(zone).date()
         counts[day] = counts.get(day, 0) + 1
     return counts
@@ -230,10 +263,10 @@ def find_times(db: Session, pair: Pair, *, now: datetime, count: int = 3, until:
         return []
     reviewer_hours, employee_hours = _hours_pair(db, pair)
     first, last = (start - timedelta(days=1)).date(), (end + timedelta(days=1)).date()
-    windows = _intersect(working_windows(reviewer_hours, first, last), working_windows(employee_hours, first, last))
-    windows = [(max(s, start), min(e, end)) for s, e in windows if max(s, start) < min(e, end)]
-    if not windows:
-        return []
+    all_windows = allowed_windows(reviewer_hours, employee_hours, first, last)
+    working = _intersect(working_windows(reviewer_hours, first, last), working_windows(employee_hours, first, last))
+    # Suggestions stay in working hours; the evening windows fill in only when working hours run out (#780)
+    passes = [working, all_windows]
     from app.services.calendar_matching_service import invert_busy_to_free
     from app.services.interview_slot_service import _round_up
 
@@ -243,19 +276,22 @@ def find_times(db: Session, pair: Pair, *, now: datetime, count: int = 3, until:
     duration = timedelta(minutes=minutes)
     found: List[Span] = []
     days = set()
-    for window_start, window_end in windows:
-        for free_start, free_end in invert_busy_to_free(busy, window_start, window_end):
-            slot = _round_up(free_start, settings.INTERVIEW_SLOT_STEP_MINUTES)
-            while slot + duration <= free_end:
-                day = slot.astimezone(reviewer_zone).date()
-                if per_day.get(day, 0) < settings.PERF_REVIEW_MAX_PER_DAY and not (one_per_day and day in days):
-                    found.append((_naive(slot), _naive(slot + duration)))
-                    days.add(day)
-                    if len(found) >= count:
-                        return found
-                    if one_per_day:
-                        break
-                slot += duration
+    for windows in passes:
+        windows = [(max(s, start), min(e, end)) for s, e in windows if max(s, start) < min(e, end)]
+        for window_start, window_end in windows:
+            for free_start, free_end in invert_busy_to_free(busy, window_start, window_end):
+                slot = _round_up(free_start, settings.INTERVIEW_SLOT_STEP_MINUTES)
+                while slot + duration <= free_end:
+                    day = slot.astimezone(reviewer_zone).date()
+                    if per_day.get(day, 0) < settings.PERF_REVIEW_MAX_PER_DAY and not (one_per_day and day in days):
+                        found.append((_naive(slot), _naive(slot + duration)))
+                        days.add(day)
+                        per_day[day] = per_day.get(day, 0) + 1  # the cap counts slots found in this search too
+                        if len(found) >= count:
+                            return found
+                        if one_per_day:
+                            break
+                    slot += duration
     return found
 
 
@@ -270,11 +306,12 @@ def problems_with(db: Session, pair: Pair, start: datetime, end: datetime, *, no
     reviewer_hours, employee_hours = _hours_pair(db, pair)
     names = (pair.reviewer.UserName if pair.reviewer else "The reviewer",
              f"{pair.employee.first_name} {pair.employee.last_name}".strip())
-    for name, hours in zip(names, (reviewer_hours, employee_hours)):
-        local = start.astimezone(ZoneInfo(hours.zone))
-        windows = working_windows(hours, local.date() - timedelta(days=1), local.date() + timedelta(days=1))
-        if not any(s <= start and end <= e for s, e in windows):
-            issues.append(f"{name} works {hours.label}; this is {local:%a %d %b %H:%M} for them.")
+    first, last = start.date() - timedelta(days=1), end.date() + timedelta(days=1)
+    windows = allowed_windows(reviewer_hours, employee_hours, first, last)
+    if not any(s <= start and end <= e for s, e in windows):
+        issues.append(f"{names[0]} works {reviewer_hours.label} and {names[1]} works {employee_hours.label}: "
+                      f"this is {start.astimezone(ZoneInfo(reviewer_hours.zone)):%a %d %b %H:%M} for {names[0]} and "
+                      f"{start.astimezone(ZoneInfo(employee_hours.zone)):%a %d %b %H:%M} for {names[1]}.")
     busy = _wros_busy(db, pair, start, end) + _outlook_busy(pair, start, end, graph_call)
     if any(s < end and start < e for s, e in busy):
         issues.append("One of them is already busy then (another meeting or interview).")
@@ -327,6 +364,188 @@ def book(db: Session, pair: Pair, start: datetime, end: datetime, *, note: Optio
     return review
 
 
+def _party(pair: Pair, user: Users) -> Optional[str]:
+    """Which side of the meeting this person is: the reviewer, the employee (their own login), or neither."""
+    if user.UserID == pair.review.reviewer_user_id:
+        return "reviewer"
+    if pair.person is not None and user.UserID == pair.person.UserID:
+        return "employee"
+    return None
+
+
+def _lock(db: Session, review: PerformanceReview) -> PerformanceReview:
+    """#780 (design item 1): answers to one proposal are serialised, so two accepts cannot both book."""
+    db.flush()  # this transaction's own answers are written first, so the reload below keeps them
+    return (db.query(PerformanceReview).filter(PerformanceReview.id == review.id).with_for_update()
+            .populate_existing().one())
+
+
+def _proposal(review: PerformanceReview, now: Optional[datetime] = None) -> Optional[Span]:
+    """The time waiting to be answered; None when there is none or it has expired (#780, item 4)."""
+    if review.proposed_start is None or review.proposed_end is None:
+        return None
+    now = now or datetime.utcnow()
+    if review.proposed_expires_at is not None and review.proposed_expires_at <= now:
+        return None
+    return _aware(review.proposed_start), _aware(review.proposed_end)
+
+
+def _expire(review: PerformanceReview, now: datetime) -> None:
+    """A proposal nobody answered in time is dropped so the pair can be proposed again (#780, item 4)."""
+    if review.proposed_start is not None and _proposal(review, now) is None:
+        review.meeting_note = "The proposed time expired without an answer: a new time will be proposed."
+        review.proposed_start = review.proposed_end = review.proposed_by = None
+        review.proposed_expires_at = None
+        review.reviewer_consent_at = review.employee_consent_at = None
+
+
+def _tasks_key(review: PerformanceReview) -> str:
+    return f"Review meeting {review.id[:8]}:"
+
+
+def _ask_other_party(db: Session, pair: Pair, proposer: str) -> None:
+    """One open task per party for this review (#780, item 5), updated when the time changes."""
+    from app.models.task import Task
+    from app.services.task_service import create_task
+
+    review = pair.review
+    start, _end = _proposal(review) or (None, None)
+    when = f"{start:%a %d %b %H:%M} UTC" if start else "(no time)"
+    name = f"{pair.employee.first_name} {pair.employee.last_name}".strip() if pair.employee else "the employee"
+    for party, user_id in (("reviewer", review.reviewer_user_id),
+                           ("employee", pair.person.UserID if pair.person else None)):
+        consent = review.reviewer_consent_at if party == "reviewer" else review.employee_consent_at
+        if consent is not None or not user_id:
+            continue
+        title = f"{_tasks_key(review)} accept {name} at {when}"[:300]
+        description = (f"A review meeting is proposed for {when} (by {proposer}). It is booked in Outlook only once "
+                       "the reviewer and the employee have both accepted, or a counter-proposed time is checked. "
+                       "Accept, decline or name another time in WROS.")
+        open_task = (db.query(Task).filter(Task.assigned_to_user_id == user_id, Task.status != "COMPLETED",
+                                           Task.title.like(f"{_tasks_key(review)}%")).first())
+        if open_task is not None:
+            open_task.title, open_task.description = title, description
+        else:
+            create_task(db, title=title, tenant_id=review.tenant_id, description=description, priority="HIGH",
+                        assigned_to_user_id=user_id, task_type="GENERAL")
+
+
+def _close_tasks(db: Session, review: PerformanceReview) -> None:
+    from app.models.task import Task
+
+    for task in db.query(Task).filter(Task.title.like(f"{_tasks_key(review)}%"), Task.status != "COMPLETED"):
+        task.status, task.completed_at = "COMPLETED", datetime.utcnow()
+
+
+def propose(db: Session, pair: Pair, start: datetime, end: datetime, *, by: Optional[Users] = None,
+            note: Optional[str] = None) -> PerformanceReview:
+    """Put a time forward for both to accept. Nothing is booked yet. The proposer accepts it themselves; a time with
+    no proposer (Flash) needs both. When both have accepted it is booked (_confirm)."""
+    review = _lock(db, pair.review)
+    pair.review = review
+    review.proposed_start, review.proposed_end = _naive(start), _naive(end)
+    review.proposed_by = by.UserID if by is not None else "WROS"
+    review.proposed_expires_at = datetime.utcnow() + timedelta(hours=settings.PERF_PROPOSAL_EXPIRY_HOURS)
+    review.reviewer_consent_at = review.employee_consent_at = None
+    who = (by.UserName or by.UserEmail) if by is not None else "Flash"
+    review.meeting_note = (f"Proposed {_naive(start):%a %d %b %H:%M} UTC by {who}: waiting for the reviewer and "
+                           "the employee to accept." + (f" {note}" if note else ""))
+    if by is not None:
+        party = _party(pair, by)
+        if party == "reviewer":
+            review.reviewer_consent_at = datetime.utcnow()
+        elif party == "employee":
+            review.employee_consent_at = datetime.utcnow()
+    _ask_other_party(db, pair, who)
+    if review.reviewer_consent_at and review.employee_consent_at:
+        return _confirm(db, pair)
+    return review
+
+
+def respond(db: Session, pair: Pair, user: Users, *, accept: bool,
+            counter: Optional[Span] = None, now: Optional[datetime] = None, graph_call=None) -> PerformanceReview:
+    """The reviewer or the employee answers the proposed time. Accept: booked once both have accepted. Decline: the
+    pair waits out a cooldown. Counter (#780, item 6): a time they name is checked against the proposer's calendar
+    and both working hours; if free it is booked straight away, and the proposer can reschedule it."""
+    now = now or datetime.utcnow()
+    review = _lock(db, pair.review)
+    pair.review = review
+    party = _party(pair, user)
+    if party is None:
+        raise MeetingRefused("Only the reviewer or the employee can answer this proposal")
+    _expire(review, now)
+    if _proposal(review, now) is None:
+        raise MeetingRefused("No time is waiting to be answered (it may have expired)")
+    name = user.UserName or user.UserEmail
+    if counter is not None:
+        start, end = _aware(counter[0]), _aware(counter[1])
+        problems = problems_with(db, pair, start, end, now=now, graph_call=graph_call)
+        if problems:
+            raise MeetingRefused("That time does not suit: " + " ".join(problems))
+        review.proposed_start, review.proposed_end = _naive(start), _naive(end)
+        review.proposed_by = user.UserID
+        review.reviewer_consent_at = review.employee_consent_at = now  # the counter-proposal is both parties' choice
+        review.meeting_note = f"{name} chose {_naive(start):%a %d %b %H:%M} UTC; booked. Reschedule it if it does not suit."
+        _ask_other_party_about_booking(db, pair, name)
+        return _confirm(db, pair)
+    if not accept:
+        review.proposed_start = review.proposed_end = review.proposed_by = None
+        review.proposed_expires_at = None
+        review.reviewer_consent_at = review.employee_consent_at = None
+        review.proposal_declined_at = now
+        review.meeting_note = (f"Declined by {name}: no new time is proposed for "
+                               f"{settings.PERF_DECLINE_COOLDOWN_DAYS} days.")
+        _close_tasks(db, review)
+        return review
+    if party == "reviewer":
+        review.reviewer_consent_at = now
+    else:
+        review.employee_consent_at = now
+    if review.reviewer_consent_at and review.employee_consent_at:
+        return _confirm(db, pair)
+    return review
+
+
+def _ask_other_party_about_booking(db: Session, pair: Pair, chooser: str) -> None:
+    """The proposer is told a counter-proposed time was booked, and can reschedule it (#780, item 6)."""
+    from app.services.task_service import create_task
+
+    review = pair.review
+    start, _end = _proposal(review, datetime.utcnow() + timedelta(days=0)) or (None, None)
+    create_task(db, title=f"Review meeting {review.id[:8]}: booked at {chooser}'s time"[:300], tenant_id=review.tenant_id,
+                description=f"{chooser} chose {start:%a %d %b %H:%M} UTC. It is in Outlook now. Reschedule it "
+                            "from the review screen if it does not suit.",
+                priority="MEDIUM", assigned_to_user_id=review.reviewer_user_id, task_type="GENERAL")
+
+
+def _confirm(db: Session, pair: Pair) -> PerformanceReview:
+    """Both have accepted: put the meeting in Outlook and save it. If the save fails after Outlook booked, the Outlook
+    event is cancelled so no orphan meeting is left (#780, item 2)."""
+    from app.services import performance_teams
+
+    review = pair.review
+    start, end = _proposal(review) or (None, None)
+    previous_event = review.meeting_event_id
+    book(db, pair, start, end)
+    try:
+        db.commit()
+    except Exception:
+        created = review.meeting_event_id
+        db.rollback()
+        if created and created != previous_event:
+            try:
+                performance_teams.cancel_meeting(created, "The meeting could not be saved in WROS")
+            except performance_teams.GraphError as exc:
+                logger.error(f"[ReviewMeeting] orphan Outlook event {created} not cancelled: {exc}")
+        raise
+    review.proposed_start = review.proposed_end = review.proposed_by = None
+    review.proposed_expires_at = None
+    review.reviewer_consent_at = review.employee_consent_at = None
+    review.proposal_declined_at = None
+    _close_tasks(db, review)
+    return review
+
+
 def cancel(db: Session, review: PerformanceReview, *, reason: str, by: Optional[Users] = None,
            today: Optional[date] = None) -> PerformanceReview:
     """Cancel its meeting (Outlook tells the attendees) and clear it. A person's cancel stops automatic rebooking."""
@@ -349,8 +568,8 @@ def cancel(db: Session, review: PerformanceReview, *, reason: str, by: Optional[
 
 
 def auto_book(db: Session, *, now: datetime, today: date, graph_call=None, dry_run: bool = False) -> int:
-    """Book the reviews that need a meeting, one per employee and reviewer, round robin across reviewers. Each pair's
-    failure is recorded on its review and tried again next run. Returns how many were booked. dry_run: the times are
+    """Propose a time for the reviews that need a meeting (both must accept), one per employee and reviewer, round robin. Each pair's
+    failure is recorded on its review and tried again next run. Returns how many were proposed. dry_run: the times are
     put on the reviews (so later pairs see them) but nothing is sent or committed; the caller rolls back."""
     from app.services import performance_teams
     from app.services.performance_service import AUTO_BOOK_DAYS_BEFORE_DUE
@@ -369,17 +588,24 @@ def auto_book(db: Session, *, now: datetime, today: date, graph_call=None, dry_r
         elif not (review.meeting_note or "").startswith("Covered by"):
             review.meeting_note = (f"Covered by the meeting for the {latest[key].period_start:%d %b} - "
                                    f"{latest[key].period_end:%d %b} review: one meeting per pair.")
+    now_utc = now
+    for review in latest.values():  # #780: an expired proposal is dropped; a declined pair waits out the cooldown
+        _expire(review, now_utc)
+    cooling = {(r.employee_id, r.reviewer_user_id) for r in latest.values()
+               if r.proposal_declined_at is not None
+               and now_utc - r.proposal_declined_at < timedelta(days=settings.PERF_DECLINE_COOLDOWN_DAYS)}
     upcoming = {(e, r) for e, r in db.query(PerformanceReview.employee_id, PerformanceReview.reviewer_user_id).filter(
         PerformanceReview.status == "SCHEDULED", PerformanceReview.meeting_start >= _naive(now))}
     due = [r for key, r in latest.items() if key not in upcoming and r.meeting_cancelled_at is None and (
-        key in overdue or r.due_date - timedelta(days=AUTO_BOOK_DAYS_BEFORE_DUE) <= today)]
+        key in overdue or r.due_date - timedelta(days=AUTO_BOOK_DAYS_BEFORE_DUE) <= today)
+        and r.proposed_start is None and (r.employee_id, r.reviewer_user_id) not in cooling]
     # round robin: everyone's first review before anyone's second, the most overdue first within a round
     by_reviewer: Dict[str, List[PerformanceReview]] = {}
     for review in sorted(due, key=lambda r: r.due_date):
         by_reviewer.setdefault(review.reviewer_user_id, []).append(review)
     order = [queue[i] for i in range(max((len(q) for q in by_reviewer.values()), default=0))
              for queue in by_reviewer.values() if i < len(queue)]
-    booked = 0
+    proposed = 0
     for review in order:
         pair = pair_for(db, review)
         if pair.employee is None or pair.reviewer is None:
@@ -390,18 +616,16 @@ def auto_book(db: Session, *, now: datetime, today: date, graph_call=None, dry_r
                                                                          graph_call=graph_call)
             if not times:
                 review.meeting_note = (f"No time in the next {settings.PERF_REVIEW_HORIZON_DAYS} days when both work "
-                                       "and are free: not booked yet.")
-            elif dry_run:
-                review.meeting_start, review.meeting_end = times[0]
-                review.status = "SCHEDULED"
-                booked += 1
+                                       "and are free: not proposed yet.")
+            elif pair.person is None:
+                review.meeting_note = "The employee has no WROS login to accept a time: arrange it with them."
             else:
-                book(db, pair, *times[0])
-                booked += 1
+                propose(db, pair, *times[0])  # #776: proposed for both to accept, never booked on its own
+                proposed += 1
             db.flush() if dry_run else db.commit()
         except (performance_teams.GraphError, CalendarUnreadable) as exc:
             # raised before anything on the review changed (Outlook is asked first), so only the reason is kept
             review.meeting_note = f"Could not book the review meeting: {exc}"
             db.flush() if dry_run else db.commit()
             logger.error(f"[ReviewMeeting] review {review.id}: {review.meeting_note}")
-    return booked
+    return proposed

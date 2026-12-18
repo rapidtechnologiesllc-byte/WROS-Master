@@ -2341,6 +2341,13 @@ def _apply_schema_migrations(db: Session):
     for column, kind in (("meeting_cancelled_at", "TIMESTAMP NULL"), ("meeting_cancelled_by", "VARCHAR(512) NULL")):
         _migration_step(db, f"performance_reviews.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS {column} {kind}")
+    # #776: a review meeting is proposed, and booked only once both parties accept
+    for column, kind in (("proposed_start", "TIMESTAMP NULL"), ("proposed_end", "TIMESTAMP NULL"),
+                         ("proposed_by", "VARCHAR(512) NULL"), ("reviewer_consent_at", "TIMESTAMP NULL"),
+                         ("employee_consent_at", "TIMESTAMP NULL"),
+                         ("proposed_expires_at", "TIMESTAMP NULL"), ("proposal_declined_at", "TIMESTAMP NULL")):
+        _migration_step(db, f"performance_reviews.{column}",
+                        f"ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS {column} {kind}")
     _migration_step(db, "performance_reviews.transcript_text",
                     "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS transcript_text TEXT NULL")
     _migration_step(db, "performance_reviews.transcript_fetched_at",
