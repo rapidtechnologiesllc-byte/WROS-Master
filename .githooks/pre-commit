@@ -179,6 +179,35 @@ if [ -n "$STAGED_PYTHON_FILES" ]; then
 fi
 log_gate_pass 26 "Upstream dependency verification"
 
+# Gate 53: reuse before rewrite (#793). A newly added backend function must not repeat the name of a function
+# already defined in another backend module: call the existing one, or rename. "# reuse-ok" on the line is the
+# deliberate exception. Only added lines are checked, so existing code is unaffected.
+if [ -n "$STAGED_PYTHON_FILES" ]; then
+    REUSE_OUT=$(git diff --cached -U0 -- 'backend/app/*.py' | python3 -c '
+import re, subprocess, sys
+added = {}
+current = None
+for line in sys.stdin:
+    if line.startswith("+++ "):
+        current = line[6:].strip() if line.startswith("+++ b/") else None
+    m = re.match(r"^\+\s*def (\w+)\(", line)
+    if m and current and "# reuse-ok" not in line:
+        added.setdefault(m.group(1), []).append(current)
+for name, files in added.items():
+    existing = subprocess.run(["git", "grep", "-l", "-E", r"^\s*def " + name + r"\(", "--", "backend/app/*.py"],
+                              capture_output=True, text=True).stdout.split()
+    others = [f for f in existing if f not in files]
+    if others:
+        print(f"{name} in {files[0]} already defined in {others[0]}")
+')
+    if [ -n "$REUSE_OUT" ]; then
+        while IFS= read -r msg; do
+            [ -n "$msg" ] && log_gate_failure 53 "Reuse before rewrite (call the existing function, or rename)" "${msg%% in *}" "$msg"
+        done <<< "$REUSE_OUT"
+    fi
+fi
+log_gate_pass 53 "No duplicate of an existing function (reuse before rewrite)"
+
 # === GATE 32-37: OPERATIONAL VALIDATION ===
 
 echo "[PHASE 5] Operational Validation (Gates 32-37)"

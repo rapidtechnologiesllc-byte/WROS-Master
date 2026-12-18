@@ -38,6 +38,7 @@ import { getReferrers } from "../services/api/referrals";
 import { useSoftRefresh } from "../utils/softRefresh";
 import CertificationNameField from "../components/CertificationNameField";
 import LicensesEditor, { licensePayload } from "../components/LicensesEditor";
+import { isResumeFile } from "../utils/resumeFile";
 
 // The source that records an employee referral (needs "Referred By")
 const EMPLOYEE_REFERRAL = "Employee Referral";
@@ -221,8 +222,21 @@ export default function CandidateCreate({ onBack, onSave }) {
     });
   };
 
-  const handleResumeFileChange = async (event) => {
-    const file = event.target.files?.[0] || null;
+  const handleResumeFileChange = (event) => processResumeFile(event.target.files?.[0] || null);
+
+  const handleResumeDrop = (event) => {
+    event.preventDefault();
+    if (resumeParsing) return;
+    const file = event.dataTransfer?.files?.[0] || null;
+    if (!file) return;
+    if (!isResumeFile(file)) {
+      setActionNotice("Drop a PDF or DOCX resume.");
+      return;
+    }
+    processResumeFile(file);
+  };
+
+  const processResumeFile = async (file) => {
     setResumeFile(file);
     if (!file) return;
     setResumeParsing(true);
@@ -517,13 +531,17 @@ export default function CandidateCreate({ onBack, onSave }) {
             onRetry={banner.type === "error" ? () => {} : undefined}
           />
         )}
-        <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+        <div
+          className="mb-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={handleResumeDrop}
+        >
           <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-800">
             <FileText className="h-4 w-4 text-blue-600" />
             Resume attachment
           </div>
           <p className="mb-3 text-xs text-gray-600">
-            Upload the candidate's resume in PDF or DOCX format.
+            Upload the candidate's resume in PDF or DOCX format, or drop the file here.
           </p>
           <input
             type="file"
