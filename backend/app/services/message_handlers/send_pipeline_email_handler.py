@@ -182,6 +182,16 @@ class SendPipelineEmailHandler:
         if row.graph_id is None:
             _wait_for_location(db, row, candidate)
         mailbox = mailbox or GraphMailbox(settings.THUNDER_MAILBOX)
+        if row.graph_id is None and candidate_notices.is_notice(row.kind):
+            # a notice is paced like every other email to the candidate: never within the minimum gap of the last one
+            from app.core.config import settings as _settings
+            from app.services.delivery_errors import DeliveryDeferred
+            from app.services.thunder_mail.candidate_notices import last_contact_at, notice_gap_until
+
+            until = notice_gap_until(last_contact_at(db, candidate.candidateID), datetime.utcnow(),
+                                     _settings.THUNDER_MIN_GAP_HOURS)
+            if until is not None:
+                raise DeliveryDeferred("minimum gap between emails", until)
         if row.graph_id is None:
             tenant = db.query(Tenant).filter(Tenant.id == candidate.tenant_id).first()
             company = tenant.name if tenant else "BlitzenX"
