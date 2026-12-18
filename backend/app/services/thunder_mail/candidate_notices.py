@@ -335,3 +335,27 @@ def render(db: Session, candidate: Candidate, row, company: str, now: Optional[d
     rendered = render_template(db, row.kind, "EMAIL", str(candidate.tenant_id), variables)
     body = "<br>".join(html_lib.escape(line) for line in rendered["rendered_body"].split("\n"))
     return rendered["rendered_subject"], body
+
+
+def last_contact_at(db: Session, candidate_id: str) -> Optional[datetime]:
+    """When this candidate was last emailed by us, from any source: a pipeline email or a Thunder email. The
+    minimum gap counts all of them together, so a notice never lands on top of a cadence email."""
+    from sqlalchemy import func
+
+    from app.models.pipeline_email import PipelineEmail
+    from app.models.thunder_email import ThunderEmailMessage
+
+    pipeline = db.query(func.max(PipelineEmail.sent_at)).filter(PipelineEmail.candidate_id == candidate_id).scalar()
+    thunder = db.query(func.max(ThunderEmailMessage.sent_at)).filter(
+        ThunderEmailMessage.candidate_id == candidate_id, ThunderEmailMessage.direction == "OUT",
+        ThunderEmailMessage.status == "SENT").scalar()
+    times = [t for t in (pipeline, thunder) if t is not None]
+    return max(times) if times else None
+
+
+def notice_gap_until(last: Optional[datetime], now: datetime, gap_hours: int) -> Optional[datetime]:
+    """When a notice may go out: None when the candidate has no recent contact, else the end of the gap."""
+    if last is None:
+        return None
+    until = last + timedelta(hours=gap_hours)
+    return until if now < until else None
