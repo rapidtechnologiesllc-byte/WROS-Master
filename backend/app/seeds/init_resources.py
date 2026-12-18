@@ -30,6 +30,7 @@ RESOURCE_ROUTES = {
     # Recruiter Watch (intervention queue, risk, Thunder analytics) is a tab each of the Recruitment Dashboard
     # (CEO 2026-11-09)
     "intervention-queue": "/recruitment-dashboard",
+    "daily-dashboard": "/recruitment-dashboard",
     "risk-dashboard": "/recruitment-dashboard",
     "thunder-analytics": "/recruitment-dashboard",
     # Hiring Manager Review: candidate review + rehire approvals, a tab each
@@ -99,6 +100,7 @@ NAV_LABELS = {
     "convert-to-employee": "Pipeline & Submissions",
     "offer-letters": "Offers",
     "intervention-queue": "Recruitment Dashboard",
+    "daily-dashboard": "Recruitment Dashboard",
     "risk-dashboard": "Recruitment Dashboard",
     "thunder-analytics": "Recruitment Dashboard",
     "candidate-review": "Hiring Manager Review",

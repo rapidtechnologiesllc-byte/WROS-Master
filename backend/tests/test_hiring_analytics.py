@@ -131,8 +131,8 @@ def test_a_period_that_makes_no_sense_is_refused(db, leader):
 # ------------------------------------------------------------------------------ recruiters
 
 def test_each_recruiter_gets_their_own_candidates(db, leader):
-    asha = factories.user(db, TENANT, UserName="Asha")
-    ben = factories.user(db, TENANT, UserName="Ben")
+    asha = factories.user(db, TENANT, UserName="Asha", recruits=True)  # #727: only flagged people are recruiters
+    ben = factories.user(db, TENANT, UserName="Ben", recruits=True)
     _pipeline(db, _candidate(db, recruiter=asha), "BENCH", employee=factories.employee(db, TENANT))
     _pipeline(db, _candidate(db, recruiter=asha), "L1")
     _pipeline(db, _candidate(db, recruiter=ben), "SCREEN")
@@ -207,3 +207,13 @@ def test_the_route_answers_for_a_role_with_candidates_and_refuses_one_without(db
     assert (row["added"], row["interviewed"], row["hired"]) == (1, 1, 0)
     assert api.get("/api/v1/analytics/hiring?date_from=2026-11-01&date_to=2026-10-01", headers=_h(viewer)).status_code == 400
     assert api.get("/api/v1/analytics/hiring", headers=_h(outsider)).status_code == 403
+
+
+def test_someone_not_flagged_as_a_recruiter_is_listed_apart(db, leader):
+    """#727: a candidate assigned to a person who does not recruit is not in the recruiter table."""
+    manager = factories.user(db, TENANT, UserName="Manager", recruits=False)
+    _candidate(db, recruiter=manager)
+
+    report = _report(db, leader)
+    assert all(r["recruiter_id"] != manager.UserID for r in report["recruiters"])
+    assert [r["label"] for r in report["not_recruiting"]] == ["Manager"]

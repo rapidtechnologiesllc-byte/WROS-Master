@@ -340,6 +340,8 @@ class Settings:
     # reputation); the cadence's own hourly and daily caps still apply on top. Kill switches: this flag, and the
     # global pause on the Message Queue screen (stops every queue send at once).
     THUNDER_ENGAGEMENT_ENABLED: bool = os.getenv("THUNDER_ENGAGEMENT_ENABLED", "true").lower() == "true"
+    # Stop-gap (CEO 2026-12-17): Thunder books no calendar call on its own. Off unless set to true.
+    THUNDER_AUTO_BOOK_CALLS: bool = os.getenv("THUNDER_AUTO_BOOK_CALLS", "false").lower() == "true"
     THUNDER_ENGAGEMENT_BATCH: int = int(os.getenv("THUNDER_ENGAGEMENT_BATCH", "50"))
     # half the daily send cap by default, leaving the rest for follow-ups and replies
     THUNDER_FIRST_TOUCH_PER_DAY: int = int(os.getenv("THUNDER_FIRST_TOUCH_PER_DAY", "100"))
@@ -452,6 +454,13 @@ class Settings:
     # least MIN_LEAD_HOURS ahead and within HORIZON_DAYS, in both people's working hours (work_hours_rules)
     PERF_REVIEW_MAX_PER_DAY: int = int(os.getenv("PERF_REVIEW_MAX_PER_DAY", "2"))
     PERF_REVIEW_MIN_LEAD_HOURS: int = int(os.getenv("PERF_REVIEW_MIN_LEAD_HOURS", "18"))
+    # #780: a proposed time waits this long for both to answer; a declined pair is not re-proposed for this long
+    PERF_PROPOSAL_EXPIRY_HOURS: int = int(os.getenv("PERF_PROPOSAL_EXPIRY_HOURS", "48"))
+    PERF_DECLINE_COOLDOWN_DAYS: int = int(os.getenv("PERF_DECLINE_COOLDOWN_DAYS", "3"))
+    # #780 (CEO 2026-12-17): a meeting may run into the other person's evening/early morning, between these local hours
+    PERF_EXTENDED_START_HOUR: int = int(os.getenv("PERF_EXTENDED_START_HOUR", "7"))
+    # 01:00 the next day: an 11:45 pm call that runs to 12:15 am (CEO example) must fit
+    PERF_EXTENDED_END_HOUR: int = int(os.getenv("PERF_EXTENDED_END_HOUR", "1"))
     PERF_REVIEW_HORIZON_DAYS: int = int(os.getenv("PERF_REVIEW_HORIZON_DAYS", "21"))
     # Book the Teams meeting through Microsoft Graph (the Graph app needs Calendars.ReadWrite and
     # OnlineMeetings.ReadWrite.All); off -> the reviewer's task says to set the meeting themselves

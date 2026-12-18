@@ -112,6 +112,12 @@ class ThunderInboundEmailHandler:
                 still_missing = [m for m in still_missing if m["field"] != "resume"]
             actions = cadence.apply_reply(db, state, candidate, result.intent, result.erasure_requested,
                                           job, datetime.utcnow(), missing_fields=still_missing)
+            # #738: every candidate reply comes to Flash first. Flash decides whether anything still needs asking;
+            # when it says nothing, Thunder sends no "please send" acknowledgement.
+            from app.services.flash_details_instruction import drops_details_ack, instruction_for
+            if drops_details_ack(result.intent, actions["ack_step"],
+                                 instruction_for(db, candidate, reason="candidate reply"), STOP_INTENTS):
+                actions["ack_step"] = None
 
             from app.services import thunder_autonomy_service as autonomy
             from app.services.thunder_mail.reply_classifier import candidate_words

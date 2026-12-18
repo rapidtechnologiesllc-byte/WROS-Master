@@ -17,6 +17,13 @@ from app.services.interview_verdict_service import ensure_verdict_row
 from tests.scope_fixtures import two_bu_world
 
 
+@pytest.fixture(autouse=True)
+def _automatic_booking_on(monkeypatch):
+    """These tests cover the automatic path, which is off by default (CEO 2026-12-17): switch it on for them."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "THUNDER_AUTO_BOOK_CALLS", True)
+
+
 @pytest.fixture
 def db(test_db_engine):
     connection = test_db_engine.connect()

@@ -51,7 +51,8 @@ const FIlterDrawer = ({ open, onClose, filters, setFilters, onApply }) => {
         // a job's hiring manager / recruiter can be any internal user (assignments, not roles)
         const options = users.map((u) => ({ label: u.user_name, value: u.user_id }));
         setManagerOptions(options);
-        setRecruiterOptions(options);
+        // #727: the recruiter filter lists only people flagged as recruiters
+        setRecruiterOptions(users.filter((u) => u.recruits).map((u) => ({ label: u.user_name, value: u.user_id })));
       })
       .catch(() => {
         setManagerOptions([]);

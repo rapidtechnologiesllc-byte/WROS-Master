@@ -76,7 +76,12 @@ def book_call(db: Session, candidate: Candidate, recruiter: Users, now: Optional
 
     from app.models.hiring_pipeline import HiringPipeline
 
-    if not confirmed and not scheduling.is_employee(db, candidate.candidateID):  # #659; a time they chose is booked
+    from app.core.config import settings
+
+    if not settings.THUNDER_AUTO_BOOK_CALLS:  # CEO 2026-12-17: no autonomous calendar booking
+        logger.info(f"[ThunderAutonomy] automatic call booking is off: no call booked for {candidate.candidateID}")
+        return None
+    if not scheduling.is_employee(db, candidate.candidateID):  # #659: external candidates are coordinated, never booked
         logger.info(f"[ThunderAutonomy] {candidate.candidateID} is external: the call is coordinated, not booked")
         return None
     if screening_done(db, candidate.candidateID):

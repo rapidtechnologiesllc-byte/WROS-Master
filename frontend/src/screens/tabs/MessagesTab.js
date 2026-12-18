@@ -52,10 +52,12 @@ export default function MessagesTab({ candidateId }) {
   // Action feedback state
   const { actionError, setActionError, actionSuccess, setActionSuccess, clearError, clearSuccess } = useActionFeedback();
 
-  const fetchThread = useCallback(async () => {
+  // A background refresh (every click asks for one) updates the data silently: showing the loading view here would
+  // unmount the timeline and reset every open "Show all" (#795 follow-up).
+  const loadThread = useCallback(async ({ silent = false } = {}) => {
     if (!candidateId) return;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError("");
       const res = await getConversationThread(candidateId);
       setThread(res);
@@ -63,10 +65,11 @@ export default function MessagesTab({ candidateId }) {
       console.error("Failed to fetch conversation thread", err);
       setError("Failed to load messages");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [candidateId]);
-  useSoftRefresh(fetchThread);
+  const fetchThread = useCallback(() => loadThread(), [loadThread]);
+  useSoftRefresh(useCallback(() => loadThread({ silent: true }), [loadThread]));
 
   useEffect(() => {
     fetchThread();

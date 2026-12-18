@@ -1,6 +1,7 @@
+from zoneinfo import ZoneInfo
 """Employee performance (CEO 2026-10-24): scheduled reviews by the reporting chain, Teams meeting and
 recording, the reviewer's write-up and who sees it, peer praise / feedback, internal notes."""
-from datetime import date, datetime, time, timedelta
+from datetime import timezone, date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -202,7 +203,8 @@ def test_the_bu_head_and_partner_review_only_their_reporting_tree(db, world):
 
 
 def test_a_booking_failure_is_recorded_and_tried_again_next_run(db, world, monkeypatch):
-    """#741: a failure was final, so Troy's reviews were never booked; now each run tries again."""
+    """#741 / #776: Flash proposes; Outlook is asked only once both have accepted. A refusal there is raised, the
+    proposal is kept, and accepting again tries the booking once more."""
     calls = []
 
     def fail(**kw):
@@ -213,10 +215,15 @@ def test_a_booking_failure_is_recorded_and_tried_again_next_run(db, world, monke
     monkeypatch.setattr(performance_teams, "book_meeting", fail)
     _open(db, world, today=date(2026, 1, 29))  # 2 days before the 31 Jan due date
     review = _reviews(db, world, level="MANAGER")[0]
-    assert review.status == "PENDING" and "HTTP 403" in review.meeting_note
-    count = len(calls)
-    _open(db, world, today=date(2026, 1, 29))
-    assert len(calls) == count + 1
+    assert calls == [] and review.proposed_start is not None and review.status == "PENDING"
+    pair = meetings.pair_for(db, review)
+    meetings.respond(db, pair, world.me, accept=True)  # the employee accepts
+    with pytest.raises(performance_teams.GraphError):
+        meetings.respond(db, pair, world.manager, accept=True)  # the reviewer accepts: Outlook refuses
+    assert len(calls) == 1 and review.proposed_start is not None
+    with pytest.raises(performance_teams.GraphError):
+        meetings.respond(db, pair, world.manager, accept=True)  # accepting again tries once more
+    assert len(calls) == 2
 
 
 def _scheduled(db, world):
@@ -514,7 +521,8 @@ def test_outlook_busy_times_are_avoided_and_an_unreadable_calendar_books_nothing
 
 
 def test_a_managers_reviews_are_spread_out_never_at_once(db, world, teams, monkeypatch):
-    """CEO: "all the reporting manager tasks are for the same day and time, it has to be round robin"."""
+    """CEO: "all the reporting manager tasks are for the same day and time, it has to be round robin". Times are
+    proposed (#776), and a proposal holds its time for the others."""
     _place(db, world, "India", "India")
     for n in range(4):
         factories.employee(db, wros_user_id=factories.user(db).UserID, first_name=f"Report{n}", last_name="X",
@@ -522,13 +530,14 @@ def test_a_managers_reviews_are_spread_out_never_at_once(db, world, teams, monke
                            reporting_manager_user_id=world.manager.UserID)
     db.commit()
     _open(db, world, today=date(2026, 1, 29))
-    starts = sorted(r.meeting_start for r in db.query(PerformanceReview).filter_by(
-        reviewer_user_id=world.manager.UserID, status="SCHEDULED"))
-    assert len(starts) == 5 and len(teams.booked) == 5
+    starts = sorted(r.proposed_start for r in db.query(PerformanceReview).filter_by(
+        reviewer_user_id=world.manager.UserID).filter(PerformanceReview.proposed_start.isnot(None)))
+    assert len(starts) == 5 and teams.booked == []  # proposed, nothing put in Outlook yet
     assert len(set(starts)) == 5  # never two at once
     per_day = {}
-    for start in starts:
-        per_day[start.date()] = per_day.get(start.date(), 0) + 1
+    for start in starts:  # the cap is on the reviewer's own day (the Indian day, not UTC)
+        local = (start.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata")).date()
+        per_day[local] = per_day.get(local, 0) + 1
     assert max(per_day.values()) <= settings.PERF_REVIEW_MAX_PER_DAY
 
 
@@ -545,9 +554,10 @@ def test_one_meeting_per_pair_covers_older_missed_reviews(db, world, teams):
     _open(db, world, today=date(2026, 3, 2))
     reviews = _reviews(db, world, level="MANAGER")
     booked = [r for r in reviews if r.meeting_start]
-    assert len(booked) == 1 and len(teams.booked) == 1
-    assert booked[0].period_start == max(r.period_start for r in reviews)
-    assert all("Covered by" in r.meeting_note for r in reviews if not r.meeting_start)
+    assert len(booked) == 0 and teams.booked == []  # proposed only (#776)
+    proposed = [r for r in reviews if r.proposed_start]
+    assert len(proposed) == 1 and proposed[0].period_start == max(r.period_start for r in reviews)
+    assert all("Covered by" in r.meeting_note for r in reviews if r.period_start != proposed[0].period_start)
 
 
 def _book_body(start, **extra):
@@ -558,7 +568,7 @@ def test_the_reviewer_reschedules_changes_and_cancels_in_the_app(db, api, world,
     _place(db, world, "India", "India")
     _open(db, world, today=date(2026, 1, 29))
     review = _reviews(db, world, level="MANAGER")[0]
-    assert review.status == "SCHEDULED"
+    assert review.status == "PENDING" and review.proposed_start is not None and teams.booked == []
     url = f"/api/v1/performance/reviews/{review.id}/meeting"
     future = datetime.utcnow() + timedelta(days=7)
     good = datetime.combine(future.date() + timedelta(days=(7 - future.weekday()) % 7), time(9, 0))  # a Monday 14:30 IST
@@ -572,11 +582,20 @@ def test_the_reviewer_reschedules_changes_and_cancels_in_the_app(db, api, world,
     response = api.post(world.manager, url, json=_book_body(night))
     assert response.status_code == 409 and any("works 13:00-22:00" in b for b in response.json()["detail"]["blockers"])
 
+    # #776: the reviewer's time is a proposal; Outlook is asked only once the employee accepts too
     response = api.post(world.manager, url, json=_book_body(good, minutes=45, note="Bring your goals"))
     assert response.status_code == 200, response.text
-    assert teams.moved and teams.moved[-1][0] == "event-1" and response.json()["meeting_end"]
+    assert teams.booked == [] and teams.moved == []
     db.expire_all()
+    assert review.proposed_start == good.replace(tzinfo=None) and review.meeting_start is None
+    response = api.post(world.peer, f"{url}/respond", json={"accept": True})
+    assert response.status_code == 403  # a peer cannot answer for either person
+    response = api.post(world.me, f"{url}/respond", json={"accept": True})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert len(teams.booked) == 1 and review.status == "SCHEDULED"
     assert (review.meeting_end - review.meeting_start) == timedelta(minutes=45)
+    assert review.proposed_start is None
 
     response = api.post(world.hr, f"{url}/cancel", json={"reason": "On leave that week"})
     assert response.status_code == 200, response.text
@@ -585,9 +604,12 @@ def test_the_reviewer_reschedules_changes_and_cancels_in_the_app(db, api, world,
     assert review.meeting_cancelled_by == world.hr.UserID and "On leave" in review.meeting_note
     _open(db, world, today=date(2026, 1, 30))
     db.expire_all()
-    assert review.meeting_start is None  # a person's cancel is not undone by the job
+    assert review.meeting_start is None and review.proposed_start is None  # a person's cancel is not undone by the job
 
     response = api.post(world.manager, url, json=_book_body(night, anyway=True))
-    assert response.status_code == 200, response.text  # booked anyway, the problems having been shown
+    assert response.status_code == 200, response.text  # proposed anyway, the problems having been shown
+    response = api.post(world.me, f"{url}/respond", json={"accept": False})
+    assert response.status_code == 200, response.text
     db.expire_all()
-    assert review.status == "SCHEDULED" and review.meeting_cancelled_at is None
+    assert review.proposed_start is None and review.meeting_start is None and "Declined" in review.meeting_note
+    assert len(teams.booked) == 1  # a decline puts nothing in Outlook

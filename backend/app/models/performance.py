@@ -54,6 +54,14 @@ class PerformanceReview(Base):
     # #755: a meeting cancelled by a person in WROS is not booked again automatically until someone reschedules it
     meeting_cancelled_at = Column(DateTime, nullable=True)
     meeting_cancelled_by = Column(String(512), nullable=True)
+    # #776 (CEO 2026-12-16): a time is only booked when BOTH the reviewer and the employee have accepted it
+    proposed_start = Column(DateTime, nullable=True)
+    proposed_end = Column(DateTime, nullable=True)
+    proposed_by = Column(String(512), nullable=True)
+    reviewer_consent_at = Column(DateTime, nullable=True)
+    employee_consent_at = Column(DateTime, nullable=True)
+    proposed_expires_at = Column(DateTime, nullable=True)
+    proposal_declined_at = Column(DateTime, nullable=True)
     # the recording: fetched from Teams, uploaded, or linked
     recording_source = Column(Enum(*RECORDING_SOURCES, name="performance_recording_source", native_enum=False,
                                    create_constraint=True), nullable=True)

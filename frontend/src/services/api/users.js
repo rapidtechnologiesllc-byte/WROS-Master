@@ -15,6 +15,12 @@ export const getAllUsers = async () => {
   return data?.users || [];
 };
 
+// Hiring-manager picker on Create Job (#764): gated by job:create, not user-admin access.
+export const getHiringManagerCandidates = async () => {
+  const { data } = await apiRequest("/jobs/hiring-manager-candidates", { method: "GET" });
+  return data?.users || [];
+};
+
 // Colleagues for pickers and names on working screens: needs no user-admin access.
 export const getUserDirectory = async () => {
   const { data } = await apiRequest("/hr/users/directory", { method: "GET" });

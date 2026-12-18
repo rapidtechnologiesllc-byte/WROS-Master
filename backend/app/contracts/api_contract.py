@@ -150,7 +150,7 @@ MODULES_AND_RESOURCES = {
     # CEO 2026-11-09 menu clean-up: Recruiter Watch is part of the Recruitment Dashboard, Hiring Manager Review is
     # reached from My Tasks, Bulk Launch is recruiting work (was under Admin)
     "Recruitment": ["candidates", "jobs", "submissions", "convert-to-employee", "offer-letters", "bulk-launch",
-                    "intervention-queue", "risk-dashboard", "thunder-analytics",
+                    "intervention-queue", "risk-dashboard", "thunder-analytics", "daily-dashboard",
                     "candidate-review", "rehire-approval", "interviews", "flash-missions"],
     # Everything delivery is Workforce; Sales is its own group (CEO 2026-11-27: "sales and delivery don't go hand
     # in hand"). Moving a resource keeps its grants (db_contract re-parents the row).

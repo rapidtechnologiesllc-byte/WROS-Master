@@ -191,6 +191,16 @@ def outreach_role(db: Session, job: Jobs):
                            target_start=getattr(job, "startDate", None), auto_outreach=True)
 
 
+
+def active_elsewhere(db: Session, candidate_id: str, job_id: str) -> bool:
+    """True when the candidate has an open hiring pipeline for a different role."""
+    from app.models.hiring_pipeline import HiringPipeline
+
+    return db.query(HiringPipeline.id).filter(
+        HiringPipeline.candidate_id == candidate_id, HiringPipeline.closed_at.is_(None),
+        HiringPipeline.job_id != job_id).first() is not None
+
+
 def queue_role_outreach(db: Session, job: Jobs, matches: List[Dict], *, brain=None) -> int:
     """Write to each viable match of a job, once (see outreach_role for which jobs).
     matches: [{candidate_id, recency_score}]. Commits; returns how many emails were queued."""
@@ -220,6 +230,10 @@ def queue_role_outreach(db: Session, job: Jobs, matches: List[Dict], *, brain=No
             _skip(db, outreach, f"not contactable: {reason}")
         elif state is not None and state.stage == "STOPPED":
             _skip(db, outreach, f"Thunder stopped for this candidate: {state.stop_reason or 'no reason recorded'}")
+        elif active_elsewhere(db, candidate_id, job.jobID):
+            # already in our process for another role (a screen, an interview, an offer): a cold new-role email
+            # would talk over that process, so the recruiter handles it there instead
+            _skip(db, outreach, "already active in the hiring process for another role")
         else:
             email = compose_role_email(db, candidate, job, role, brain=brain)
             outreach.subject, outreach.body_html = email["subject"], email["body_html"]

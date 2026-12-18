@@ -169,6 +169,20 @@ def book_pick(db: Session, candidate: Candidate, recruiter: Users, slot: dict) -
         scheduling.after_move(db, interview, previous, by_id=None, by_name="Thunder",
                               reason="the candidate chose this time")
         return interview
+    # CEO 2026-12-16/17: a candidate's chosen time is never booked by Thunder. External candidates' times are handed to
+    # the recruiter as a task; employees' times are booked through book_call, which is off unless switched on.
+    if not scheduling.is_employee(db, candidate.candidateID):
+        from app.services.task_service import create_task
+
+        person = " ".join(p for p in (candidate.candidateFirstName, candidate.candidateLastName) if p) or "the candidate"
+        create_task(
+            db, title=f"Book the call {person} chose"[:300], tenant_id=candidate.tenant_id,
+            description=f"{person} chose {start:%A %d %B %H:%M} UTC. Thunder does not book calls: confirm the time "
+                        "with them and book it yourself.",
+            priority="HIGH", assigned_to_user_id=recruiter.UserID, candidate_id=candidate.candidateID, task_type="GENERAL",
+        )
+        logger.info(f"[CallCoordination] {candidate.candidateID}: external candidate's pick handed to recruiter, not booked")
+        return None
     from app.services.thunder_autonomy_service import book_call
 
     return book_call(db, candidate, recruiter, slot=(start, end), confirmed=True)

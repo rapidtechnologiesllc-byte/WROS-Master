@@ -613,6 +613,7 @@ function RoleTemplatesSection({ loading, error, modules, roles, setRoles, users 
                       <th className="px-4 py-2 text-left font-semibold">Email</th>
                       <th className="px-4 py-2 text-left font-semibold">Business Unit</th>
                       <th className="px-4 py-2 text-left font-semibold">Status</th>
+                      <th className="px-4 py-2 text-left font-semibold">Recruits</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -621,6 +622,21 @@ function RoleTemplatesSection({ loading, error, modules, roles, setRoles, users 
                         <td className="px-4 py-2">{user.name}</td>
                         <td className="px-4 py-2">{user.email}</td>
                         <td className="px-4 py-2 text-gray-600">{user.business_unit || '-'}</td>
+                        <td className="px-4 py-2">
+                          <input type="checkbox" aria-label={`${user.name} recruits`} checked={!!user.recruits}
+                            disabled={!hasPermission("users-access-control", "edit")}
+                            onChange={async (e) => {
+                              const next = e.target.checked;
+                              try {
+                                await apiRequest(`/api/admin/users-access-control/users/${user.user_id}/recruits`, {
+                                  method: "PUT", body: JSON.stringify({ recruits: next }),
+                                });
+                                setRoleUsers((rows) => rows.map((r) => (r.user_id === user.user_id ? { ...r, recruits: next } : r)));
+                              } catch (err) {
+                                await alertDialog("Could not update the Recruits flag. Try again.");
+                              }
+                            }} />
+                        </td>
                         <td className="px-4 py-2">
                           <span className={`px-2 py-1 rounded text-xs font-semibold ${
                             user.active !== false
@@ -744,8 +760,10 @@ export default function UsersAndAccessControl() {
     return () => { stopped = true; };
   }, [pendingUser]);
 
-  const loadData = async () => {
-    setLoading(true);
+  // silent: a background refresh (a click or a save elsewhere) updates the data without the loading state,
+  // which would unmount an open role-template editor and drop what the user is typing.
+  const loadData = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError("");
     try {
       // Load users (required)
@@ -782,7 +800,7 @@ export default function UsersAndAccessControl() {
       setLoading(false);
     }
   };
-  useSoftRefresh(loadData);
+  useSoftRefresh(() => loadData({ silent: true }));
 
 // BUSINESS UNITS SECTION (from AdminSettings)
 

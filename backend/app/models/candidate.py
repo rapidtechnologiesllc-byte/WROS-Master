@@ -186,6 +186,15 @@ class Candidate(Base):
     assigned_recruiter_changed_at = Column(DateTime, nullable=True)  # When recruiter was assigned
     assigned_recruiter_changed_by = Column(String(512), nullable=True)  # Who/what assigned (usually "THUNDER_AUTO_ASSIGN")
 
+    # Candidate ownership (#763). Owner = creator, or the referrer; the 90-day window runs from the first
+    # HRMS entry. The sourcing recruiter is set once at creation and never changes (addendum section 4).
+    candidate_owner_id = Column(String(512), ForeignKey("users.UserID"), nullable=True, index=True)
+    owner_since = Column(DateTime, nullable=True)
+    first_hrms_entry_at = Column(DateTime, nullable=True)
+    sourcing_recruiter_id = Column(String(512), ForeignKey("users.UserID"), nullable=True, index=True)
+    # Online applicants and referrals belong to the organization: candidate_owner_id stays NULL.
+    candidate_owner = relationship("Users", foreign_keys=[candidate_owner_id], lazy="select")
+
     # Progressive Upload Status Tracking
     upload_status = Column(String(50), nullable=True, default="uploading")  # uploading, queued, processing, complete, error
     expected_document_count = Column(Integer, nullable=True, default=0)  # Total documents expected
