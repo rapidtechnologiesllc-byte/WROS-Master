@@ -760,8 +760,10 @@ export default function UsersAndAccessControl() {
     return () => { stopped = true; };
   }, [pendingUser]);
 
-  const loadData = async () => {
-    setLoading(true);
+  // silent: a background refresh (a click or a save elsewhere) updates the data without the loading state,
+  // which would unmount an open role-template editor and drop what the user is typing.
+  const loadData = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError("");
     try {
       // Load users (required)
@@ -798,7 +800,7 @@ export default function UsersAndAccessControl() {
       setLoading(false);
     }
   };
-  useSoftRefresh(loadData);
+  useSoftRefresh(() => loadData({ silent: true }));
 
 // BUSINESS UNITS SECTION (from AdminSettings)
 
