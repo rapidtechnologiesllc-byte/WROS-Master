@@ -35,6 +35,15 @@ def can_edit_compensation(db: Session, viewer: Users) -> bool:
     return authority.has_permission(db, viewer, "finance-operations.edit")
 
 
+def _active_loan_manager(db, employee) -> Optional[Users]:
+    """The temporary manager while a loan runs (loan_until not passed); None otherwise."""
+    from datetime import date as _date
+
+    if not employee.loan_manager_user_id or employee.loan_until is None or employee.loan_until < _date.today():
+        return None
+    return db.query(Users).filter(Users.UserID == employee.loan_manager_user_id).first()
+
+
 def _user_ref(user: Optional[Users], employee_ids: dict) -> Optional[dict]:
     if user is None:
         return None
@@ -155,6 +164,10 @@ def build_profile(db: Session, employee: Employee, viewer: Users, item: dict) ->
             "company_name": company.name if company else None,
             "business_unit_name": unit.name if unit else None,
             "reporting_manager": _user_ref(manager, employee_ids),
+            # A loan is shown only while it runs; the permanent line above never changes for a loan
+            "has_org_seat": bool(employee.org_node_id),  # a seat means the level comes from the chart, not a picked role
+            "loan_manager": _user_ref(_active_loan_manager(db, employee), employee_ids),
+            "loan_until": employee.loan_until.isoformat() if _active_loan_manager(db, employee) and employee.loan_until else None,
             "confirmation_date": employee.confirmation_date.isoformat() if employee.confirmation_date else None,
             "visa_status": employee.visa_status,
             "total_experience_months": employee.total_experience_months,

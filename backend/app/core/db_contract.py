@@ -2341,6 +2341,17 @@ def _apply_schema_migrations(db: Session):
     for column, kind in (("meeting_cancelled_at", "TIMESTAMP NULL"), ("meeting_cancelled_by", "VARCHAR(512) NULL")):
         _migration_step(db, f"performance_reviews.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS {column} {kind}")
+    # Org change as a loan (temporary manager) or permanent: see employees manager endpoint
+    _migration_step(db, "employees.loan_manager_user_id",
+                    "ALTER TABLE IF EXISTS app_schema.employees ADD COLUMN IF NOT EXISTS loan_manager_user_id VARCHAR(512) NULL")
+    _migration_step(db, "employees.loan_until",
+                    "ALTER TABLE IF EXISTS app_schema.employees ADD COLUMN IF NOT EXISTS loan_until DATE NULL")
+    _migration_step(db, "employee_org_changes",
+                    "CREATE TABLE IF NOT EXISTS app_schema.employee_org_changes ("
+                    "id SERIAL PRIMARY KEY, tenant_id INTEGER NULL, employee_id VARCHAR(512) NOT NULL, "
+                    "kind VARCHAR(32) NOT NULL, from_manager_user_id VARCHAR(512) NULL, to_manager_user_id VARCHAR(512) NULL, "
+                    "loan_until DATE NULL, effective_from DATE NOT NULL, changed_by VARCHAR(512) NULL, "
+                    "changed_at TIMESTAMP NOT NULL DEFAULT now(), note TEXT NULL)")
     _migration_step(db, "performance_reviews.transcript_text",
                     "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS transcript_text TEXT NULL")
     _migration_step(db, "performance_reviews.transcript_fetched_at",

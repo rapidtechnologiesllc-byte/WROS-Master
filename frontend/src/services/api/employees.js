@@ -221,11 +221,18 @@ export const getEmployeeProfile = async (employeeId) => {
 };
 
 // Who they report to (seated under the manager in the org chart when they have a login)
-export const updateEmployeeManager = async (employeeId, managerUserId) => {
+// change: "permanent" moves the seat; "loan" puts a temporary manager over them until loanUntil (YYYY-MM-DD)
+export const updateEmployeeManager = async (employeeId, managerUserId, { change = "permanent", loanUntil = null, orgRoleId = null } = {}) => {
   const { data } = await apiRequest(`/employees/${employeeId}/manager`, {
     method: "PUT",
-    body: JSON.stringify({ manager_user_id: managerUserId }),
+    body: JSON.stringify({ manager_user_id: managerUserId, change, loan_until: loanUntil, org_role_id: orgRoleId }),
   });
+  return data;
+};
+
+// Every org change for this employee: permanent moves, loans and their ends
+export const getEmployeeOrgHistory = async (employeeId) => {
+  const { data } = await apiRequest(`/employees/${employeeId}/org-history`, { method: "GET" });
   return data;
 };
 
