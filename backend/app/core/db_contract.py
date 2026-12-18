@@ -2337,6 +2337,9 @@ def _apply_schema_migrations(db: Session):
         _migration_step(db, f"ticket_templates.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.ticket_templates ADD COLUMN IF NOT EXISTS {column} {kind}")
     # performance reviews keep the occurrence's Teams transcript (CEO 2026-12-01)
+    # #756: why an interview has no transcript
+    _migration_step(db, "interview_logs.transcript_note",
+                    "ALTER TABLE IF EXISTS app_schema.interview_logs ADD COLUMN IF NOT EXISTS transcript_note VARCHAR(512) NULL")
     # #755: a meeting a person cancelled is not booked again on its own
     for column, kind in (("meeting_cancelled_at", "TIMESTAMP NULL"), ("meeting_cancelled_by", "VARCHAR(512) NULL")):
         _migration_step(db, f"performance_reviews.{column}",
@@ -2344,6 +2347,13 @@ def _apply_schema_migrations(db: Session):
     # #727: the Recruits flag on a login (who recruits); off until an admin turns it on
     _migration_step(db, "users.recruits",
                     "ALTER TABLE IF EXISTS app_schema.users ADD COLUMN IF NOT EXISTS recruits BOOLEAN NOT NULL DEFAULT FALSE")
+    # #776: a review meeting is proposed, and booked only once both parties accept
+    for column, kind in (("proposed_start", "TIMESTAMP NULL"), ("proposed_end", "TIMESTAMP NULL"),
+                         ("proposed_by", "VARCHAR(512) NULL"), ("reviewer_consent_at", "TIMESTAMP NULL"),
+                         ("employee_consent_at", "TIMESTAMP NULL"),
+                         ("proposed_expires_at", "TIMESTAMP NULL"), ("proposal_declined_at", "TIMESTAMP NULL")):
+        _migration_step(db, f"performance_reviews.{column}",
+                        f"ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS {column} {kind}")
     _migration_step(db, "performance_reviews.transcript_text",
                     "ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS transcript_text TEXT NULL")
     _migration_step(db, "performance_reviews.transcript_fetched_at",

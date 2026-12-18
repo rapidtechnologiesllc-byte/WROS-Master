@@ -2357,4 +2357,4 @@ def get_interview_transcript(interview_id: int, db: Session = Depends(get_db),
     return {"interview_id": interview_id, "meeting_platform": log.meeting_platform, "summary": log.summary,
             "suggested_recommendation": log.suggested_recommendation, "transcript_text": log.transcript_text,
             "transcript_file_name": log.transcript_file_name, "experience_unverified": log.experience_unverified,
-            "experience_note": log.experience_note}
+            "experience_note": log.experience_note, "transcript_note": log.transcript_note}

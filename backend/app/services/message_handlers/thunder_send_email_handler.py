@@ -179,7 +179,13 @@ class ThunderSendEmailHandler:
             extra["job_intro"] = first_contact_mod.job_intro(job)
         if is_ack or is_details:
             from app.services.ai_conversation_service import get_missing_fields
+            from app.services.flash_details_instruction import NOTHING, instruction_for
+
             missing = get_missing_fields(candidate, db, include_documents=True)
+            if is_details:  # #738: Flash instructs Thunder; a details reminder goes only when Flash asks for items
+                instruction = instruction_for(db, candidate, reason=f"details reminder {step}")
+                if instruction["action"] == NOTHING:
+                    missing = []
             if is_details and not missing:
                 cadence.plan_after_engagement(db, state, now, missing)
                 db.commit()

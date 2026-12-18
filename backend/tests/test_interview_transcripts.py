@@ -212,3 +212,92 @@ def test_a_transcript_can_be_added_to_an_existing_interview(api, db, w):
     analysis = api.get(w.org_user, f"/api/v1/flash/interviews/{w.interview.id}/analysis")
     assert analysis.status_code == 200, analysis.text
     assert analysis.json()["data"]["source"] == "rules"
+
+
+# --- #756: the AI's recommendation, not the panel's scores; why there is no transcript ---------------------------
+
+class FakeBrain:
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, []
+
+    def extract_json(self, *, purpose, system, user, schema, tenant_id):
+        from app.services.flash_brain.llm import BrainUnavailable
+
+        if purpose != "interview_analysis":  # the transcript summary: not what these tests are about
+            return {"summary": "Summary.", "suggested_recommendation": None}
+        self.calls.append(user)
+        if self.fail:
+            raise BrainUnavailable("Gemini answered 503")
+        return {"recommendation": "Hold", "confidence_pct": 55, "technical_score": 62, "communication_score": 70,
+                "problem_solving_score": 58, "culture_fit_score": 66, "strengths": ["BillingCenter depth"],
+                "concerns": ["PolicyCenter not shown"], "rationale": "Panel positive; resume thin on PolicyCenter."}
+
+
+@pytest.fixture
+def brain(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.flash_brain import llm
+
+    fake = FakeBrain()
+    monkeypatch.setattr(llm, "get_brains", lambda: SimpleNamespace(large=fake, small=None))
+    return fake
+
+
+def test_the_ai_recommends_from_the_panel_job_and_profile_without_a_transcript(db, w, brain):
+    """CEO 2026-12-12: "this is the AI recommendation not the scores we give"."""
+    w.candidate.candidateSkills = "BillingCenter"
+    _feedback(db, w, "Hire", 8)
+    db.query(InterviewFeedback).filter_by(interview_id=w.interview.id).update({"comments": "Strong on billing."})
+    db.commit()
+    assert service.refresh_ai_recommendations(db) == {"written": 1}
+    result = service.analysis_for(db, w.interview)
+    assert result["source"] == "ai" and result["recommendation"] == "Hold" and result["technical_score"] == 62
+    assert result["based_on"] == ["the job", "the profile", "1 panel feedback"] and result["state"] == "AI"
+    sent = brain.calls[0]
+    assert "Strong on billing." in sent and "PANELIST 1: recommends Hire" in sent
+    assert w.org_user.UserName not in sent  # panelists are numbered, never named
+    assert service.refresh_ai_recommendations(db) == {"current": 1}  # nothing changed: not asked again
+    _feedback(db, w, "Reject", 3)  # new feedback: written again
+    assert service.refresh_ai_recommendations(db) == {"written": 1} and len(brain.calls) == 2
+
+
+def test_with_the_ai_down_the_panel_scores_are_labelled_and_it_is_retried_hourly(db, w, brain):
+    brain.fail = True
+    _feedback(db, w, "Hire", 8)
+    now = datetime.utcnow()
+    assert service.refresh_ai_recommendations(db, now=now) == {"unavailable": 1}
+    result = service.analysis_for(db, w.interview)
+    assert result["source"] == "rules" and result["ai_pending"] and "asked again" in result["state_text"]
+    assert result["rationale"].startswith("The panel's own verdict")
+    assert service.refresh_ai_recommendations(db, now=now + timedelta(minutes=10)) == {"waiting": 1}
+    brain.fail = False
+    assert service.refresh_ai_recommendations(db, now=now + timedelta(minutes=61)) == {"written": 1}
+    assert service.analysis_for(db, w.interview)["source"] == "ai"
+
+
+def test_a_transcript_added_later_rewrites_the_recommendation_with_it(db, w, brain):
+    _feedback(db, w, "Hire", 8)
+    service.refresh_ai_recommendations(db)
+    service.save_transcript(db, w.interview, service.vtt_to_text(VTT))
+    result = service.analysis_for(db, w.interview)
+    assert "the transcript" in result["based_on"] and "BillingCenter programmes" in brain.calls[-1]
+
+
+class TranscriptsOff(FakeGraph):
+    """Production 2026-12-12: the meeting is found, but Microsoft refuses every transcript read."""
+    def get(self, url, headers=None, timeout=None, params=None):
+        if url.endswith("/transcripts"):
+            return Reply(403, text='{"error":{"message":"Graph API access to transcripts is disabled for this tenant."}}')
+        return super().get(url, headers, timeout, params)
+
+
+def test_why_there_is_no_transcript_is_shown_where_it_would_be(api, db, w):
+    with pytest.raises(service.TranscriptAccessDenied):
+        service.run_interview_transcripts_job(db, http=TranscriptsOff())
+    log = db.get(InterviewLog, w.interview.id)
+    assert log.transcript_text is None and "Microsoft refused" in log.transcript_note
+    shown = api.get(w.org_user, f"/api/v1/interviews/{w.interview.id}/transcript").json()
+    assert "disabled for this tenant" in shown["transcript_note"]
+    _feedback(db, w, "Hire", 8)
+    assert any("Microsoft refused" in c for c in service.analysis_for(db, w.interview)["concerns"])

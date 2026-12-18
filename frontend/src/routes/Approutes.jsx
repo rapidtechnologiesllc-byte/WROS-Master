@@ -26,6 +26,7 @@ import ConversationSearchBar from "../components/ConversationSearchBar";
 import SLABreachBanner from "../components/SLABreachBanner";
 import TabbedScreen from "../components/TabbedScreen";
 import { TABS as RECRUITER_WATCH_TABS } from "../screens/RecruiterWatchScreen";
+import DailyDashboardScreen from "../screens/DailyDashboardScreen";
 import { confirmDialog, alertDialog } from "../utils/dialogs";
 
 // Screens load when first opened (one chunk each), not all in the bundle every page downloads
@@ -535,6 +536,7 @@ function AuthenticatedApp() {
                 { key: "overview", label: "Overview", resource: "candidates",
                   render: () => <Dashboard jobs={jobs} interviews={interviews} offers={offers} /> },
                 { key: "hiring", label: "Hiring Analytics", resource: "candidates", render: () => <HiringAnalyticsScreen /> },
+                { key: "daily", label: "Daily", resource: "daily-dashboard", render: () => <DailyDashboardScreen /> },
                 ...RECRUITER_WATCH_TABS,
               ]} />
             }
