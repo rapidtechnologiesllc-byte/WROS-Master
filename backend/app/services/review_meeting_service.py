@@ -430,7 +430,7 @@ def _ask_other_party(db: Session, pair: Pair, proposer: str) -> None:
                         assigned_to_user_id=user_id, task_type="GENERAL")
 
 
-def _close_tasks(db: Session, review: PerformanceReview) -> None:
+def _close_meeting_tasks(db: Session, review: PerformanceReview) -> None:
     from app.models.task import Task
 
     for task in db.query(Task).filter(Task.title.like(f"{_tasks_key(review)}%"), Task.status != "COMPLETED"):
@@ -495,7 +495,7 @@ def respond(db: Session, pair: Pair, user: Users, *, accept: bool,
         review.proposal_declined_at = now
         review.meeting_note = (f"Declined by {name}: no new time is proposed for "
                                f"{settings.PERF_DECLINE_COOLDOWN_DAYS} days.")
-        _close_tasks(db, review)
+        _close_meeting_tasks(db, review)
         return review
     if party == "reviewer":
         review.reviewer_consent_at = now
@@ -542,7 +542,7 @@ def _confirm(db: Session, pair: Pair) -> PerformanceReview:
     review.proposed_expires_at = None
     review.reviewer_consent_at = review.employee_consent_at = None
     review.proposal_declined_at = None
-    _close_tasks(db, review)
+    _close_meeting_tasks(db, review)
     return review
 
 

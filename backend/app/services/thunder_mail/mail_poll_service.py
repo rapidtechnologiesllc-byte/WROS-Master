@@ -83,7 +83,7 @@ def _match(db: Session, message: Dict, headers: Dict[str, str], sender: str) -> 
 
 
 
-def _names(message: Dict) -> tuple:
+def _mail_names(message: Dict) -> tuple:
     """First and last name from the sender's display name; ('', '') when it does not give both."""
     name = (((message.get("from") or {}).get("emailAddress") or {}).get("name") or "").strip()
     if not name or "@" in name:
@@ -114,7 +114,7 @@ def _new_candidate_from_sender(db: Session, message: Dict, headers: Dict[str, st
         return False  # a client's own person: the client's record, never a candidate
     if find_duplicate_candidate(db, email=sender)[0] is not None:
         return False  # already a candidate: no second record
-    first, last = _names(message)
+    first, last = _mail_names(message)
     if not first or not last:
         logger.info(f"[MailboxIntake] unknown sender without a full name left for review: {sender}")
         return False

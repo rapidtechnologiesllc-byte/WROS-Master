@@ -194,7 +194,7 @@ def _job_and_candidate(db: Session, interview: Interview):
     return job, db.get(Candidate, interview.candidate_id)
 
 
-def _evidence(db: Session, interview: Interview, log: Optional[InterviewLog]) -> Tuple[str, List[str]]:
+def _transcript_evidence(db: Session, interview: Interview, log: Optional[InterviewLog]) -> Tuple[str, List[str]]:
     """What the AI is given, and what it was (for the card): the job, the resume, the panel's feedback, the
     transcript. Panelists are numbered, never named."""
     from app.models.candidate_resume_parsed import CandidateResumeParsed
@@ -231,7 +231,7 @@ def _evidence(db: Session, interview: Interview, log: Optional[InterviewLog]) ->
     return "\n\n".join(parts), used
 
 
-def _fingerprint(evidence: str) -> str:
+def _transcript_fingerprint(evidence: str) -> str:
     import hashlib
 
     return hashlib.sha256(evidence.encode("utf-8")).hexdigest()[:16]
@@ -248,7 +248,7 @@ def ai_analysis(db: Session, interview: Interview, log: Optional[InterviewLog]) 
     brain = get_brains().large
     if brain is None:
         return None
-    evidence, used = _evidence(db, interview, log)
+    evidence, used = _transcript_evidence(db, interview, log)
     candidate = db.get(Candidate, interview.candidate_id)
     try:
         data = brain.extract_json(purpose="interview_analysis", system=AI_SYSTEM, user=evidence, schema=ANALYSIS_SCHEMA,
@@ -256,7 +256,7 @@ def ai_analysis(db: Session, interview: Interview, log: Optional[InterviewLog]) 
     except BrainUnavailable as exc:
         logger.warning(f"[InterviewTranscript] AI recommendation for interview {interview.id} not written ({exc})")
         return None
-    return {**data, "source": "ai", "based_on": used, "fingerprint": _fingerprint(evidence),
+    return {**data, "source": "ai", "based_on": used, "fingerprint": _transcript_fingerprint(evidence),
             "written_at": datetime.utcnow().isoformat()}
 
 
@@ -281,18 +281,18 @@ def refresh_ai_recommendation(db: Session, interview: Interview, *, now: Optiona
     has_feedback = db.query(InterviewFeedback.id).filter(InterviewFeedback.interview_id == interview.id).first()
     if not has_feedback and not (log is not None and log.transcript_text):
         return "nothing"
-    evidence, _used = _evidence(db, interview, log)
+    evidence, _used = _transcript_evidence(db, interview, log)
     current = (log.analysis or {}) if log is not None else {}
-    if current.get("source") == "ai" and current.get("fingerprint") == _fingerprint(evidence):
+    if current.get("source") == "ai" and current.get("fingerprint") == _transcript_fingerprint(evidence):
         return "current"
     tried = current.get("tried_at")
-    if tried and current.get("tried_fingerprint") == _fingerprint(evidence) and \
+    if tried and current.get("tried_fingerprint") == _transcript_fingerprint(evidence) and \
             datetime.fromisoformat(tried) > now - timedelta(minutes=AI_RETRY_MINUTES):
         return "waiting"
     log = log or _log_for(db, interview)
     analysis = ai_analysis(db, interview, log)
     if analysis is None:
-        log.analysis = {**current, "tried_at": now.isoformat(), "tried_fingerprint": _fingerprint(evidence)}
+        log.analysis = {**current, "tried_at": now.isoformat(), "tried_fingerprint": _transcript_fingerprint(evidence)}
         db.flush()
         return "unavailable"
     log.analysis = analysis

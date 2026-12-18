@@ -170,7 +170,8 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
         // is listed first; the person assigned now is always there.
         const inRecruitment = (u) => /recruit/i.test(u.department_name || "");
         const byName = (a, b) => (a.user_name || "").localeCompare(b.user_name || "");
-        const everyone = [...(users || [])].sort(
+        // #727: only people flagged as recruiters are offered; the person already assigned always stays in the list
+        const everyone = [...(users || [])].filter((u) => u.recruits || u.user_id === candidate?.assigned_recruiter_id).sort(
           (a, b) => Number(inRecruitment(b)) - Number(inRecruitment(a)) || byName(a, b),
         );
         const current = candidate?.assigned_recruiter_id;

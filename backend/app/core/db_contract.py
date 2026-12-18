@@ -2344,6 +2344,9 @@ def _apply_schema_migrations(db: Session):
     for column, kind in (("meeting_cancelled_at", "TIMESTAMP NULL"), ("meeting_cancelled_by", "VARCHAR(512) NULL")):
         _migration_step(db, f"performance_reviews.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.performance_reviews ADD COLUMN IF NOT EXISTS {column} {kind}")
+    # #727: the Recruits flag on a login (who recruits); off until an admin turns it on
+    _migration_step(db, "users.recruits",
+                    "ALTER TABLE IF EXISTS app_schema.users ADD COLUMN IF NOT EXISTS recruits BOOLEAN NOT NULL DEFAULT FALSE")
     # #776: a review meeting is proposed, and booked only once both parties accept
     for column, kind in (("proposed_start", "TIMESTAMP NULL"), ("proposed_end", "TIMESTAMP NULL"),
                          ("proposed_by", "VARCHAR(512) NULL"), ("reviewer_consent_at", "TIMESTAMP NULL"),

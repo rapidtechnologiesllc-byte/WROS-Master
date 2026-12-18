@@ -165,14 +165,20 @@ def hiring_analytics(db: Session, user: Users, *, date_from: Optional[date] = No
     journeys = _journeys(db, [c.candidateID for c in candidates])
 
     recruiter_ids = {c.assigned_recruiter_id for c in candidates if c.assigned_recruiter_id}
-    names = dict(db.query(Users.UserID, Users.UserName).filter(Users.UserID.in_(recruiter_ids)).all()) if recruiter_ids else {}
+    people = {u.UserID: u for u in db.query(Users).filter(Users.UserID.in_(recruiter_ids)).all()} if recruiter_ids else {}
+    names = {uid: u.UserName for uid, u in people.items()}
     totals, sources, recruiters = _funnel_row("All candidates"), {}, {}
+    not_recruiting: Dict = {}  # #727: candidates assigned to someone who does not recruit, one row per person
     for candidate in candidates:
         journey = journeys[candidate.candidateID]
         _count(totals, candidate, journey)
         source = _source(candidate)
         _count(sources.setdefault(source, _funnel_row(source)), candidate, journey)
         recruiter_id = candidate.assigned_recruiter_id
+        if recruiter_id and not (people.get(recruiter_id) and people[recruiter_id].recruits):
+            label = names.get(recruiter_id) or recruiter_id
+            _count(not_recruiting.setdefault(recruiter_id, _funnel_row(label)), candidate, journey)
+            continue  # not a recruiter: shown in their own row, not in the recruiter table (#727)
         row = recruiters.get(recruiter_id)
         if row is None:
             row = _funnel_row(names.get(recruiter_id) or recruiter_id or "No recruiter")
@@ -192,6 +198,7 @@ def hiring_analytics(db: Session, user: Users, *, date_from: Optional[date] = No
         "totals": _finish(totals),
         "sources": sorted((_finish(r) for r in sources.values()), key=order),
         "recruiters": sorted((_finish(r) for r in recruiters.values()), key=order),
+        "not_recruiting": sorted((_finish(r) for r in not_recruiting.values()), key=order),
         "positions": positions,
         "interviewers": interviewers,
         "position_totals": {key: sum(r[key] for r in positions) for key in ("positions", "hired", "offers_out", "in_progress", "still_to_hire")},
