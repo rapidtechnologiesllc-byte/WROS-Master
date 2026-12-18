@@ -340,6 +340,8 @@ class Settings:
     # reputation); the cadence's own hourly and daily caps still apply on top. Kill switches: this flag, and the
     # global pause on the Message Queue screen (stops every queue send at once).
     THUNDER_ENGAGEMENT_ENABLED: bool = os.getenv("THUNDER_ENGAGEMENT_ENABLED", "true").lower() == "true"
+    # Stop-gap (CEO 2026-12-17): Thunder books no calendar call on its own. Off unless set to true.
+    THUNDER_AUTO_BOOK_CALLS: bool = os.getenv("THUNDER_AUTO_BOOK_CALLS", "false").lower() == "true"
     THUNDER_ENGAGEMENT_BATCH: int = int(os.getenv("THUNDER_ENGAGEMENT_BATCH", "50"))
     # half the daily send cap by default, leaving the rest for follow-ups and replies
     THUNDER_FIRST_TOUCH_PER_DAY: int = int(os.getenv("THUNDER_FIRST_TOUCH_PER_DAY", "100"))
