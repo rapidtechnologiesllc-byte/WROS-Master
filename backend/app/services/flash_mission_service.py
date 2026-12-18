@@ -594,6 +594,7 @@ def _coordinate(db: Session, mission: FlashMission, job: Jobs, track: FlashMissi
     track.level = level
     if track.status == "PROPOSED":
         track.reason = COORDINATING
+        _remind_missing_details(db, mission, job, track)
     db.flush()
     return False
 
@@ -609,6 +610,22 @@ def _complete_scheduling_tasks(db: Session, candidate_id: str, level: str) -> No
 
 
 # --------------------------------------------------------------------------- tracks
+
+def _remind_missing_details(db: Session, mission: FlashMission, job: Jobs, track: FlashMissionCandidate) -> None:
+    """Flash's own reminder (#738) that a candidate's details are still missing before their interview. Sent once
+    per candidate and job through the own-steps guard and the candidate consent rules."""
+    from app.services.flash_details_instruction import ASK, instruction_for
+    from app.services.flash_proactive_guard import run_own_step
+    from app.services.thunder_mail.candidate_notices import queue_details_missing
+
+    candidate = db.query(Candidate).filter(Candidate.candidateID == track.candidate_id).first()
+    if candidate is None or instruction_for(db, candidate, reason="before interview")["action"] != ASK:
+        return
+    run_own_step("remind_missing_details", {"remind_missing_details": lambda: queue_details_missing(
+        db, candidate, job.jobID) and _event(db, mission, "details_reminded",
+                                             f"Asked {candidate_label(candidate)} for the details still missing.",
+                                             tell=False, candidate_id=track.candidate_id)})
+
 
 def _chase(db: Session, mission: FlashMission, job: Jobs, track: FlashMissionCandidate, interview: Interview,
            now: datetime) -> None:
