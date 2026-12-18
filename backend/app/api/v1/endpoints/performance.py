@@ -179,13 +179,58 @@ def book_meeting(review_id: str, body: MeetingBook, db: Session = Depends(get_db
         raise HTTPException(status_code=503, detail=str(exc))
     if problems and (not body.anyway or problems == ["That time has passed."]):
         raise HTTPException(status_code=409, detail={"message": "That time does not suit", "blockers": problems})
+    booked = pair.review.meeting_start is not None and pair.review.meeting_event_id is not None
     try:
-        meetings.book(db, pair, start, end, note=(body.note or "").strip() or None)
+        if booked:  # #780: a meeting already in Outlook is moved straight away, the other party is told by Outlook
+            meetings.book(db, pair, start, end, note=(body.note or "").strip() or None)
+        else:
+            meetings.propose(db, pair, start, end, by=current_user, note=(body.note or "").strip() or None)
     except performance_teams.GraphError as exc:
         db.rollback()
         raise HTTPException(status_code=502, detail=f"Outlook did not take the meeting: {exc}")
     db.commit()
-    logger.info(f"[Performance] review {review_id} meeting set to {start.isoformat()} by {current_user.UserID}")
+    logger.info(f"[Performance] review {review_id} meeting proposed for {start.isoformat()} by {current_user.UserID}")
+    return _meeting_view(db, pair, access)
+
+
+class MeetingRespond(BaseModel):
+    accept: bool
+    counter_start: Optional[datetime] = None  # #780: a time they name instead of the proposed one
+    counter_minutes: int = 30
+
+
+@router.post("/reviews/{review_id}/meeting/respond",
+             dependencies=[Depends(require_resource_permission("my-tasks", "view"))])
+def respond_meeting(review_id: str, body: MeetingRespond, db: Session = Depends(get_db),
+                    current_user: Users = Depends(get_current_internal_user)):
+    """The reviewer or the employee accepts or declines the proposed time (#776). It is booked in Outlook once both
+    have accepted. Only those two can answer: a manager or HR cannot accept for them."""
+    from app.services import performance_teams
+    from app.services import review_meeting_service as meetings
+
+    review = _review(db, review_id, current_user)
+    pair = meetings.pair_for(db, review)
+    if pair.employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    access = perf.Access(db, current_user, pair.employee)
+    counter = None
+    if body.counter_start is not None:
+        if not 15 <= body.counter_minutes <= 180:
+            raise HTTPException(status_code=400, detail="A review meeting lasts 15 to 180 minutes")
+        start = body.counter_start if body.counter_start.tzinfo else body.counter_start.replace(tzinfo=timezone.utc)
+        counter = (start, start + timedelta(minutes=body.counter_minutes))
+    try:
+        meetings.respond(db, pair, current_user, accept=body.accept, counter=counter)
+    except meetings.MeetingRefused as exc:
+        raise HTTPException(status_code=403 if "Only" in str(exc) else 409, detail=str(exc))
+    except meetings.CalendarUnreadable as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc))
+    except performance_teams.GraphError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=f"Outlook did not take the meeting: {exc}")
+    db.commit()
+    logger.info(f"[Performance] review {review_id} proposal answered by {current_user.UserID}: accept={body.accept}")
     return _meeting_view(db, pair, access)
 
 

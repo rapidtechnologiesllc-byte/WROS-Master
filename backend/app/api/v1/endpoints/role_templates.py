@@ -878,7 +878,8 @@ def get_users_for_role_template(
                 "name": u.UserName,
                 "role": template.name,
                 "business_unit": u.business_unit_name if hasattr(u, 'business_unit_name') else None,
-                "active": u.is_active()
+                "active": u.is_active(),
+                "recruits": bool(getattr(u, "recruits", False)),  # #727: the admin toggle reads this
             }
             for u in users
         ]

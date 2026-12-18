@@ -181,6 +181,7 @@ def book_pick(db: Session, candidate: Candidate, recruiter: Users, slot: dict) -
                         "with them and book it yourself.",
             priority="HIGH", assigned_to_user_id=recruiter.UserID, candidate_id=candidate.candidateID, task_type="GENERAL",
         )
+        logger.info(f"[CallCoordination] {candidate.candidateID}: external candidate's pick handed to recruiter, not booked")
         return None
     from app.services.thunder_autonomy_service import book_call
 
