@@ -58,6 +58,9 @@ def _headers(message: Dict) -> Dict[str, str]:
     return {(h.get("name") or "").lower(): h.get("value") or "" for h in message.get("internetMessageHeaders") or []}
 
 
+MAILBOX_CANDIDATE_SOURCE = "Email Inbound"  # #791: a direct email from an unknown person
+
+
 def _match(db: Session, message: Dict, headers: Dict[str, str], sender: str) -> Optional[ThunderCadenceState]:
     out = None
     if message.get("conversationId"):
@@ -77,6 +80,49 @@ def _match(db: Session, message: Dict, headers: Dict[str, str], sender: str) -> 
     if candidate is None:
         return None
     return db.query(ThunderCadenceState).filter_by(candidate_id=candidate.candidateID).first()
+
+
+
+def _names(message: Dict) -> tuple:
+    """First and last name from the sender's display name; ('', '') when it does not give both."""
+    name = (((message.get("from") or {}).get("emailAddress") or {}).get("name") or "").strip()
+    if not name or "@" in name:
+        return "", ""
+    parts = name.split()
+    if len(parts) < 2:
+        return "", ""
+    return parts[0], parts[-1]
+
+
+def _new_candidate_from_sender(db: Session, message: Dict, headers: Dict[str, str], sender: str) -> bool:
+    """#791: an unknown external sender becomes a candidate, unless their email matches a client (the existing
+    match_clients check: contact email or client website domain). Returns True when a candidate was queued."""
+    from app.core.email_policy import is_non_person_email
+    from app.core.mail_domains import own_domains
+    from app.core.tenant_context import sole_tenant_id
+    from app.services.candidate_creation_wrapper import queue_candidate_creation
+    from app.services.candidate_service import find_duplicate_candidate
+    from app.services.client_email_log_service import match_clients
+
+    if "@" not in sender or is_non_person_email(sender):
+        return False
+    if sender.rsplit("@", 1)[1] in own_domains(db):
+        return False  # our own people or the helpdesk: never a candidate
+    if is_auto_message(message.get("subject") or "", headers):
+        return False
+    if match_clients(db, [sender]):
+        return False  # a client's own person: the client's record, never a candidate
+    if find_duplicate_candidate(db, email=sender)[0] is not None:
+        return False  # already a candidate: no second record
+    first, last = _names(message)
+    if not first or not last:
+        logger.info(f"[MailboxIntake] unknown sender without a full name left for review: {sender}")
+        return False
+    result = queue_candidate_creation(
+        db, email=sender, first_name=first, last_name=last, tenant_id=sole_tenant_id(db),
+        source=MAILBOX_CANDIDATE_SOURCE, created_by_user_id=None)
+    logger.info(f"[MailboxIntake] unknown sender queued as a candidate: {result.get('message_id')}")
+    return True
 
 
 def _already_received(db: Session, message: Dict) -> bool:
@@ -290,7 +336,7 @@ def poll_thunder_mailbox(db: Session, mailbox: Optional[GraphMailbox] = None,
         logger.error(f"[ThunderPoll] Could not read {mailbox_address}: {exc}")
         return {"read": 0, "matched": 0, "error": str(exc)}
 
-    matched, clients_logged, newest, queued, forwards, staff_rows = 0, 0, cursor.last_received_at, [], [], []
+    matched, clients_logged, new_candidates, newest, queued, forwards, staff_rows = 0, 0, 0, cursor.last_received_at, [], [], []
     for message in messages:
         received = _parse_time(message["receivedDateTime"])
         newest = max(newest, received)
@@ -322,6 +368,9 @@ def poll_thunder_mailbox(db: Session, mailbox: Optional[GraphMailbox] = None,
                 intake_id = store_forward(db, message, staff, mailbox_address, received)
                 if intake_id:
                     forwards.append((intake_id, staff.tenant_id))
+            elif staff is None:
+                if _new_candidate_from_sender(db, message, headers, sender):
+                    new_candidates += 1
             continue
         row = _reply_row(state, message, headers, sender, received, mailbox_address)
         staff = staff_sender(db, sender)
@@ -353,7 +402,7 @@ def poll_thunder_mailbox(db: Session, mailbox: Optional[GraphMailbox] = None,
     for row_id, staff in staff_rows:
         handle_staff_email(db, db.query(ThunderEmailMessage).filter_by(id=row_id).one(), staff)
     logger.info(f"[ThunderPoll] {mailbox_address}: read {len(messages)}, matched {matched}, "
-                f"client emails {clients_logged}, forwarded {len(forwards)}")
+                f"client emails {clients_logged}, new candidates {new_candidates}, forwarded {len(forwards)}")
     return {"read": len(messages), "matched": matched, "client_emails": clients_logged, "forwarded": len(forwards)}
 
 
