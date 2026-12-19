@@ -17,6 +17,7 @@ import {
   updateEmployeeBillable,
   updateEmployeeDetails,
   updateEmployeeManager,
+  getEmployeeOrgHistory,
   updateMyDetails,
   updateEmployeeOrganization,
 } from "../services/api/employees";
@@ -172,14 +173,28 @@ function OrganizationSection({ profile, orgOptions, managers, onChanged }) {
   const [companyId, setCompanyId] = useState("");
   const [buId, setBuId] = useState("");
   const [managerId, setManagerId] = useState("");
+  const [managerChange, setManagerChange] = useState("permanent");
+  const [loanUntil, setLoanUntil] = useState("");
+  const [history, setHistory] = useState([]);
+  const [orgRoles, setOrgRoles] = useState([]);
+  const [orgRoleId, setOrgRoleId] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const manager = profile.job.reporting_manager;
+
+  useEffect(() => {
+    getEmployeeOrgHistory(profile.id).then((r) => setHistory(r.items || [])).catch(() => setHistory([]));
+  }, [profile.id, profile.job.reporting_manager?.user_id]);
+  useEffect(() => {
+    if (editing) apiRequest("/org/roles").then((r) => setOrgRoles(r.data || r || [])).catch(() => setOrgRoles([]));
+  }, [editing]);
 
   const start = () => {
     setCompanyId(profile.company_id || "");
     setBuId(profile.bu_id ? String(profile.bu_id) : "");
     setManagerId(manager?.user_id || "");
+    setManagerChange("permanent");
+    setLoanUntil("");
     setError("");
     setEditing(true);
   };
@@ -191,8 +206,20 @@ function OrganizationSection({ profile, orgOptions, managers, onChanged }) {
         await updateEmployeeOrganization(profile.id, { company_id: companyId || null,
           business_unit_id: buId ? Number(buId) : null });
       }
-      if (managerId && managerId !== (manager?.user_id || "")) {
-        await updateEmployeeManager(profile.id, managerId);
+      if (managerId && (managerId !== (manager?.user_id || "") || managerChange === "loan")) {
+        if (managerChange === "loan" && !loanUntil) {
+          setError("A loan needs an end date.");
+          setSaving(false);
+          return;
+        }
+        if (!orgRoleId && !profile.job.has_org_seat) {
+          setError("Pick the org role (job title) so the person can be placed in the org chart.");
+          setSaving(false);
+          return;
+        }
+        await updateEmployeeManager(profile.id, managerId,
+          { change: managerChange, loanUntil: managerChange === "loan" ? loanUntil : null,
+            orgRoleId: orgRoleId ? Number(orgRoleId) : null });
       }
       setEditing(false);
       onChanged();
@@ -220,6 +247,18 @@ function OrganizationSection({ profile, orgOptions, managers, onChanged }) {
               options={[{ value: "", label: manager ? manager.name : "Not set" },
                 ...managers.filter((m) => m.user_id !== manager?.user_id)
                   .map((m) => ({ value: m.user_id, label: `${m.name}${m.title ? ` (${m.title})` : ""}` }))]} />
+            <Select label="Org role (job title)" value={orgRoleId} onChange={setOrgRoleId}
+              options={[{ value: "", label: profile.job.has_org_seat ? "Keep current seat level" : "Pick a role" },
+                ...orgRoles.map((r) => ({ value: String(r.id), label: `${r.name} (level ${r.hierarchy_level})` }))]} />
+            <Select label="Change type" value={managerChange} onChange={setManagerChange}
+              options={[{ value: "permanent", label: "Permanent (moves the org chart seat)" },
+                { value: "loan", label: "Loan (temporary, the seat stays)" }]} />
+            {managerChange === "loan" ? (
+              <label className="text-sm">Loan ends
+                <input type="date" className="mt-1 block w-full rounded border px-2 py-1" value={loanUntil}
+                  onChange={(e) => setLoanUntil(e.target.value)} />
+              </label>
+            ) : null}
           </div>
           {error ? <div className="text-sm text-rose-700">{error}</div> : null}
           <div className="flex gap-2">
@@ -231,7 +270,16 @@ function OrganizationSection({ profile, orgOptions, managers, onChanged }) {
         <div className="grid gap-x-6 gap-y-4 sm:grid-cols-3">
           <Field label="Company">{profile.job.company_name || <span className="text-amber-700">Not set</span>}</Field>
           <Field label="Business unit">{profile.job.business_unit_name}</Field>
-          <Field label="Reporting manager"><ManagerLink manager={manager} /></Field>
+          <Field label="Reporting manager"><ManagerLink manager={manager} />
+            {profile.job.loan_manager ? (
+              <div className="text-xs text-amber-700">On loan to {profile.job.loan_manager.name} until {profile.job.loan_until}</div>
+            ) : null}
+          </Field>
+          <div className="sm:col-span-3 text-xs text-slate-600">
+            {history.length === 0 ? "No org changes recorded." : history.map((h, i) => (
+              <div key={i}>{h.effective_from}: {h.kind.replace("_", " ")}{h.loan_until ? ` until ${h.loan_until}` : ""}{h.note ? ` (${h.note})` : ""}</div>
+            ))}
+          </div>
         </div>
       )}
     </Section>

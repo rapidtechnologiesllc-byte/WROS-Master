@@ -402,3 +402,5 @@ def test_a_held_thunder_email_goes_out_when_the_window_opens_even_if_the_recruit
             patch(f"{THUNDER}.GraphMailbox", return_value=helpdesk):
         assert _send(db, candidate, "1")["status"] == "sent"  # the window is open
     assert len(helpdesk.sent) == 1
+
+pytestmark = pytest.mark.usefixtures("flash_approves")  # #801: these tests cover the send path after Flash approves

@@ -90,6 +90,15 @@ def _owner_role(db: Session, template_id: int):
     return {"id": role.id, "name": role.name, "hierarchy_level": role.hierarchy_level} if role else None
 
 
+def _retired_resource_ids(db: Session, resource_ids: List[int]) -> set:
+    """Ids among resource_ids that are missing or disabled (retired by the contract), so a save drops them (#810)."""
+    wanted = set(resource_ids)
+    live = {
+        r.id for r in db.query(Resource).filter(Resource.id.in_(wanted), Resource.enabled.is_(True)).all()
+    }
+    return wanted - live
+
+
 def _guard_role_set(db: Session, template: RoleTemplate, current_user: Users) -> None:
     """A Manage Role's permission set decides what everyone holding that role may do, so
     changing it takes the same right as managing the roles themselves (org-roles edit)."""
@@ -196,7 +205,8 @@ def get_role_template(
     perm_list = []
     for perm in permissions:
         resource = db.query(Resource).filter(Resource.id == perm.resource_id).first()
-        if resource:
+        # A retired resource (disabled by the contract) is not on the editor screen: do not return its row (#810).
+        if resource and resource.enabled:
             perm_list.append({
                 "resource_id": perm.resource_id,
                 "resource_name": resource.name,
@@ -337,10 +347,15 @@ def update_role_template(
         db.flush()
         logger.info("[PUT] Permissions deleted and flushed")
 
-        # Add new permissions
+        # Add new permissions. A row for a retired (disabled) resource is dropped, not a failed save (#810):
+        # the editor may still send one from an older page; the rest of the template saves.
         if data.permissions:
-            logger.info(f"[PUT] Adding {len(data.permissions)} new permissions")
-            for idx, perm_input in enumerate(data.permissions):
+            retired_ids = _retired_resource_ids(db, [p.resource_id for p in data.permissions])
+            if retired_ids:
+                logger.warning(f"[PUT] Dropped rows for retired resources {sorted(retired_ids)} on template {template_id}")
+            kept = [p for p in data.permissions if p.resource_id not in retired_ids]
+            logger.info(f"[PUT] Adding {len(kept)} new permissions")
+            for idx, perm_input in enumerate(kept):
                 perm = RoleTemplatePermission(
                     role_template_id=template.id,
                     resource_id=perm_input.resource_id,

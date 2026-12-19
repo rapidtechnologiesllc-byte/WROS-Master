@@ -193,3 +193,5 @@ def test_the_second_email_waits_at_least_a_week_after_the_first(db, owner):
     assert state.next_action_at - before <= timedelta(days=10, minutes=1)
     with patch("app.services.thunder_mail.cadence_service.settings.THUNDER_FOLLOWUP_DAYS", "2,14,21"):
         assert cadence.silence_delay_days()["1"] == 7  # never sooner than a week, whatever the setting
+
+pytestmark = pytest.mark.usefixtures("flash_approves")  # #801: these tests cover the send path after Flash approves

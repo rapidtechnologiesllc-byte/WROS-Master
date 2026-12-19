@@ -247,3 +247,5 @@ def test_no_messages_at_all_has_no_metrics(db, world):
     from app.services.engagement_metrics_service import calculate_engagement_health
 
     assert calculate_engagement_health(db, world.candidate.candidateID, "1") == {"outcome": "not_found"}
+
+pytestmark = pytest.mark.usefixtures("flash_approves")  # #801: these tests cover the send path after Flash approves
