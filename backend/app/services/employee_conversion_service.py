@@ -175,14 +175,16 @@ class EmployeeConversionService:
             raise ValueError("A business unit is required: pick one, or set it on the candidate's job.")
         final_company_id = company_id or employer_company_for(db, job, final_bu_id)
 
-        user = EmployeeConversionService.create_employee_account(db=db, employee_name=f"{fn} {ln}".strip(), employee_email=email, business_unit_id=final_bu_id, tenant_id=tid, role_ids=role_ids, phone=ph)
-        # The posting title stays on the employee record; the login's Job Title is an org role
-        posting_title = job_title or (job.jobTitle if job else None)
-        from app.services.org_roles_service import require_role, role_for_title
+        # #821: the Job Title is the internal org role (it sets level and access). The job's posting
+        # title is a client-side label and never sets the level, so a role must be named here.
+        from app.services.org_roles_service import require_role
+        if not org_role:
+            raise ValueError("A Job Title (org role) is required: it sets the level in the org chart. "
+                             "The job's posting title does not.")
+        role = require_role(db, tid, org_role)
 
-        role = require_role(db, tid, org_role) if (org_role or require_seat) else role_for_title(db, tid, posting_title)
-        # no matching role: keep the posting title rather than a blank one (placement task follows)
-        user.job_title = role.name if role else posting_title
+        user = EmployeeConversionService.create_employee_account(db=db, employee_name=f"{fn} {ln}".strip(), employee_email=email, business_unit_id=final_bu_id, tenant_id=tid, role_ids=role_ids, phone=ph)
+        user.job_title = role.name
         if final_company_id:
             user.location_id = final_company_id
         fields.pop("delivery_engine", None)
@@ -202,7 +204,7 @@ class EmployeeConversionService:
         emp = Employee(tenant_id=tid, candidate_id=candidate.candidateID, first_name=fn, last_name=ln, email=email, phone=ph,
                        joining_date=joining_date, employment_type=employment_type, delivery_engine="SPECIALITY",
                        engine_entry_date=joining_date, wros_user_id=user.UserID, bu_id=final_bu_id,
-                       company_id=final_company_id, current_title=posting_title, **fields)
+                       company_id=final_company_id, current_title=role.name, **fields)
         db.add(emp)
         db.flush()
         place_new_hire(db, user, role, parent_node_id, final_bu_id, final_company_id, require_seat)

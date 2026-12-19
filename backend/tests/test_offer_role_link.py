@@ -3,6 +3,7 @@ from. The Job Title must be a real role, the function must be an add-on (never a
 permission set), the position follows the Job Title, and the latest offer's role is what
 onboarding reads."""
 import uuid
+import pytest
 from datetime import date, timedelta
 
 from app.models.org_structure import OrgRole
@@ -101,3 +102,24 @@ def test_updating_the_job_title_moves_the_position_too(client, db, world):
     assert updated.status_code == 200, updated.text
     assert updated.json()["org_role"] == "Senior Engineer"
     assert updated.json()["position"] == "Senior Engineer"
+
+
+def test_conversion_refuses_a_posting_title_as_the_job_title(db, world):
+    """#821: the Job Title is the internal org role. A client posting title never sets the level."""
+    from app.services.employee_conversion_service import EmployeeConversionService
+
+    _hr, candidate = world
+    with pytest.raises(ValueError, match="Job Title"):
+        EmployeeConversionService.convert_candidate_to_employee(
+            db, candidate, joining_date=date.today(), business_unit_id=1, tenant_id=1,
+            job_title="Guidewire BillingCenter Architect")
+
+
+def test_conversion_refuses_a_job_title_that_is_not_an_org_role(db, world):
+    from app.services.employee_conversion_service import EmployeeConversionService
+
+    _hr, candidate = world
+    with pytest.raises(ValueError, match="is not a role"):
+        EmployeeConversionService.convert_candidate_to_employee(
+            db, candidate, joining_date=date.today(), business_unit_id=1, tenant_id=1,
+            org_role="Guidewire BillingCenter Architect")

@@ -22,7 +22,7 @@ from app.models.tenant import Tenant
 from app.models.user import Users
 from app.services import account_activation_service as accounts
 from app.services.message_handlers.send_account_email_handler import SendAccountEmailHandler
-from tests.hiring_fixtures import clear_hiring, full_access_role
+from tests.hiring_fixtures import clear_hiring, full_access_role, org_role
 
 
 def _uid():
@@ -100,6 +100,7 @@ def world(db):
     candidate = Candidate(candidateID=f"CAN-{_uid()}", candidateEmail=f"jo{_uid()}@example.com",
                           candidatePassword="x", candidateFirstName="Jo", candidateLastName="Park", tenant_id=1, total_experience_months=72)
     db.add_all([admin, unit, candidate])
+    org_role(db)  # #821: conversion needs the Job Title as an org role
     db.commit()
     clear_hiring(db, candidate)  # interviews, offer, documents and BGV all passed
     return SimpleNamespace(admin=admin, unit=unit, candidate=candidate)
@@ -113,7 +114,8 @@ def _headers(user):
 def _convert(client, world, email):
     return client.post("/api/v1/employees/convert-candidate", headers=_headers(world.admin), json={
         "candidate_id": world.candidate.candidateID, "employee_email": email,
-        "joining_date": (date.today() - timedelta(days=1)).isoformat(), "business_unit_id": world.unit.id})
+        "joining_date": (date.today() - timedelta(days=1)).isoformat(), "business_unit_id": world.unit.id,
+        "org_role": "Engineer"})
 
 
 def _deliver(db, queued, mailbox):
@@ -217,5 +219,6 @@ def test_conversion_is_refused_before_the_candidate_clears_hiring(db, api, world
     db.commit()
     response = client.post("/api/v1/employees/convert-candidate", headers=_headers(world.admin), json={
         "candidate_id": fresh.candidateID, "employee_email": f"n{_uid()}@blitzenx.com",
-        "joining_date": date.today().isoformat(), "business_unit_id": world.unit.id})
+        "joining_date": date.today().isoformat(), "business_unit_id": world.unit.id,
+        "org_role": "Engineer"})
     assert response.status_code == 409 and response.json()["detail"]["stage"] == "SCREEN"

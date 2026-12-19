@@ -150,6 +150,10 @@ export default function EmployeeConversionScreen() {
       setActionError("Please select a candidate");
       return false;
     }
+    if (!formData.org_role) {
+      setActionError("Pick the Job Title (org role): it sets their level in the org chart");
+      return false;
+    }
     if (!formData.employee_name.trim()) {
       setActionError("Please enter employee name");
       return false;
@@ -368,12 +372,12 @@ export default function EmployeeConversionScreen() {
 
               {/* Job Title = org role: sets their level in the org chart */}
               <Select
-                label="Job Title (org role)"
+                label="Job Title (org role) *"
                 value={formData.org_role}
                 onChange={(value) => setFormData((prev) => ({ ...prev, org_role: value, parent_node_id: "" }))}
                 disabled={submitting}
                 options={[
-                  { value: "", label: "Match from the position title" },
+                  { value: "", label: "Select the Job Title (sets their level)", disabled: true },
                   ...orgRoles.map((r) => ({ value: r.name, label: `${r.name} · L${r.hierarchy_level}` })),
                 ]}
               />

@@ -186,11 +186,10 @@ const PreonboardingModal = ({
     };
   }, [setActionError]);
 
-  // The job's title, when it is a role, is the starting Job Title; HR can change it
+  // #821: picking the requisition never sets the Job Title. The posting title is a client-side
+  // label; the org role (which sets level) is chosen by HR on its own.
   const chooseRequisition = (job) => {
     setSelectedJob(job);
-    const match = orgRoles.find((r) => r.name.toLowerCase() === (job?.title || "").toLowerCase());
-    setOrgRole(match ? match.name : "");
   };
 
   const jobOptions = [

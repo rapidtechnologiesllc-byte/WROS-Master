@@ -27,7 +27,7 @@ from app.models.user import InterviewPanel, Users
 from app.services import hiring_pipeline_service as hp
 from app.services.message_handlers.send_pipeline_email_handler import SendPipelineEmailHandler
 from app.services.submission_service import check_hiring_pipeline_rule
-from tests.hiring_fixtures import full_access_role
+from tests.hiring_fixtures import full_access_role, org_role
 
 
 def _uid():
@@ -126,7 +126,8 @@ def world(db):
         db.flush()
         db.add(InterviewRoundVerdict(panel_id=panel.id, candidate_id=candidate.candidateID, level=level,
                                      verdict="PASS", source="MANUAL"))
-    offer = OfferLetter(candidate_id=candidate.candidateID, position="Data Engineer", salary="1800000",
+    org_role(db)  # #821: the bench employee's Job Title is an org role
+    offer = OfferLetter(candidate_id=candidate.candidateID, position="Engineer", org_role="Engineer", salary="1800000",
                         joining_date=date.today() + timedelta(days=10), offer_expire_date=date.today() + timedelta(days=5),
                         offer_status="Accepted", responded_at=datetime.utcnow(), created_by=hr.UserID)
     db.add(offer)
