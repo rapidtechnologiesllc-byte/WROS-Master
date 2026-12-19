@@ -1,4 +1,5 @@
-"""#801: Flash approves every Thunder email; approval releases the send and queues the in-house intelligence refresh."""
+"""#801: Flash approves every Thunder email; approval releases the send and queues the in-house intelligence refresh.
+#817: approve and reject are queued decisions; each outcome is recorded as SUCCESS or FAILURE on the queue."""
 import uuid
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -10,10 +11,12 @@ from app.api.v1.endpoints import thunder_approvals as endpoints
 from app.core.config import settings
 from app.models.candidate import Candidate
 from app.models.candidate_intelligence import CandidateIntelligenceProfile
+from app.models.channel_queue import ChannelQueueItem
 from app.models.tenant import Tenant
 from app.models.thunder_email import ThunderCadenceState, ThunderEmailMessage, ThunderSendApproval
 from app.services.flash_brain.llm import BrainUnavailable
 from app.services.message_handlers import candidate_intelligence_handler as intel
+from app.services.message_handlers import thunder_approval_decision_handler as decisions
 from app.services.thunder_mail import cadence_service as cadence
 from app.services.thunder_mail import send_approval
 
@@ -33,9 +36,10 @@ def db(test_db_engine):
 
 @pytest.fixture
 def queued(monkeypatch):
-    """Records every queue enqueue (send and intelligence) without a live queue."""
+    """Records every queue enqueue (decision, send, intelligence) without a live queue."""
     sent = []
-    monkeypatch.setattr(cadence, "enqueue_once", lambda task, task_id, data, tenant, **k: sent.append((task, task_id)) or True)
+    monkeypatch.setattr(cadence, "enqueue_once",
+                        lambda task, task_id, data, tenant, **k: sent.append((task, task_id, data)) or True)
     return sent
 
 
@@ -68,6 +72,19 @@ def _held(db, candidate, step="2", next_step="2", stage="ACTIVE"):
     return state, out
 
 
+def _proposal(db, candidate, state, out, step="2"):
+    send_approval.hold_for_approval(db, candidate, state, cadence_seq=1, step=step, out=out,
+                                    subject="Hello", body="<p>Hi</p>", signal="s")
+    db.commit()
+    return db.query(ThunderSendApproval).filter_by(candidate_id=candidate.candidateID).one()
+
+
+def _run_decision(db, queued):
+    """The worker's step: run the queued thunder_approval_decision message (the last one enqueued)."""
+    task, task_id, data = [q for q in queued if q[0] == "thunder_approval_decision"][-1]
+    return decisions.ThunderApprovalDecisionHandler.apply_decision(SimpleNamespace(id=task_id, payload=data), db)
+
+
 def test_unapproved_email_is_held_with_the_text_flash_will_see(db):
     candidate = _candidate(db)
     state, out = _held(db, candidate)
@@ -81,50 +98,98 @@ def test_unapproved_email_is_held_with_the_text_flash_will_see(db):
     assert send_approval.approved_for(db, candidate.candidateID, 1, "2") is None  # nothing approved, nothing sent
 
 
-def test_approve_releases_once_and_queues_intelligence(db, user, queued):
+def test_approve_is_queued_then_releases_once_and_queues_intelligence(db, user, queued):
     candidate = _candidate(db)
     state, out = _held(db, candidate)
-    send_approval.hold_for_approval(db, candidate, state, cadence_seq=1, step="2", out=out,
-                                    subject="Hello", body="<p>Hi</p>", signal="s")
-    db.commit()
-    approval = db.query(ThunderSendApproval).filter_by(candidate_id=candidate.candidateID).one()
+    approval = _proposal(db, candidate, state, out)
 
-    first = endpoints.approve_thunder_send(approval.id, db=db, current_user=user)
-    assert first["status"] == "APPROVED" and first["decided_by_name"] == "Flash Approver"
-    tasks = [task for task, _ in queued]
-    assert tasks == ["thunder_send_email", "candidate_intelligence_refresh"]
+    receipt = endpoints.approve_thunder_send(approval.id, db=db, current_user=user)
+    assert receipt["decision"] == "APPROVE" and receipt["queued"] is True
+    assert receipt["queue_id"] == f"thunder_approval_decision:{approval.id}"
+    assert [task for task, _, _ in queued] == ["thunder_approval_decision"]  # queued, not yet applied
+    db.refresh(approval)
+    assert approval.status == "PENDING"
+
+    result = _run_decision(db, queued)
+    assert result["status"] == "approved"
+    db.refresh(approval)
+    assert approval.status == "APPROVED" and approval.decided_by_name == "Flash Approver"
+    assert [task for task, _, _ in queued] == [
+        "thunder_approval_decision", "thunder_send_email", "candidate_intelligence_refresh"]
 
     with pytest.raises(Exception) as again:
         endpoints.approve_thunder_send(approval.id, db=db, current_user=user)
     assert "not PENDING" in str(again.value.detail)  # a second approval does not send again
 
 
-def test_reject_does_not_send_and_stops_planning_the_step(db, user, queued):
+def test_reject_is_queued_and_does_not_send_or_plan_the_step(db, user, queued):
     candidate = _candidate(db)
     state, out = _held(db, candidate)
-    send_approval.hold_for_approval(db, candidate, state, cadence_seq=1, step="2", out=out,
-                                    subject="Hello", body="<p>Hi</p>", signal="s")
-    db.commit()
-    approval = db.query(ThunderSendApproval).filter_by(candidate_id=candidate.candidateID).one()
+    approval = _proposal(db, candidate, state, out)
 
     endpoints.reject_thunder_send(approval.id, db=db, current_user=user)
+    result = _run_decision(db, queued)
     db.refresh(state)
+    db.refresh(approval)
+    assert result["status"] == "rejected"
     assert approval.status == "REJECTED"
     assert state.next_step is None and state.next_action_at is None
-    assert queued == []  # rejected emails are never queued
+    assert [task for task, _, _ in queued] == ["thunder_approval_decision"]  # rejected emails are never queued to send
 
 
-def test_approve_refused_when_plan_moved_on(db, user, queued):
+def test_approve_is_refused_by_the_queue_as_a_failure_when_plan_moved_on(db, user, queued):
     candidate = _candidate(db)
     state, out = _held(db, candidate, step="2", next_step="3")  # the cadence has moved to step 3
     approval = ThunderSendApproval(candidate_id=candidate.candidateID, cadence_seq=1, step="2", tenant_id=1,
                                    subject="s", body_html="b", status="PENDING")
     db.add(approval)
     db.commit()
-    with pytest.raises(Exception) as moved:
-        endpoints.approve_thunder_send(approval.id, db=db, current_user=user)
-    assert "moved on" in str(moved.value.detail)
-    assert queued == []
+    endpoints.approve_thunder_send(approval.id, db=db, current_user=user)
+    with pytest.raises(ValueError, match="moved on"):  # the worker records this as FAILED with the reason
+        _run_decision(db, queued)
+    assert [task for task, _, _ in queued] == ["thunder_approval_decision"]
+
+
+def test_conflicting_decision_is_refused_while_one_is_queued(db, user, queued):
+    candidate = _candidate(db)
+    state, out = _held(db, candidate)
+    approval = _proposal(db, candidate, state, out)
+    db.add(ChannelQueueItem(id=f"thunder_approval_decision:{approval.id}", message_id=f"thunder_approval_decision:{approval.id}",
+                            tenant_id=1, type="thunder_approval_decision", channel_type="THUNDER", status="PENDING",
+                            payload={"approval_id": approval.id, "decision": "APPROVE"}, retry_count=0, created_at=NOW))
+    db.flush()
+    with pytest.raises(Exception) as clash:
+        endpoints.reject_thunder_send(approval.id, db=db, current_user=user)
+    assert "already queued" in str(clash.value.detail)
+
+
+def test_approval_list_shows_each_decision_as_success_failure_or_stuck(db, user):
+    candidate = _candidate(db)
+    state, out = _held(db, candidate)
+    approval = _proposal(db, candidate, state, out)
+    item = ChannelQueueItem(id=f"thunder_approval_decision:{approval.id}", message_id=f"thunder_approval_decision:{approval.id}",
+                            tenant_id=1, type="thunder_approval_decision", channel_type="THUNDER", status="FAILED",
+                            payload={"approval_id": approval.id, "decision": "APPROVE"}, retry_count=0,
+                            error="The plan has moved on", created_at=datetime.utcnow())
+    db.add(item)
+    db.flush()
+    row = next(r for r in endpoints.list_approvals(status=None, db=db, current_user=user)["approvals"]
+               if r["id"] == approval.id)
+    assert row["decision_outcome"] == "FAILURE"
+    assert row["decision_error"] == "The plan has moved on"
+    assert row["decision_stuck"] is False
+
+    item.status, item.error, item.created_at = "PENDING", None, datetime.utcnow() - timedelta(hours=2)
+    db.flush()
+    row = next(r for r in endpoints.list_approvals(status=None, db=db, current_user=user)["approvals"]
+               if r["id"] == approval.id)
+    assert row["decision_outcome"] == "PENDING" and row["decision_stuck"] is True
+
+    item.status = "COMPLETED"
+    db.flush()
+    row = next(r for r in endpoints.list_approvals(status=None, db=db, current_user=user)["approvals"]
+               if r["id"] == approval.id)
+    assert row["decision_outcome"] == "SUCCESS"
 
 
 def test_approved_text_is_looked_up_only_when_approved(db, user):

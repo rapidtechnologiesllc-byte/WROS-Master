@@ -132,6 +132,12 @@ def _initialize_default_handlers():
         logger.error(f"[Registry] CRITICAL: Failed to register candidate_intelligence_refresh handler: {e}", exc_info=True)
 
     try:
+        from app.services.message_handlers.thunder_approval_decision_handler import ThunderApprovalDecisionHandler
+        MessageHandlerRegistry.register("thunder_approval_decision", ThunderApprovalDecisionHandler.apply_decision)
+    except Exception as e:
+        logger.error(f"[Registry] CRITICAL: Failed to register thunder_approval_decision handler: {e}", exc_info=True)
+
+    try:
         from app.services.message_handlers.send_account_email_handler import SendAccountEmailHandler
         MessageHandlerRegistry.register("send_account_email", SendAccountEmailHandler.process)
         logger.info("[Registry] Registered send_account_email handler")
