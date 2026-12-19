@@ -16,6 +16,10 @@ class OfferLetter(Base):
     reporting_manager_id = Column(String(512), ForeignKey("users.UserID"), nullable=True)
 
     position = Column(String(512), nullable=False)
+    # #821: the Job Title (an active org role: sets the level) and the function add-on the hire
+    # starts with. Carried into onboarding (employee conversion) and the user account.
+    org_role = Column(String(255), nullable=True)
+    role_template_id = Column(Integer, ForeignKey("role_templates.id"), nullable=True)
     salary = Column(String(512), nullable=False)
     joining_date = Column(Date, nullable=False)
     offer_expire_date = Column(Date, nullable=False)

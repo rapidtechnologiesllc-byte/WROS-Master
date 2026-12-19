@@ -2336,6 +2336,12 @@ def _apply_schema_migrations(db: Session):
                          ("steps", "JSON NOT NULL DEFAULT '[]'")):
         _migration_step(db, f"ticket_templates.{column}",
                         f"ALTER TABLE IF EXISTS app_schema.ticket_templates ADD COLUMN IF NOT EXISTS {column} {kind}")
+    # #821: the offer carries the Job Title (org role) and function add-on onboarding starts from
+    _migration_step(db, "offer_letters.org_role",
+                    "ALTER TABLE IF EXISTS app_schema.offer_letters ADD COLUMN IF NOT EXISTS org_role VARCHAR(255) NULL")
+    _migration_step(db, "offer_letters.role_template_id",
+                    "ALTER TABLE IF EXISTS app_schema.offer_letters ADD COLUMN IF NOT EXISTS role_template_id INTEGER NULL "
+                    "REFERENCES app_schema.role_templates(id)")
     # performance reviews keep the occurrence's Teams transcript (CEO 2026-12-01)
     # #756: why an interview has no transcript
     _migration_step(db, "interview_logs.transcript_note",

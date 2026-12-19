@@ -6,6 +6,7 @@ import CandidatePicker from "../components/CandidatePicker";
 import { listBusinessUnits } from "../services/api/rbac";
 import { listRoleTemplates } from "../services/api/role_templates";
 import { getHrMe } from "../services/api/users";
+import { getLatestOfferRoleForCandidate } from "../services/api/offerLetters";
 import { getBusinessUnitId, hasPermission } from "../utils/permissionsRoleTemplate";
 import { useSoftRefresh } from "../utils/softRefresh";
 
@@ -106,6 +107,27 @@ export default function EmployeeConversionScreen() {
         employee_email:
           candidate.candidate_email || candidate.email || prev.employee_email,
       }));
+      // #821: onboarding starts from the offer's Job Title and function; HR can still change them
+      loadOfferRole(candidateId);
+    }
+  };
+
+  const loadOfferRole = async (candidateId) => {
+    // Reading offers needs offer access; without it onboarding simply starts blank
+    if (!hasPermission("offer-letters", "view")) return;
+    try {
+      const offer = await getLatestOfferRoleForCandidate(candidateId);
+      if (!offer?.offer_id) return;
+      setFormData((prev) => ({
+        ...prev,
+        org_role: prev.org_role || offer.org_role || "",
+        role_ids: prev.role_ids.length || !offer.role_template_id
+          ? prev.role_ids
+          : [offer.role_template_id],
+      }));
+    } catch (error) {
+      console.error("Error loading the offer's Job Title:", error);
+      setActionError(`Failed to load the offer's Job Title: ${error.message}`);
     }
   };
 

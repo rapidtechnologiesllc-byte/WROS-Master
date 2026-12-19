@@ -104,3 +104,16 @@ def full_access_role(db, tenant_id=1):
                                           can_view=True, can_create=True, can_edit=True, can_delete=True))
     db.flush()
     return role
+
+
+def org_role(db, name="Engineer", hierarchy_level=5, tenant_id=1, role_template_id=None):
+    """An active Job Title (org role) for the tenant, created when absent (#821: an offer names one)."""
+    from app.models.org_structure import OrgRole
+
+    row = db.query(OrgRole).filter_by(tenant_id=tenant_id, name=name).first()
+    if row is None:
+        row = OrgRole(tenant_id=tenant_id, name=name, hierarchy_level=hierarchy_level, active=True,
+                      role_template_id=role_template_id)
+        db.add(row)
+        db.flush()
+    return row

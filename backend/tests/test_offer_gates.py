@@ -17,7 +17,7 @@ from app.models.offer_letter import OfferLetter
 from app.models.tenant import Tenant
 from app.models.user import InterviewPanel, Users
 from app.services import hiring_pipeline_service as hp
-from tests.hiring_fixtures import full_access_role
+from tests.hiring_fixtures import full_access_role, org_role
 
 
 def _uid():
@@ -63,6 +63,7 @@ def world(db):
                           total_experience_months=84)
     db.add_all([hr, candidate])
     db.flush()
+    org_role(db)  # #821: an offer names its Job Title
     db.add(CandidateStatus(candidateID=candidate.candidateID, status="Active", piplineStatus="Interview",
                            thunder_assigned_at=datetime.utcnow()))
     db.commit()
@@ -88,7 +89,7 @@ def _pass(db, candidate, *levels):
 
 def _create(client, hr, candidate):
     return client.post("/api/v1/offer-letter/create", headers=_headers(hr.UserID, role_template_id=hr.role_template_id),
-                       json={"candidate_id": candidate.candidateID, "position": "Engineer", "salary": "1800000",
+                       json={"candidate_id": candidate.candidateID, "position": "Engineer", "org_role": "Engineer", "salary": "1800000",
                              "hiring_manager_id": hr.UserID,  # an offer always has someone to approve it
                              "joining_date": (date.today() + timedelta(days=20)).isoformat(),
                              "offer_expire_date": (date.today() + timedelta(days=7)).isoformat()})
