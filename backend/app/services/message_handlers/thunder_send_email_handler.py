@@ -25,6 +25,7 @@ from app.models.thunder_email import ThunderCadenceState, ThunderEmailMessage, T
 from app.models.user import Jobs
 from app.services.candidate_contact_policy import is_contactable, rejection_cooldown_until
 from app.services.thunder_mail import held_notes
+from app.services.thunder_mail import send_approval
 from app.services.delivery_errors import DeliveryDeferred
 from app.services.mail_sender import connected_mailbox, mailbox_for_address
 from app.services.message_handlers.base_message_handler import time_bound
@@ -162,6 +163,8 @@ class ThunderSendEmailHandler:
             candidate_id=candidate_id, cadence_seq=seq, step=step, direction="OUT").first()
         if out is not None and out.status == "SENT":
             return _done("already_sent", candidate_id, step, thunder_message_id=out.id)
+        # #801: cadence emails need Flash's approval; the approved text is sent verbatim, never recomposed
+        approved = None if role_outreach is not None else send_approval.approved_for(db, candidate_id, seq, step)
 
         if step == "1" and role_outreach is None:
             # know who we write to: no resume and thin details -> LinkedIn, else the recruiter is asked (#631)
@@ -173,7 +176,7 @@ class ThunderSendEmailHandler:
         if step == "1":
             extra["hook"] = cadence.personal_hook(db, candidate)
         brief = None
-        if first_contact:
+        if first_contact and approved is None:
             brief = first_contact_mod.build(db, candidate, job, now)
             first_contact_mod.record(db, candidate, brief)
             extra["job_intro"] = first_contact_mod.job_intro(job)
@@ -215,6 +218,21 @@ class ThunderSendEmailHandler:
                     db.commit()
                 subject, body = role_outreach.subject, role_outreach.body_html
                 out.subject, out.body_text = subject, cadence.plain_text(body)
+            elif approved is not None:
+                if out is None:
+                    out = ThunderEmailMessage(
+                        id=str(uuid.uuid4()), tenant_id=candidate.tenant_id, candidate_id=candidate_id,
+                        direction="OUT", status="QUEUED", cadence_seq=seq, step=step, variant_id=None,
+                        mailbox=settings.THUNDER_MAILBOX,
+                    )
+                    db.add(out)
+                # the variant the proposal was written from stays on the OUT row (set when it was held)
+                variant = db.query(ThunderOutreachVariant).filter_by(id=out.variant_id).first() \
+                    if out.variant_id else None
+                out.status, out.composed_by = "QUEUED", "flash_approved"
+                subject, body = approved.subject, approved.body_html
+                out.subject, out.body_text = subject, cadence.plain_text(body)
+                db.commit()
             elif out is None:
                 family = cadence.step_family(step)
                 if is_details and not cadence.has_written(db, candidate_id):
@@ -227,7 +245,7 @@ class ThunderSendEmailHandler:
                 )
                 db.add(out)
                 db.commit()
-            if role_outreach is None:
+            if role_outreach is None and approved is None:
                 variant = db.query(ThunderOutreachVariant).filter_by(id=out.variant_id).one()
                 subject, body = cadence.render(variant, candidate, job, extra)
                 out.composed_by = "template"
@@ -257,6 +275,14 @@ class ThunderSendEmailHandler:
             db.rollback()
             raise RuntimeError(f"Could not prepare {step} for {candidate_id}: {exc}") from exc
 
+        if role_outreach is None and approved is None:
+            # #801: nothing leaves without Flash's approval. The proposal keeps this exact text for Flash.
+            signal = send_approval.signal_for(db, candidate, step, job,
+                                              missing_count=len(missing or []) if (is_ack or is_details) else 0)
+            proposal = send_approval.hold_for_approval(db, candidate, state, cadence_seq=seq, step=step, out=out,
+                                                       subject=subject, body=body, signal=signal)
+            db.commit()
+            return proposal
         return ThunderSendEmailHandler._deliver(db, out, state, candidate, step, subject, body, now, mailbox,
                                                 variant, is_details, missing if is_details else None, role_outreach)
 

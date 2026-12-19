@@ -126,6 +126,12 @@ def _initialize_default_handlers():
         logger.error(f"[Registry] CRITICAL: Failed to register Thunder email handlers: {e}", exc_info=True)
 
     try:
+        from app.services.message_handlers.candidate_intelligence_handler import CandidateIntelligenceHandler
+        MessageHandlerRegistry.register("candidate_intelligence_refresh", CandidateIntelligenceHandler.refresh_profile)
+    except Exception as e:
+        logger.error(f"[Registry] CRITICAL: Failed to register candidate_intelligence_refresh handler: {e}", exc_info=True)
+
+    try:
         from app.services.message_handlers.send_account_email_handler import SendAccountEmailHandler
         MessageHandlerRegistry.register("send_account_email", SendAccountEmailHandler.process)
         logger.info("[Registry] Registered send_account_email handler")
