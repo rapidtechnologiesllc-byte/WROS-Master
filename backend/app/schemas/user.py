@@ -138,6 +138,7 @@ class UserDirectoryEntry(BaseModel):
     business_unit_id: Optional[int] = None
     business_unit_name: Optional[str] = None
     active: bool = True
+    recruits: bool = False  # #727: only flagged people are offered as a candidate's recruiter
 
 
 class UserDirectoryResponse(BaseModel):

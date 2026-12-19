@@ -152,6 +152,9 @@ def test_the_screen_passes_itself_when_the_rules_are_met_and_asks_otherwise(db, 
 def test_a_call_really_gets_booked_with_the_recruiter(db, w, monkeypatch, employee):
     from app.models.user import Interview, PanelMember
     from app.services import interview_slot_service
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "THUNDER_AUTO_BOOK_CALLS", True)  # the switch is off by default (CEO 2026-12-17)
 
     candidate, _, _ = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
     start = datetime.utcnow() + timedelta(days=3)
@@ -197,3 +200,14 @@ def test_book_call_refuses_an_external_candidate(db, w, monkeypatch):
     start = datetime.utcnow() + timedelta(days=3)
     monkeypatch.setattr(interview_slot_service, "next_free_slot", lambda *a, **k: (start, start + timedelta(minutes=30)))
     assert autonomy.book_call(db, candidate, w.org_user) is None
+
+
+def test_automatic_call_booking_is_off_by_default(db, w, monkeypatch, employee):
+    """CEO 2026-12-17: HRMS must not book a call on its own. Off unless THUNDER_AUTO_BOOK_CALLS is set."""
+    from app.core.config import settings
+    from app.models.user import Interview
+
+    assert settings.THUNDER_AUTO_BOOK_CALLS is False
+    candidate, _task, _draft = _setup(db, w, assigned_recruiter_id=w.org_user.UserID)
+    assert autonomy.book_call(db, candidate, w.org_user) is None
+    assert db.query(Interview).filter_by(candidate_id=candidate.candidateID).count() == 0

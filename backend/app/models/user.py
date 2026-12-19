@@ -99,6 +99,8 @@ class Users(Base):
     thunder_enabled = Column(Boolean, nullable=False, default=True, server_default="1")
     # User Lifecycle Management — termination tracking
     terminated_at = Column(DateTime(timezone=False), nullable=True, index=True)
+    # #727 (CEO 2026-12-11): only people flagged as recruiters appear in the Recruiters table and the recruiter picker
+    recruits = Column(Boolean, nullable=False, default=False, server_default="false")
     terminated_by_user_id = Column(String(512), ForeignKey("users.UserID"), nullable=True, index=True)
 
     business_unit = relationship("BusinessUnit", foreign_keys=[business_unit_id], lazy="select")

@@ -21,6 +21,7 @@ from app.core.dependencies import get_current_internal_user, require_resource_pe
 from app.models.reported_issue import ReportedIssue
 from app.models.user import Users
 from app.schemas.defect import DefectReportRequest, DefectReportResponse
+from app.services import github_issue_mirror
 from app.services import reported_issue_service as issues
 from app.services import reported_issue_triage_service as triage
 from app.services.action_emails import reported_issues as issue_emails
@@ -141,6 +142,12 @@ def report_defect(report: DefectReportRequest, db: Session = Depends(get_db),
     db.commit()
     _run_triage(db, issue)
     issue_emails.notify_reported(db, issue)
+    try:
+        github_issue_mirror.mirror_reported_issue(issue.ticket, report.affected_screen, report.description,
+                                                  report.severity, report.blocking_production,
+                                                  issue_type=issue.issue_type, summary=report.summary)
+    except RuntimeError:
+        pass  # already logged by the mirror; the HRMS report is stored and stays in the log
     return DefectReportResponse(defect_id=issue.ticket, issue_id=issue.id, triage_verdict=issue.triage_verdict,
                                 triage_label=triage.VERDICT_LABELS.get(issue.triage_verdict or ""),
                                 root_cause=issue.root_cause,

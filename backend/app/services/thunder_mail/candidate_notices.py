@@ -35,6 +35,7 @@ INTERVIEW_NO_SHOW = "CANDIDATE_INTERVIEW_NO_SHOW"
 INTERVIEW_NO_SHOW_FOLLOWUP = "CANDIDATE_NO_SHOW_FOLLOWUP"
 REJECTED = "CANDIDATE_STATUS_REJECTED"
 LOCATION_QUESTION = "CANDIDATE_LOCATION_QUESTION"  # #734: where they are, before any time is quoted to them
+DETAILS_MISSING = "CANDIDATE_DETAILS_MISSING"  # #738: Flash asks for the details still missing before an interview
 ID_DOCUMENTS = "CANDIDATE_ID_DOCUMENTS"  # #709: the identity check before L1 needs the Aadhaar and PAN
 
 _SIGN = "\n\nBest regards,\nThe {{company_name}} Recruiting Team"
@@ -66,6 +67,12 @@ TEMPLATES: Dict[str, Dict[str, str]] = {
         "subject": "Quick question: where are you based?",
         "body": "Hi {{candidate_first_name}},\n\nSo that we send you interview times in your own time zone, could "
                 "you reply with the city and country you are based in?\n\nThank you." + _SIGN},
+    DETAILS_MISSING: {
+        "name": "Candidate: a few details still needed",
+        "subject": "A few details we still need from you",
+        "body": "Hi {{candidate_first_name}},\n\nThank you for your interest. Before we can take your application "
+                "further, we still need a few details from you. Please reply to this email with the items below and "
+                "your recruiter will pick things up from there.\n\n{{missing_items}}" + _SIGN},
     ID_DOCUMENTS: {
         "name": "Candidate: Aadhaar and PAN needed before the technical interview",
         "subject": "One step before your technical interview",
@@ -187,6 +194,11 @@ def queue_interview_no_show(db: Session, candidate_id: str, interview_id: int, s
     return queue_notice(db, candidate, INTERVIEW_NO_SHOW, interview_ref(interview_id, start, round_name))
 
 
+def queue_details_missing(db: Session, candidate: Candidate, job_id) -> Optional[str]:
+    """#738: Flash's reminder that the candidate's details are still missing. Once per candidate and job."""
+    return queue_notice(db, candidate, DETAILS_MISSING, f"job-{job_id}-details")
+
+
 def queue_interview_no_show_followup(db: Session, candidate: Candidate, interview_id: int, start: datetime,
                                      round_name: Optional[str], number: int) -> Optional[str]:
     return queue_notice(db, candidate, INTERVIEW_NO_SHOW_FOLLOWUP, f"{interview_ref(interview_id, start, round_name)}#{number}")
@@ -267,6 +279,13 @@ def _variables(db: Session, candidate: Candidate, row, company: str) -> Dict[str
 
         if known(candidate):
             raise NotSent("their location is known since")
+    elif row.kind == DETAILS_MISSING:
+        from app.services.ai_conversation_service import get_missing_fields
+
+        missing = [m for m in get_missing_fields(candidate, db) if m.get("source") == "candidate"]
+        if not missing:
+            raise NotSent("their details are complete since")
+        variables["missing_items"] = "\n".join(f"- {m['label']}" for m in missing)
     elif row.kind == ID_DOCUMENTS:
         from app.models.candidate_identity_check import CandidateIdentityCheck
         from app.services.candidate_portal_service import generate_portal_link_url
@@ -316,3 +335,27 @@ def render(db: Session, candidate: Candidate, row, company: str, now: Optional[d
     rendered = render_template(db, row.kind, "EMAIL", str(candidate.tenant_id), variables)
     body = "<br>".join(html_lib.escape(line) for line in rendered["rendered_body"].split("\n"))
     return rendered["rendered_subject"], body
+
+
+def last_contact_at(db: Session, candidate_id: str) -> Optional[datetime]:
+    """When this candidate was last emailed by us, from any source: a pipeline email or a Thunder email. The
+    minimum gap counts all of them together, so a notice never lands on top of a cadence email."""
+    from sqlalchemy import func
+
+    from app.models.pipeline_email import PipelineEmail
+    from app.models.thunder_email import ThunderEmailMessage
+
+    pipeline = db.query(func.max(PipelineEmail.sent_at)).filter(PipelineEmail.candidate_id == candidate_id).scalar()
+    thunder = db.query(func.max(ThunderEmailMessage.sent_at)).filter(
+        ThunderEmailMessage.candidate_id == candidate_id, ThunderEmailMessage.direction == "OUT",
+        ThunderEmailMessage.status == "SENT").scalar()
+    times = [t for t in (pipeline, thunder) if t is not None]
+    return max(times) if times else None
+
+
+def notice_gap_until(last: Optional[datetime], now: datetime, gap_hours: int) -> Optional[datetime]:
+    """When a notice may go out: None when the candidate has no recent contact, else the end of the gap."""
+    if last is None:
+        return None
+    until = last + timedelta(hours=gap_hours)
+    return until if now < until else None

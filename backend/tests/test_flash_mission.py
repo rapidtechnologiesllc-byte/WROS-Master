@@ -31,6 +31,13 @@ from tests.flash_fakes import FakeLarge
 from tests.flash_world import make_world, queued, role_without, uid, user  # noqa: F401 -- fixture
 from tests.l1_ready import ready_for_l1
 
+
+@pytest.fixture(autouse=True)
+def _automatic_booking_on(monkeypatch):
+    """These tests cover the automatic path, which is off by default (CEO 2026-12-17): switch it on for them."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "THUNDER_AUTO_BOOK_CALLS", True)
+
 OFFLINE = Brains(small_offline_reason="FLASH_SMALL_LLM_BASE_URL is not set",
                  large_offline_reason="ANTHROPIC_API_KEY is not set")
 SCAN = "app.services.ready_for_opportunity_service.scan_new_job_for_matches"

@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.models.candidate import Candidate
+from tests import factories
 from app.models.client_update import RoleOutreach, UpcomingRole
 from app.models.opportunity import Opportunity
 from app.models.task import Task
@@ -268,3 +269,19 @@ def test_a_role_email_held_past_the_roles_close_is_dropped(db, w):
     assert result["status"] == "skipped_role_closed" and not mailbox.drafts
     db.refresh(outreach)
     assert outreach.status == "SKIPPED"
+
+
+def test_a_candidate_already_in_the_process_for_another_role_gets_no_new_role_email(db, w):
+    """The candidate is active on another role (a screen, an interview): the new-role email is not sent."""
+    from app.models.hiring_pipeline import HiringPipeline
+
+    job, _ = _role(db, w)
+    other_job = factories.job(db, jobStatus="active")
+    busy = _candidate(db)
+    db.add(HiringPipeline(tenant_id=1, candidate_id=busy.candidateID, job_id=other_job.jobID, stage="L1"))
+    db.commit()
+    with patch(ENQUEUE) as enqueue:
+        queued = queue_role_outreach(db, job, [{"candidate_id": busy.candidateID}], brain=FakeBrain())
+    assert queued == 0 and enqueue.call_count == 0
+    note = db.query(RoleOutreach).filter_by(job_id=job.jobID, candidate_id=busy.candidateID).one().note
+    assert "already active" in note
