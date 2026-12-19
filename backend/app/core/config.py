@@ -308,6 +308,8 @@ class Settings:
     # Free tier is 100/day; keep headroom for manual checks
     GOOGLE_CSE_DAILY_BUDGET: int = int(os.getenv("GOOGLE_CSE_DAILY_BUDGET", "90"))
     GITHUB_TOKEN: Optional[str] = get_secret("github-token", default=os.getenv("GITHUB_TOKEN"))
+    # Repository that receives one GitHub issue per in-app report (needs issues:write on the token)
+    GITHUB_ISSUES_REPO: str = os.getenv("GITHUB_ISSUES_REPO", "rapidtechnologiesllc-byte/WROS-Master")
     OUTREACH_SENDER_NAME: str = os.getenv("OUTREACH_SENDER_NAME", "the BlitzenX talent team")
 
     # Thunder email: one HRMS mailbox sends and is read for replies
