@@ -189,6 +189,9 @@ class Employee(Base):
     htd_end_date = Column(Date, nullable=True)
     htd_phase = Column(Enum(*HTD_PHASES, name="htd_phase", native_enum=False, create_constraint=True), nullable=True)
     reporting_manager_user_id = Column(String(512), ForeignKey("users.UserID"), nullable=True)
+    # A loan: someone else directs this employee until loan_until (the permanent line above is unchanged)
+    loan_manager_user_id = Column(String(512), ForeignKey("users.UserID"), nullable=True)
+    loan_until = Column(Date, nullable=True)
 
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

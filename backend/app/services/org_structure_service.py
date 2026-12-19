@@ -409,6 +409,14 @@ def manager_user_for(db: Session, employee):
     seated people (_sync_employee_reporting). None when neither names an active login."""
     from app.models.user import Users
 
+    # A running loan directs this person for approvals and reviews; the permanent seat is unchanged (#org loans)
+    from datetime import date as _date
+    if employee.loan_manager_user_id and employee.loan_until and employee.loan_until >= _date.today():
+        loan_holder = db.query(Users).filter(Users.UserID == employee.loan_manager_user_id,
+                                             Users.terminated_at.is_(None)).first()
+        if loan_holder is not None:
+            return loan_holder
+
     login = db.query(Users).filter(Users.UserID == employee.wros_user_id).first() if employee.wros_user_id else None
     seat_id = (login.org_node_id if login is not None else None) or employee.org_node_id
     if seat_id:
