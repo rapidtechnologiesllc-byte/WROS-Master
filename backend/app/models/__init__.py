@@ -92,6 +92,7 @@ from app.models.business_unit_context import BusinessUnitContext
 from app.models.role_template import Module as RoleTemplateModule, Resource, RoleTemplate, RoleTemplatePermission
 from app.models.module import Module, ModulePermission
 from app.models.org_structure import Department, OrgNode, OrgPosition, ApprovalChain, PartnerBUAssignment
+from app.models.employee_org_change import EmployeeOrgChange  # noqa: F401 (reporting-line history)
 from app.models.employee import (
     Employee,
     EmployeeEmploymentHistory,

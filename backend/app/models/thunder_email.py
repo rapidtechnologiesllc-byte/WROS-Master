@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func,
 )
@@ -106,3 +108,27 @@ class ThunderMonthlyHighlight(Base):
     body_html = Column(Text, nullable=False)
     approved_by = Column(String(255), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
+
+
+class ThunderSendApproval(Base):
+    """#801: Flash's approval record for one Thunder email. No Thunder email leaves without a row here
+    in status APPROVED. A proposal holds the exact subject and body Flash saw, and the candidate
+    signal the email is based on."""
+    __tablename__ = "thunder_send_approvals"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "cadence_seq", "step", name="uq_thunder_send_approval"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tenant_id = Column(Integer, nullable=True, index=True)
+    candidate_id = Column(String(512), ForeignKey("candidates.candidateID"), nullable=False, index=True)
+    cadence_seq = Column(Integer, nullable=False, default=1)
+    step = Column(String(16), nullable=False)
+    subject = Column(String(998), nullable=True)
+    body_html = Column(Text, nullable=True)
+    signal = Column(String(500), nullable=True)  # what the email is based on, shown to the approver
+    status = Column(String(16), nullable=False, default="PENDING")  # PENDING / APPROVED / REJECTED
+    proposed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    decided_at = Column(DateTime, nullable=True)
+    decided_by_user_id = Column(String(512), nullable=True)
+    decided_by_name = Column(String(255), nullable=True)

@@ -34,7 +34,7 @@ so "bench-pool"/"bench-aging-alerts" never get swallowed as an id):
 import json
 from datetime import date, datetime
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -664,6 +664,11 @@ def get_employee_photo(
 
 class ManagerUpdate(BaseModel):
     manager_user_id: str
+    # "permanent" moves the seat in the org chart; "loan" only puts a temporary manager over the employee until loan_until
+    change: Literal["permanent", "loan"] = "permanent"
+    loan_until: Optional[date] = None
+    # The org role (job title) HR picks; its level places the person when they have no seat yet
+    org_role_id: Optional[int] = None
 
 
 @router.put("/{employee_id}/manager", dependencies=[Depends(require_resource_permission("employees", "edit"))])
@@ -688,10 +693,48 @@ def update_employee_manager(
         raise HTTPException(status_code=404, detail="Manager not found")
     if manager.UserID == employee.wros_user_id:
         raise HTTPException(status_code=400, detail="An employee cannot report to themselves")
+    from app.models.employee_org_change import EmployeeOrgChange
+
+    today = date.today()
+
+    def record(kind, from_id, to_id, until=None, note=None):
+        db.add(EmployeeOrgChange(tenant_id=employee.tenant_id, employee_id=employee.id, kind=kind,
+                                  from_manager_user_id=from_id, to_manager_user_id=to_id, loan_until=until,
+                                  effective_from=today, changed_by=current_user.UserID, note=note))
+
+    if body.change == "loan":
+        if body.loan_until is None or body.loan_until < today:
+            raise HTTPException(status_code=400, detail="A loan needs an end date in the future")
+        if employee.loan_manager_user_id:
+            record("loan_ended", employee.loan_manager_user_id, None, employee.loan_until,
+                   note="replaced by a new loan")
+        record("manager_loan", employee.loan_manager_user_id or (previous.UserID if previous else None),
+               manager.UserID, body.loan_until)
+        employee.loan_manager_user_id = manager.UserID
+        employee.loan_until = body.loan_until
+        db.commit()
+        db.refresh(employee)
+        logger.info(f"[Employees] {employee.id} on loan to {manager.UserID} until {body.loan_until} (set by {current_user.UserID})")
+        return _to_item(db, employee, viewer=current_user)
+    # permanent: the loan (if any) ends and the seat moves
+    if employee.loan_manager_user_id:
+        record("loan_ended", employee.loan_manager_user_id, None, employee.loan_until, note="ended by a permanent change")
+    record("manager_permanent", previous.UserID if previous else None, manager.UserID)
+    employee.loan_manager_user_id = None
+    employee.loan_until = None
     if employee.wros_user_id:
         login = db.query(Users).filter(Users.UserID == employee.wros_user_id).first()
+        role_level = None
+        if body.org_role_id is not None:
+            from app.models.org_structure import OrgRole
+
+            role = db.query(OrgRole).filter(OrgRole.id == body.org_role_id, OrgRole.tenant_id == current_user.tenant_id,
+                                            OrgRole.active.is_(True)).first()
+            if role is None:
+                raise HTTPException(status_code=400, detail="Pick an active org role for this job title")
+            role_level = role.hierarchy_level
         try:
-            place_under_manager(db, login, manager)
+            place_under_manager(db, login, manager, role_level=role_level)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
     else:
@@ -705,6 +748,22 @@ def update_employee_manager(
 
     notify_manager_changed(db, employee, actor=current_user, previous_manager=previous.UserID if previous else None)
     return _to_item(db, employee, viewer=current_user)
+
+
+@router.get("/{employee_id}/org-history", dependencies=[Depends(require_resource_permission("employees", "view"))])
+def org_history(employee_id: str, db: Session = Depends(get_db), current_user: Users = Depends(get_current_internal_user)):
+    """Every org change for this employee, oldest first: permanent moves, loans and their ends."""
+    from app.models.employee_org_change import EmployeeOrgChange
+
+    employee = _get_employee_or_404(db, employee_id, current_user)
+    rows = (db.query(EmployeeOrgChange).filter(EmployeeOrgChange.employee_id == employee.id)
+            .order_by(EmployeeOrgChange.changed_at, EmployeeOrgChange.id).all())
+    return {"items": [{"kind": r.kind, "from_manager_user_id": r.from_manager_user_id,
+                       "to_manager_user_id": r.to_manager_user_id,
+                       "loan_until": r.loan_until.isoformat() if r.loan_until else None,
+                       "effective_from": r.effective_from.isoformat(), "changed_by": r.changed_by,
+                       "changed_at": r.changed_at.isoformat() if r.changed_at else None, "note": r.note}
+                      for r in rows]}
 
 
 class EmployeeDetailsUpdate(BaseModel):
