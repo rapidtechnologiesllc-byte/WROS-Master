@@ -64,17 +64,20 @@ class BusinessUnitCompany(Base):
 
 
 class BusinessUnitLocationHead(Base):
-    """Who runs a business unit in one company (CEO 2026-10-12): AXION has one partner
-    but a head per company -- e.g. AXION/BX-US and AXION/BX-IN have different heads.
-    One person may head the same BU in several companies, several BUs, and may also be
-    a partner. A head sees and approves for their BU in that company only."""
+    """Who runs a business unit in one location (a company or a delivery center) (CEO 2026-10-12, #804).
+    A location can hold several heads for one BU when the work splits by technology (AXION: a Guidewire
+    head and an SAP head in one delivery center). technology "" is the location's head for the whole BU.
+    One person may head the same BU in several locations, several BUs, and may also be a partner.
+    A head sees and approves for their BU in that location only."""
     __tablename__ = "business_unit_location_heads"
-    __table_args__ = (UniqueConstraint("business_unit_id", "company_id", name="uq_bu_location_head"),)
+    __table_args__ = (UniqueConstraint("business_unit_id", "company_id", "technology",
+                                       name="uq_bu_location_head"),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)
     business_unit_id = Column(Integer, ForeignKey("business_units.id", ondelete="CASCADE"), nullable=False, index=True)
     company_id = Column(String(512), ForeignKey("locations.id", ondelete="CASCADE"), nullable=False, index=True)
+    technology = Column(String(100), nullable=False, default="", server_default="")
     head_user_id = Column(String(512), ForeignKey("users.UserID", ondelete="CASCADE"), nullable=False, index=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)

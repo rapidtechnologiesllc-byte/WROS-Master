@@ -191,7 +191,7 @@ def add_client_contact(
 
 EDITABLE_CLIENT_FIELDS = {
     "company_name", "company_short_name", "industry", "country", "client_type", "line_type",
-    "website", "tier", "billing_address", "billing_currency", "payment_terms_days",
+    "website", "tier", "technology", "billing_address", "billing_currency", "payment_terms_days",
     "requires_client_timesheet_approval",
     "tax_id_client", "contract_start_date", "contract_end_date",
     "contract_url", "nda_signed", "nda_url", "notes",

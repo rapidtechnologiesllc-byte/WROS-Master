@@ -83,6 +83,7 @@ const PartnerHomeScreen = lazyScreen(() => import("../screens/PartnerHomeScreen"
 const CEOUnifiedDashboard = lazyScreen(() => import("../screens/CEOUnifiedDashboard"));
 const CFOAgentScreen = lazyScreen(() => import("../screens/CFOAgentScreen"));
 const EmployeeConversionScreen = lazyScreen(() => import("../screens/EmployeeConversionScreen"));
+const ApprovalsScreen = lazyScreen(() => import("../screens/ApprovalsScreen"));
 const TicketTemplatesAdminScreen = lazyScreen(() => import("../screens/TicketTemplatesAdminScreen"));
 const ForcePasswordReset = lazyScreen(() => import("../pages/ForcePasswordReset"));
 const BIExplorerScreen = lazyScreen(() => import("../screens/BIExplorerScreen"));
@@ -554,6 +555,7 @@ function AuthenticatedApp() {
           <Route path="employees/:employeeId" element={<EmployeeProfileScreen />} />
           <Route path="my-performance" element={<MyPerformanceScreen />} />
           <Route path="employee-conversion" element={<EmployeeConversionScreen />} />
+          <Route path="approvals" element={<ApprovalsScreen />} />
           <Route path="pipeline" element={<PipelineAndSubmissionsScreen />} />
           <Route path="hiring-pipeline" element={<Navigate to="/pipeline?view=pipeline" replace />} />
           <Route path="linkedin-pipeline" element={<Navigate to="/candidates?view=linkedin" replace />} />

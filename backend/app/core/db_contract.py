@@ -1035,6 +1035,7 @@ def _initialize_leadership_roles():
         _initialize_role_authority(db)
         _initialize_delete_authority(db)
         _initialize_bu_location_heads(db)
+        _initialize_bu_head_technology(db)
         _initialize_org_positions(db)
         _initialize_org_roles(db)
         _initialize_contractor_role(db)
@@ -1892,6 +1893,23 @@ def _initialize_bu_location_heads(db):
     moved = carry_over_single_heads(db)
     if moved:
         logger.info(f"[Contract] Carried {moved} BU head(s) over to per-company heads")
+
+
+def _initialize_bu_head_technology(db):
+    """#804: a BU head can be set per technology (technology "" = the whole BU at a location), and a client
+    carries its technology. Adds the columns to tables that already exist and widens the head's unique key
+    to include technology. Idempotent."""
+    db.execute(text("ALTER TABLE app_schema.business_unit_location_heads "
+                    "ADD COLUMN IF NOT EXISTS technology VARCHAR(100) NOT NULL DEFAULT ''"))
+    db.execute(text("ALTER TABLE app_schema.clients ADD COLUMN IF NOT EXISTS technology VARCHAR(100) NOT NULL DEFAULT ''"))
+    definitions = db.execute(text("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                                  "WHERE conname = 'uq_bu_location_head'")).scalars().all()
+    if not any("technology" in (definition or "") for definition in definitions):
+        db.execute(text("ALTER TABLE app_schema.business_unit_location_heads "
+                        "DROP CONSTRAINT IF EXISTS uq_bu_location_head"))
+        db.execute(text("ALTER TABLE app_schema.business_unit_location_heads ADD CONSTRAINT uq_bu_location_head "
+                        "UNIQUE (business_unit_id, company_id, technology)"))
+    db.commit()
 
 
 def _move_converted_employees_off_user_role(db):

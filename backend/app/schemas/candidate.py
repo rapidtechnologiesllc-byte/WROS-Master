@@ -188,6 +188,9 @@ class CandidateCompleteResponse(BaseModel):
     candidate_owner_id: str | None = None
     candidate_owner_name: str | None = None
     candidate_owner_is_org: bool = False
+    # #813: who submitted the candidate to a job (the recruiter), shown next to the owner
+    candidate_recruiter_id: str | None = None
+    candidate_recruiter_name: str | None = None
     submission_bu_id: int | None = None
     submission_bu_name: str | None = None
     associated_bu_id: int | None = None

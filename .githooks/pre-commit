@@ -208,6 +208,17 @@ for name, files in added.items():
 fi
 log_gate_pass 53 "No duplicate of an existing function (reuse before rewrite)"
 
+# Gate 53b: reuse by logic (#803). A new backend function must not repeat existing logic under another name,
+# and "# reuse-ok" needs a reason ("# reuse-ok: why"). See backend/scripts/reuse_check.py.
+if [ -n "$STAGED_PYTHON_FILES" ]; then
+    if ! REUSE_LOGIC_OUT=$(python3 backend/scripts/reuse_check.py 2>&1); then
+        while IFS= read -r msg; do
+            [ -n "$msg" ] && log_gate_failure 53 "Reuse by logic (call the existing function, or add '# reuse-ok: reason')" "${msg%%:*}" "$msg"
+        done <<< "$REUSE_LOGIC_OUT"
+    fi
+fi
+log_gate_pass 53 "No duplicate logic of an existing function (reuse by logic)"
+
 # === GATE 32-37: OPERATIONAL VALIDATION ===
 
 echo "[PHASE 5] Operational Validation (Gates 32-37)"

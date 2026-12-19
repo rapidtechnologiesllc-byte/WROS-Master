@@ -65,6 +65,30 @@ def remove_early_feedback_tasks(db: Session) -> int:
     return len(early)
 
 
+def retime_feedback_tasks(db: Session, interview: Interview) -> int:
+    """#811: a rescheduled interview's open feedback tasks follow the new time (due FEEDBACK_AFTER_END after the new
+    end). Nothing is created or duplicated here; sync creates the missing ones. Flushes."""
+    if interview.end_time is None:
+        return 0
+    due = interview.end_time + FEEDBACK_AFTER_END
+    open_tasks = (db.query(Task).filter(Task.category == FEEDBACK_TASK_CATEGORY, Task.interview_id == interview.id,
+                                        Task.status != "COMPLETED").all())
+    for task in open_tasks:
+        task.due_date = due
+    db.flush()
+    return len(open_tasks)
+
+
+def delete_feedback_tasks_for_interview(db: Session, interview_id: int) -> int:
+    """#811: a cancelled interview's feedback tasks are deleted, completed ones too (a cancelled round has nothing to
+    answer). Flushes."""
+    tasks = (db.query(Task).filter(Task.category == FEEDBACK_TASK_CATEGORY, Task.interview_id == interview_id).all())
+    for task in tasks:
+        db.delete(task)
+    db.flush()
+    return len(tasks)
+
+
 def sync_pending_feedback_tasks_for_interview(db: Session, interview: Interview) -> None:
     """Call whenever the set of panel members for an interview may have
     changed (interview creation, a new panel member assigned to an

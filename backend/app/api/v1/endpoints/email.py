@@ -499,9 +499,12 @@ def cancel_interview_by_id(
     )
 
     # â"€â"€ Update interview record in DB â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    from app.services.interview_feedback_task_service import delete_feedback_tasks_for_interview
+
     interview.status = "Cancelled"
     interview.meeting_link = None
     interview.outlook_event_id = None
+    delete_feedback_tasks_for_interview(db, interview.id)  # #811: a cancelled round asks for no feedback
     db.commit()
 
     return result

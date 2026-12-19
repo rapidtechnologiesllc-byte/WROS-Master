@@ -121,6 +121,19 @@ def _build_candidate_response(
     # Safely serialize skills
     skills_str = _serialize_skills(candidate.candidateSkills) if serialize_skills else candidate.candidateSkills
 
+    # #813: the owner is the effective owner now (uploader, recruiter, or the organization); the recruiter is
+    # who submitted the candidate to a job
+    from sqlalchemy.orm import object_session
+    from app.models.user import Users
+    from app.services.candidate_ownership_rules import effective_owner_id, latest_submission, recruiter_id
+
+    _db = object_session(candidate)
+    _latest = latest_submission(_db, candidate.candidateID) if _db is not None else None
+    _owner_id = effective_owner_id(candidate, _latest)
+    _recruiter = recruiter_id(_latest)
+    _owner = _db.query(Users).filter(Users.UserID == _owner_id).first() if (_db is not None and _owner_id) else None
+    _rec = _db.query(Users).filter(Users.UserID == _recruiter).first() if (_db is not None and _recruiter) else None
+
     return CandidateCompleteResponse(
         candidate_id=candidate.candidateID,
         merged_into_id=candidate.merged_into_id,
@@ -161,12 +174,11 @@ def _build_candidate_response(
             (candidate.assigned_recruiter.UserName or candidate.assigned_recruiter.UserEmail)
             if getattr(candidate, 'assigned_recruiter', None) else None
         ),
-        candidate_owner_id=getattr(candidate, 'candidate_owner_id', None),
-        candidate_owner_name=(
-            (candidate.candidate_owner.UserName or candidate.candidate_owner.UserEmail)
-            if getattr(candidate, 'candidate_owner', None) else None
-        ),
-        candidate_owner_is_org=getattr(candidate, 'candidate_owner_id', None) is None,
+        candidate_owner_id=_owner_id,
+        candidate_owner_name=((_owner.UserName or _owner.UserEmail) if _owner else None),
+        candidate_owner_is_org=_owner_id is None,
+        candidate_recruiter_id=_recruiter,
+        candidate_recruiter_name=((_rec.UserName or _rec.UserEmail) if _rec else None),
         submission_bu_id=getattr(candidate, 'submission_bu_id', None),
         submission_bu_name=(
             candidate.submission_bu.name if getattr(candidate, 'submission_bu', None) else None

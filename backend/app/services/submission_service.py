@@ -285,6 +285,14 @@ def create_submission(
     db.flush()
     tag_interview_rounds(db, submission)
 
+    # #813: a candidate submitted more than 90 days after upload is owned by the recruiter who submitted them
+    from datetime import datetime as _dt
+    from app.services.candidate_ownership_rules import is_submitted_late
+
+    if is_submitted_late(candidate.first_hrms_entry_at, submission.submitted_at or _dt.utcnow()):
+        candidate.candidate_owner_id = submitted_by_user_id
+        candidate.owner_since = _dt.utcnow()
+
     # BU Scoping: Lock candidate to the job's business unit when submitted
     # Once submitted, no other BU can pursue this candidate
     if hasattr(demand, 'business_unit_id') and demand.business_unit_id:

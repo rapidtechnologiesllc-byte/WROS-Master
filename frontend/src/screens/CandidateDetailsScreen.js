@@ -284,16 +284,23 @@ function UsersBUDetailsPanel({ candidate, onUpdate }) {
           )}
         </div>
       </div>
-      {/* #763: its own card, between Users & BU Details and Notes. Read-only. Shown only when the owner differs from the recruiter. */}
+      {/* #813: Owner and Recruiter as two fields. Read-only. Shown when they differ (an organization owner always shows). */}
       {(candidate?.candidate_owner_is_org ||
-        (candidate?.candidate_owner_name || "") !== (candidate?.assigned_recruiter_name || "")) && (
+        (candidate?.candidate_owner_name || "") !== (candidate?.candidate_recruiter_name || "")) && (
         <div className="bg-white border rounded-2xl shadow-sm mt-4">
           <div className="border-b px-5 py-4">
-            <h3 className="text-sm font-semibold text-gray-900">Candidate Owner</h3>
+            <h3 className="text-sm font-semibold text-gray-900">Owner and Recruiter</h3>
           </div>
-          <div className="px-5 py-4 text-xs">
-            <div className="text-gray-900 font-semibold">
-              {candidate?.candidate_owner_is_org ? "Organization" : candidate?.candidate_owner_name || "—"}
+          <div className="px-5 py-4 text-xs space-y-2">
+            <div>
+              <div className="text-gray-500">Owner</div>
+              <div className="text-gray-900 font-semibold">
+                {candidate?.candidate_owner_is_org ? "Organization" : candidate?.candidate_owner_name || "—"}
+              </div>
+            </div>
+            <div>
+              <div className="text-gray-500">Recruiter</div>
+              <div className="text-gray-900 font-semibold">{candidate?.candidate_recruiter_name || "—"}</div>
             </div>
           </div>
         </div>

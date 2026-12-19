@@ -1456,6 +1456,9 @@ def update_interview(
     tenant_id = getattr(user, "tenant_id", None)
     if interview.status == "Cancelled" and previous_status != "Cancelled":
         queue_meeting_change(interview, tenant_id, "cancel")  # the candidate keeps no live Teams invite
+        from app.services.interview_feedback_task_service import delete_feedback_tasks_for_interview
+
+        delete_feedback_tasks_for_interview(db, interview.id)  # #811: a cancelled round asks for no feedback
         from app.models.candidate_history import CandidateHistory
 
         panel_row = db.query(InterviewPanel).filter(InterviewPanel.id == interview.panel_id).first()

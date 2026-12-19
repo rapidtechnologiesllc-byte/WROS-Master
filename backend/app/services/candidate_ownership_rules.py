@@ -1,15 +1,20 @@
 """
-Candidate ownership rules (#763, India Recruiter Incentive Addendum sections 3-4).
+Candidate ownership rules (#813, replaces the #763 rules; CEO 2026-12-18).
 
-Rules, in plain terms:
-  - Owner at creation = the referrer when a referral is recorded, otherwise the creator.
-  - The 90-day owner window runs from the candidate's FIRST HRMS entry. Re-adds do not restart it.
-  - Days 0-90: the owner is the recruiter the HRMS recognizes. After day 90 the candidate is an
-    organization-wide resource that any recruiter may work.
-  - The sourcing recruiter is the creator, set once, never changed. A referrer is never the sourcing
-    recruiter (addendum E3). Sourcing attribution is permanent after onboarding.
-  - Senior roles (Partner, BU Head, CEO, CFO) can be recruiters, but the automatic rotation never picks
-    them. Manual assignment is still allowed.
+Two people are shown on a candidate:
+  - Owner: the person who brought the candidate in (uploaded, added, or referred). For an import, the person
+    who ran it. An online application with no person has no owner (organization).
+  - Recruiter: the person who submitted the candidate to a job.
+
+Effective owner, right now:
+  - No job submission yet: the owner stays the person who brought the candidate in.
+  - Submitted and still active on the job (SUBMITTED ... PLACED): the recruiter is the owner.
+  - Submission rejected by the client or withdrawn (the candidate is no longer active on the job):
+    the organization is the owner.
+  - Submitted more than OWNERSHIP_WINDOW_DAYS (90) after upload: the recruiter is recorded as the owner
+    (candidate_owner_id moves to the recruiter at submission). Interpretation pending CEO confirmation (#813).
+
+Incentive attribution is unchanged: the recruiter who submitted the candidate to the onboarding job.
 
 Pure functions where possible so the rules are testable without a database.
 """
@@ -18,9 +23,14 @@ from typing import Optional
 
 OWNERSHIP_WINDOW_DAYS = 90
 
+# Submission statuses (app.models.submission): active on the job, or no longer active.
+ACTIVE_JOB_STATUSES = frozenset({
+    "SUBMITTED", "SHORTLISTED", "CLIENT_INTERVIEW_REQUESTED", "OFFER_EXTENDED", "PLACED",
+})
+INACTIVE_JOB_STATUSES = frozenset({"REJECTED_BY_CLIENT", "WITHDRAWN"})
 
-# Sources that belong to the organization, not to one recruiter: online applications and referrals.
-ORGANIZATION_SOURCES = frozenset({"Employee Referral", "EMPLOYEE_REFERRAL"})
+# An online application has no person behind it: it belongs to the organization.
+ORGANIZATION_SOURCES = frozenset({"Online Application", "ONLINE_APPLICATION", "Career Site", "CAREER_SITE"})
 
 
 def is_organization_sourced(source: Optional[str]) -> bool:
@@ -31,39 +41,45 @@ def ownership_at_creation(creator_id: Optional[str], referrer_id: Optional[str],
                           source: Optional[str] = None) -> dict:
     """The ownership fields to store when a candidate is first entered in the HRMS.
 
-    Online applicants and referrals belong to the organization: no individual owner (owner NULL).
-    Otherwise the owner is the creator. A referrer never owns the candidate or counts as the
-    sourcing recruiter (addendum E3)."""
-    # Organization-owned: an employee referral, or a self-application with no recruiter who uploaded it.
-    # A recruiter who uploads a resume (creator set) owns the candidate, even on the default form source.
-    if is_organization_sourced(source) or not creator_id:
-        # Organization-sourced: no owner and no sourcing recruiter, so no individual incentive attaches.
-        return {
-            "candidate_owner_id": None,
-            "owner_since": None,
-            "first_hrms_entry_at": now,
-            "sourcing_recruiter_id": None,
-        }
-    return {
-        "candidate_owner_id": creator_id,
-        "owner_since": now if creator_id else None,
-        "first_hrms_entry_at": now,
-        "sourcing_recruiter_id": creator_id,
-    }
+    The owner is the referrer when there is one, otherwise the person who entered the candidate. No person
+    at all (an online application) means the organization owns the candidate."""
+    owner = referrer_id or creator_id
+    if is_organization_sourced(source) or not owner:
+        return {"candidate_owner_id": None, "owner_since": None, "first_hrms_entry_at": now}
+    return {"candidate_owner_id": owner, "owner_since": now, "first_hrms_entry_at": now}
 
 
-def is_in_owner_window(first_hrms_entry_at: Optional[datetime], now: datetime) -> bool:
-    """True while the candidate is inside the 90-day owner window (days 0-90 inclusive)."""
+def is_submitted_late(first_hrms_entry_at: Optional[datetime], submitted_at: datetime) -> bool:
+    """True when the submission came more than OWNERSHIP_WINDOW_DAYS after the candidate was uploaded."""
     if first_hrms_entry_at is None:
         return False
-    return now - first_hrms_entry_at <= timedelta(days=OWNERSHIP_WINDOW_DAYS)
+    return submitted_at - first_hrms_entry_at > timedelta(days=OWNERSHIP_WINDOW_DAYS)
 
 
-def effective_owner_id(candidate, now: datetime) -> Optional[str]:
-    """The owner the candidate is assigned to right now, or None once the window has closed."""
-    if is_in_owner_window(getattr(candidate, "first_hrms_entry_at", None), now):
+def effective_owner_id(candidate, latest_submission) -> Optional[str]:
+    """The owner the candidate has right now.
+
+    latest_submission is the candidate's most recent Submission, or None when never submitted."""
+    if latest_submission is None:
         return getattr(candidate, "candidate_owner_id", None)
-    return None
+    if latest_submission.status in INACTIVE_JOB_STATUSES:
+        return None
+    if latest_submission.status in ACTIVE_JOB_STATUSES:
+        return latest_submission.submitted_by_user_id
+    return getattr(candidate, "candidate_owner_id", None)
+
+
+def recruiter_id(latest_submission) -> Optional[str]:
+    """The recruiter: who submitted the candidate to a job (the latest submission)."""
+    return latest_submission.submitted_by_user_id if latest_submission is not None else None
+
+
+def latest_submission(db, candidate_id: str):
+    """The candidate's most recent Submission, or None."""
+    from app.models.submission import Submission
+
+    return (db.query(Submission).filter(Submission.candidate_id == candidate_id)
+            .order_by(Submission.submitted_at.desc()).first())
 
 
 THUNDER_RECIPIENT = "THUNDER"

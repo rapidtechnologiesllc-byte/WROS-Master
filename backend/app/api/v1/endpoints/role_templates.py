@@ -629,6 +629,9 @@ class BusinessUnitCreateRequest(BaseModel):
     # BU head per company the BU operates in: {company_id: user_id, "" clears that company}.
     # None leaves all heads unchanged; companies not listed are left as they are.
     location_heads: Optional[Dict[str, str]] = None
+    # #804: BU head per location and technology: [{"company_id", "technology", "user_id"}]; user_id "" clears it.
+    # None leaves the technology heads unchanged.
+    technology_heads: Optional[List[Dict[str, str]]] = None
     # Earns no income: its cost is shared across the other BUs by headcount. None leaves it unchanged.
     is_corporate: Optional[bool] = None
 
@@ -689,11 +692,19 @@ def _set_bu_structure(db: Session, bu: BusinessUnit, tenant_id: int, req: Busine
                 lambda user_id: _leader(db, tenant_id, user_id, settings.BU_LEADER_MIN_LEVEL, "BU Head"))
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
+    if req.technology_heads is not None:
+        try:
+            bu_leadership.set_technology_heads(
+                db, bu, tenant_id, req.technology_heads,
+                lambda user_id: _leader(db, tenant_id, user_id, settings.BU_LEADER_MIN_LEVEL, "BU Head"))
+        except (ValueError, KeyError) as e:
+            raise HTTPException(status_code=422, detail=str(e))
 
 
 def _bu_dict(db: Session, bu: BusinessUnit) -> dict:
     from app.models.business_unit import BusinessUnitCompany
     from app.models.location import Location
+    from app.models.business_unit import BusinessUnitLocationHead
     from app.services.bu_leadership import location_heads
 
     companies = (
@@ -713,6 +724,13 @@ def _bu_dict(db: Session, bu: BusinessUnit) -> dict:
         "companies": [{"id": c.id, "name": c.name, "head": person(heads[c.id].head) if c.id in heads else None}
                       for c in companies],
         "partner": person(bu.partner),
+        # #804: heads that split by technology, per location (the location's own head is in "companies")
+        "technology_heads": [
+            {"company_id": row.company_id, "technology": row.technology, "head": person(row.head)}
+            for row in db.query(BusinessUnitLocationHead).filter(
+                BusinessUnitLocationHead.business_unit_id == bu.id,
+                BusinessUnitLocationHead.technology != "").order_by(BusinessUnitLocationHead.technology).all()
+        ],
     }
 
 @rbac_router.get("/business-units/leader-options", dependencies=[Depends(require_resource_permission("business-units", "view"))])

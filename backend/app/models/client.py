@@ -88,6 +88,8 @@ class Client(Base):
     business_unit_id = Column(Integer, ForeignKey("business_units.id"), nullable=True, index=True)
     # Which of our companies (BX-US, BX-IN) contracts with and invoices this client
     contracting_company_id = Column(String(512), ForeignKey("locations.id", ondelete="SET NULL"), nullable=True, index=True)
+    # #804: the technology the client's work is in (Guidewire, SAP...). "" = no technology: the location's BU head.
+    technology = Column(String(100), nullable=False, default="", server_default="")
 
     company_name = Column(String(300), nullable=False)
     company_short_name = Column(String(512), nullable=True)

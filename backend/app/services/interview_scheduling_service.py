@@ -329,9 +329,11 @@ def after_move(db: Session, interview: Interview, previous_start: Optional[datet
     from app.core.config import settings
     from app.models.candidate_history import CandidateHistory
     from app.services.call_coordination import call_booked
+    from app.services.interview_feedback_task_service import retime_feedback_tasks
     from app.services.interview_meeting_service import queue_meeting, queue_meeting_change
     from app.services.interview_wording import local_time
 
+    retime_feedback_tasks(db, interview)  # #811: the feedback tasks follow the new time
     candidate = db.query(Candidate).filter(Candidate.candidateID == interview.candidate_id).first()
     tenant_id = tenant_id if tenant_id is not None else (candidate.tenant_id if candidate else None)
     if not queue_meeting_change(interview, tenant_id, "move"):

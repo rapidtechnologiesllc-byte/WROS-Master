@@ -17,6 +17,7 @@ export const ROUTES = {
   PNL: "/pnl",
   EMPLOYEES: "/employees",
   EMPLOYEE_CONVERSION: "/employee-conversion",
+  APPROVALS: "/approvals",
   HIRING_PIPELINE: "/hiring-pipeline",
   LINKEDIN_PIPELINE: "/linkedin-pipeline",
   PIPELINE: "/pipeline",

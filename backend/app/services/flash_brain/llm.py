@@ -427,6 +427,36 @@ def _text_of(response) -> str:
 
 # ---------------------------------------------------------------------- tiers
 
+@dataclass
+class TieredJsonBrain:
+    """JSON extraction on the in-house model first (#818). The external model answers only when the in-house
+    one raises BrainUnavailable. `last_provider` names which one answered the last call ("in_house_slm" or
+    "gemini"). Build a new instance per use: it holds that per-call state."""
+
+    IN_HOUSE, EXTERNAL = "in_house_slm", "gemini"
+
+    first: object
+    fallback: object
+    last_provider: Optional[str] = field(default=None, init=False)
+
+    def extract_json(self, *, purpose: str, system: str, user: str, schema: dict, tenant_id) -> dict:
+        kwargs = dict(purpose=purpose, system=system, user=user, schema=schema, tenant_id=tenant_id)
+        if self.first is not None:
+            try:
+                data = self.first.extract_json(**kwargs)
+                self.last_provider = self.IN_HOUSE
+                return data
+            except BrainUnavailable as exc:
+                if self.fallback is None:
+                    raise
+                logger.warning(f"[FlashBrain] in-house model failed for {purpose}, using Gemini: {exc}")
+        if self.fallback is None:
+            raise BrainUnavailable("no model is configured")
+        data = self.fallback.extract_json(**kwargs)
+        self.last_provider = self.EXTERNAL
+        return data
+
+
 @dataclass(frozen=True)
 class Brains:
     small: Optional[SmallBrain] = None
@@ -492,17 +522,24 @@ def get_brains() -> Brains:
                            max_tokens=settings.FLASH_LARGE_LLM_MAX_TOKENS,
                            max_tool_rounds=settings.FLASH_LARGE_LLM_MAX_TOOL_ROUNDS,
                            fallbacks=settings.FLASH_LARGE_LLM_FALLBACKS_ENABLED)
-    small, small_reason = None, None
-    if gemini is not None and (not settings.FLASH_SMALL_LLM_BASE_URL or not settings.FLASH_SMALL_LLM_MODEL):
-        small = gemini  # #739: the small tier also falls back to any connected model
-    elif not settings.FLASH_SMALL_LLM_BASE_URL:
-        small_reason = "FLASH_SMALL_LLM_BASE_URL is not set"
-    elif not settings.FLASH_SMALL_LLM_MODEL:
-        small_reason = "FLASH_SMALL_LLM_MODEL is not set"
-    else:
-        small = SmallBrain(base_url=settings.FLASH_SMALL_LLM_BASE_URL, model=settings.FLASH_SMALL_LLM_MODEL,
-                           timeout_s=settings.FLASH_SMALL_LLM_TIMEOUT_S)
+    small, small_reason = small_tier(gemini)
     return Brains(small=small, large=large, small_offline_reason=small_reason, large_offline_reason=large_reason)
+
+
+def small_tier(gemini: Optional["GeminiBrain"]) -> tuple:
+    """The small tier (#818): the in-house model first, and the external model only when the in-house one is
+    not configured or fails. Returns (brain, offline reason). With no in-house model, the external model alone
+    (#739) is the small tier, as before."""
+    if not settings.FLASH_SMALL_LLM_BASE_URL:
+        in_house, reason = None, "FLASH_SMALL_LLM_BASE_URL is not set"
+    elif not settings.FLASH_SMALL_LLM_MODEL:
+        in_house, reason = None, "FLASH_SMALL_LLM_MODEL is not set"
+    else:
+        in_house, reason = SmallBrain(base_url=settings.FLASH_SMALL_LLM_BASE_URL, model=settings.FLASH_SMALL_LLM_MODEL,
+                                      timeout_s=settings.FLASH_SMALL_LLM_TIMEOUT_S), None
+    if in_house is None:
+        return (gemini, None) if gemini is not None else (None, reason)
+    return TieredJsonBrain(in_house, gemini), None
 
 
 def _gemini_brain() -> Optional["GeminiBrain"]:

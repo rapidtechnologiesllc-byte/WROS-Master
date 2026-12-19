@@ -120,6 +120,7 @@ class ClientDetailResponse(BaseModel):
     line_type: Optional[str]
     website: Optional[str]
     tier: str
+    technology: str = ""
     status: str
     business_unit_id: Optional[int]
     # Contracting company (BX-US / BX-IN): which of our companies invoices this client
@@ -170,6 +171,8 @@ class ClientUpdateRequest(BaseModel):
     line_type: Optional[str] = None
     website: Optional[str] = None
     tier: Optional[str] = None
+    # #804: the technology the work is in; "" clears it (the location's BU head then owns the client)
+    technology: Optional[str] = None
     billing_address: Optional[str] = None
     billing_currency: Optional[str] = None
     payment_terms_days: Optional[int] = None
