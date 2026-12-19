@@ -19,7 +19,7 @@ from app.models.offer_letter import OfferLetter
 from app.models.user import Interview, InterviewFeedback, InterviewPanel, PanelMember
 from app.services import hiring_pipeline_service as hp
 from tests import factories
-from tests.hiring_fixtures import full_access_role
+from tests.hiring_fixtures import full_access_role, org_role
 from tests.scope_fixtures import ApiClient
 
 
@@ -40,6 +40,7 @@ def api(db):
 
 
 def _offer_ready(db, admin):
+    org_role(db)  # #821: an offer names its Job Title
     candidate = factories.candidate(db, total_experience_months=72)
     db.add(CandidateStatus(candidateID=candidate.candidateID, status="Active", piplineStatus="Screening"))
     db.commit()
@@ -56,7 +57,7 @@ def _offer_ready(db, admin):
 
 def _offer_body(candidate, job, **extra):
     body = {"candidate_id": candidate.candidateID, "job_id": job.jobID, "hiring_manager_id": "",
-            "position": "Engineer", "salary": "1200000", "joining_date": "2027-01-15", "offer_expire_date": "2027-01-05"}
+            "position": "Engineer", "org_role": "Engineer", "salary": "1200000", "joining_date": "2027-01-15", "offer_expire_date": "2027-01-05"}
     body.update(extra)
     return body
 

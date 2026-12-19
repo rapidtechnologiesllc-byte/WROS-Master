@@ -27,7 +27,7 @@ from app.models.project import Project
 from app.models.revenue import Revenue
 from app.models.tenant import Tenant
 from app.models.user import Jobs, Users
-from tests.hiring_fixtures import clear_hiring, finance_approver, full_access_role
+from tests.hiring_fixtures import clear_hiring, finance_approver, full_access_role, org_role
 
 TODAY = date.today()
 MONDAY = TODAY - timedelta(days=TODAY.weekday())
@@ -108,7 +108,8 @@ def world(db):
                           candidateCurrentLocation="Pune, Maharashtra, India")
     db.add_all([job, candidate])
     db.flush()
-    offer = OfferLetter(candidate_id=candidate.candidateID, position="Guidewire Developer", salary="24,00,000",
+    org_role(db)
+    offer = OfferLetter(candidate_id=candidate.candidateID, position="Engineer", org_role="Engineer", salary="24,00,000",
                         joining_date=MONDAY - timedelta(days=30), offer_expire_date=MONDAY,
                         offer_status="Accepted", responded_at=datetime.utcnow() - timedelta(days=40))
     db.add(offer)
@@ -131,6 +132,7 @@ def test_candidate_to_partner_and_org_pnl(db, api, world):
     converted = client.post("/api/v1/employees/convert-candidate", headers=admin_h, json={
         "candidate_id": world["candidate"].candidateID, "employee_email": f"sam.lee{_uid()}@blitzenx.com",
         "joining_date": (MONDAY - timedelta(days=30)).isoformat(), "business_unit_id": world["unit"].id,
+        "org_role": "Engineer",  # #821: the Job Title is an org role, not the posting title
         "role_ids": [world["admin_role"].id],
     })
     assert converted.status_code in (200, 201), converted.text

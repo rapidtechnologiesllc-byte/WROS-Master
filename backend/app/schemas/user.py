@@ -475,11 +475,14 @@ class OfferLetterCreateRequest(BaseModel):
     hiring_manager_id: Optional[str] = None
     reporting_manager_id: Optional[str] = None
     position: str
+    # #821: Job Title = an active org role (sets the level); function = an enabled add-on template
+    org_role: str
+    role_template_id: Optional[int] = None
     salary: str
     joining_date: date
     offer_expire_date: date
 
-    _blank_ids = field_validator("job_id", "hiring_manager_id", "reporting_manager_id", mode="before")(_blank_is_none)
+    _blank_ids = field_validator("job_id", "hiring_manager_id", "reporting_manager_id", "role_template_id", mode="before")(_blank_is_none)
 
 class OfferLetterUpdateRequest(BaseModel):
     # ── Core offer fields ─────────────────────────────────────────────────────
@@ -488,8 +491,10 @@ class OfferLetterUpdateRequest(BaseModel):
     hiring_manager_id: Optional[str] = None
     reporting_manager_id: Optional[str] = None
 
-    _blank_ids = field_validator("job_id", "hiring_manager_id", "reporting_manager_id", mode="before")(_blank_is_none)
+    _blank_ids = field_validator("job_id", "hiring_manager_id", "reporting_manager_id", "role_template_id", mode="before")(_blank_is_none)
     position: Optional[str] = None
+    org_role: Optional[str] = None
+    role_template_id: Optional[int] = None
     salary: Optional[str] = None
     joining_date: Optional[date] = None
     offer_expire_date: Optional[date] = None
@@ -517,6 +522,8 @@ class OfferLetterResponse(BaseModel):
     hiring_manager_id: str | None = None
     reporting_manager_id: str | None = None
     position: str
+    org_role: str | None = None
+    role_template_id: int | None = None
     salary: str
     joining_date: date
     offer_expire_date: date

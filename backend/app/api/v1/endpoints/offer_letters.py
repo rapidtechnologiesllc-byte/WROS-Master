@@ -45,6 +45,8 @@ from app.services.salary_structure_generator import (
     calculate_salary,
 )
 from app.services import offer_response_service
+from app.services.org_roles_service import require_role
+from app.services.role_template_permission_service import validate_addon_template
 from app.services.candidate_event_bus import CandidateEventBus
 
 router = APIRouter(prefix="/offer-letter", tags=["offer-letter"])
@@ -117,6 +119,18 @@ def _candidate_name(c) -> str | None:
     ]
     return " ".join(p for p in parts if p) or None
 
+def _check_offer_role(db: Session, user, org_role: Optional[str], role_template_id: Optional[int]) -> None:
+    """#821: the offer's Job Title must be an active org role (it sets the level) and its function
+    add-on an enabled template of the tenant (never a role's own permission set). 400 otherwise."""
+    try:
+        if org_role is not None:
+            require_role(db, user.tenant_id, org_role)
+        if role_template_id is not None:
+            validate_addon_template(db, role_template_id, user.tenant_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 def _build_offer_response(offer: OfferLetter, candidate: Candidate | None) -> OfferLetterResponse:
     """Build an OfferLetterResponse from ORM objects, including all workflow fields."""
     return OfferLetterResponse(
@@ -129,6 +143,8 @@ def _build_offer_response(offer: OfferLetter, candidate: Candidate | None) -> Of
         hiring_manager_id=offer.hiring_manager_id,
         reporting_manager_id=offer.reporting_manager_id,
         position=offer.position,
+        org_role=offer.org_role,
+        role_template_id=offer.role_template_id,
         salary=offer.salary,
         joining_date=offer.joining_date,
         offer_status=offer.offer_status,
@@ -268,6 +284,63 @@ def get_my_offers(
 # RECRUITER / HR ENDPOINTS
 # ============================================
 
+@router.get(
+    "/role-choices",
+    dependencies=[Depends(require_resource_permission("offer-letters", "edit"))],
+    summary="Job Titles (org roles) and function add-ons an offer can carry (#821)",
+)
+def offer_role_choices(db: Session = Depends(get_db), user=Depends(get_current_internal_user)):
+    """The same two lists the user and onboarding screens pick from, for offer makers who may not
+    manage users: active Job Titles with their org level, and enabled function add-on templates
+    (a Manage Role's own permission set is never an add-on)."""
+    from app.models.org_structure import OrgRole
+    from app.models.role_template import RoleTemplate
+    from app.services.org_roles_service import owning_role
+
+    titles = (
+        db.query(OrgRole)
+        .filter(OrgRole.tenant_id == user.tenant_id, OrgRole.active.is_(True))
+        .order_by(OrgRole.hierarchy_level.desc(), OrgRole.name)
+        .all()
+    )
+    templates = (
+        db.query(RoleTemplate)
+        .filter(RoleTemplate.tenant_id == user.tenant_id, RoleTemplate.enabled.is_(True))
+        .order_by(RoleTemplate.name)
+        .all()
+    )
+    return {
+        "org_roles": [{"name": r.name, "hierarchy_level": r.hierarchy_level} for r in titles],
+        "function_addons": [
+            {"id": t.id, "name": t.name, "display_name": t.display_name or t.name, "description": t.description}
+            for t in templates if owning_role(db, t.id) is None
+        ],
+    }
+
+
+@router.get(
+    "/latest-for-candidate/{candidate_id}",
+    dependencies=[Depends(require_resource_permission("offer-letters", "view"))],
+    summary="The candidate's latest live offer's Job Title and function (#821): onboarding starts from it",
+)
+def latest_offer_role_for_candidate(candidate_id: str, db: Session = Depends(get_db),
+                                    user=Depends(get_current_internal_user)):
+    ensure_candidate_visible(db, candidate_id, user)
+    offer = (
+        db.query(OfferLetter)
+        .filter(OfferLetter.candidate_id == candidate_id, OfferLetter.cancelled_at.is_(None))
+        .order_by(OfferLetter.created_at.desc(), OfferLetter.id.desc())
+        .first()
+    )
+    if offer is None:
+        return {"offer_id": None, "org_role": None, "role_template_id": None}
+    return {
+        "offer_id": offer.id,
+        "offer_status": offer.offer_status,
+        "org_role": offer.org_role,
+        "role_template_id": offer.role_template_id,
+    }
+
 @router.post(
     "/create",
     response_model=OfferLetterResponse,
@@ -290,6 +363,7 @@ def create_offer_letter(
         visible_job_or_404(db, user, request.job_id, f"Job '{request.job_id}'")
 
     _require_offer_gate(db, request.candidate_id)
+    _check_offer_role(db, user, request.org_role, request.role_template_id)
 
     # The offer is approved by its hiring manager (pending-approval lists only theirs): the one
     # given, else the job's own. An offer nobody can approve is refused, not created.
@@ -309,7 +383,10 @@ def create_offer_letter(
         offer_expire_date=request.offer_expire_date,
         hiring_manager_id=hiring_manager_id,
         reporting_manager_id=request.reporting_manager_id,
-        position=request.position,
+        # #821: the letter's position is the Job Title the offer carries (one source, not two)
+        position=request.org_role,
+        org_role=request.org_role,
+        role_template_id=request.role_template_id,
         salary=request.salary,
         joining_date=request.joining_date,
         offer_status="Pending",
@@ -377,6 +454,8 @@ def create_offer_letter(
         hiring_manager_id=new_offer.hiring_manager_id,
         reporting_manager_id=new_offer.reporting_manager_id,
         position=new_offer.position,
+        org_role=new_offer.org_role,
+        role_template_id=new_offer.role_template_id,
         salary=new_offer.salary,
         joining_date=new_offer.joining_date,
         offer_status=new_offer.offer_status,
@@ -458,7 +537,14 @@ def update_offer_letter(
             raise HTTPException(status_code=404, detail=f"Reporting manager {request.reporting_manager_id} not found")
         offer.reporting_manager_id = request.reporting_manager_id
 
-    if request.position is not None:
+    if request.org_role is not None or request.role_template_id is not None:
+        _check_offer_role(db, user, request.org_role, request.role_template_id)
+    if request.org_role is not None:
+        offer.org_role = request.org_role
+        offer.position = request.org_role
+    if request.role_template_id is not None:
+        offer.role_template_id = request.role_template_id
+    if request.position is not None and request.org_role is None:
         offer.position = request.position
     if request.salary is not None:
         offer.salary = request.salary
@@ -482,6 +568,8 @@ def update_offer_letter(
         hiring_manager_id=offer.hiring_manager_id,
         reporting_manager_id=offer.reporting_manager_id,
         position=offer.position,
+        org_role=offer.org_role,
+        role_template_id=offer.role_template_id,
         salary=offer.salary,
         joining_date=offer.joining_date,
         offer_status=offer.offer_status,

@@ -18,6 +18,7 @@ import {
 import { EyeIcon } from "lucide-react";
 import SalaryModal from "./SalaryModal";
 import { getAllJobs } from "../services/api/jobs";
+import { getOfferRoleChoices } from "../services/api/offerLetters";
 import { getUserDirectory } from "../services/api/users";
 import {
   approveOfferLetter,
@@ -71,6 +72,11 @@ const PreonboardingModal = ({
   const [offerValidDate, setOfferValidDate] = useState("");
   const [docBlob, setDocBlob] = useState(null);
   const [selectedJob, setSelectedJob] = useState(null);
+  // #821: the offer's Job Title (org role: sets the level) and function add-on; onboarding carries them
+  const [orgRoles, setOrgRoles] = useState([]);
+  const [functionAddons, setFunctionAddons] = useState([]);
+  const [orgRole, setOrgRole] = useState("");
+  const [roleTemplateId, setRoleTemplateId] = useState("");
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   // job_id of the offer being edited; resolved to a job once jobs have loaded
   const [offerJobId, setOfferJobId] = useState(null);
@@ -89,6 +95,9 @@ const PreonboardingModal = ({
       setJoiningDate(data.joining_date);
       setOfferValidDate(data.offer_expire_date);
       setOfferJobId(data.job_id);
+      // #821: the offer's Job Title and function (legacy offers have none: HR picks them)
+      setOrgRole(data.org_role || "");
+      setRoleTemplateId(data.role_template_id ? String(data.role_template_id) : "");
       form.setFieldsValue({
         joiningDate: data.joining_date ? dayjs(data.joining_date) : null,
         offerValidUpto: data.offer_expire_date
@@ -153,6 +162,35 @@ const PreonboardingModal = ({
       isMounted = false;
     };
   }, [setActionError]);
+
+  // #821: the same Job Title and function lists the user form and onboarding use
+  useEffect(() => {
+    let isMounted = true;
+    const loadRoleChoices = async () => {
+      try {
+        const choices = await getOfferRoleChoices();
+        if (isMounted) {
+          setOrgRoles(choices?.org_roles || []);
+          setFunctionAddons(choices?.function_addons || []);
+        }
+      } catch (err) {
+        console.error("[PreonboardingModal] Failed to load Job Titles and functions:", err);
+        if (isMounted) {
+          setActionError(`Failed to load Job Titles: ${err?.message || "Unknown error"}`);
+        }
+      }
+    };
+    loadRoleChoices();
+    return () => {
+      isMounted = false;
+    };
+  }, [setActionError]);
+
+  // #821: picking the requisition never sets the Job Title. The posting title is a client-side
+  // label; the org role (which sets level) is chosen by HR on its own.
+  const chooseRequisition = (job) => {
+    setSelectedJob(job);
+  };
 
   const jobOptions = [
     { label: "Please select job", value: "", disabled: true },
@@ -227,12 +265,18 @@ const PreonboardingModal = ({
       }
       clearError();
       setIsSaving(true);
+      if (!orgRole) {
+        setActionError("Pick the Job Title (the role sets the level in the org chart)");
+        return;
+      }
       const payload = {
         candidateId: candidate?.id,
         jobId: selectedJob?.id,
         hiringManagerId: selectedJob?.hiringManager,
         reportingManagerId: reportingManagerId || undefined,
-        position: selectedJob?.title,
+        position: orgRole,
+        orgRole,
+        roleTemplateId: roleTemplateId ? parseInt(roleTemplateId, 10) : null,
         salary: salaryText,
         joiningDate: joiningDate,
         offer_expire_date: offerValidDate,
@@ -345,13 +389,31 @@ const PreonboardingModal = ({
             </div>
             <div className="px-4 mt-4 grid gap-3 md:grid-cols-2">
               <Select
-                label="Job Title"
+                label="Job (requisition)"
                 value={selectedJob?.id || ""}
                 onChange={(value) => {
                   const job = jobs.find((j) => j.id === value);
-                  setSelectedJob(job);
+                  chooseRequisition(job);
                 }}
                 options={jobOptions}
+              />
+              <Select
+                label="Job Title (org role)"
+                value={orgRole}
+                onChange={setOrgRole}
+                options={[
+                  { label: "Select Job Title", value: "", disabled: true },
+                  ...orgRoles.map((r) => ({ label: `${r.name} · L${r.hierarchy_level}`, value: r.name })),
+                ]}
+              />
+              <Select
+                label="Function access (add-on)"
+                value={roleTemplateId}
+                onChange={setRoleTemplateId}
+                options={[
+                  { label: functionAddons.length ? "No function add-on" : "No add-ons available", value: "" },
+                  ...functionAddons.map((t) => ({ label: t.display_name, value: String(t.id) })),
+                ]}
               />
               <Select
                 label="Reporting Manager"

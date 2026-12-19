@@ -11,11 +11,25 @@ export const createOfferLetter = async (payload) => {
       hiring_manager_id: payload.hiringManagerId,
       reporting_manager_id: payload.reportingManagerId,
       position: payload.position,
+      org_role: payload.orgRole,
+      role_template_id: payload.roleTemplateId || null,
       salary: String(payload.salary),
       joining_date: payload.joiningDate,
       offer_expire_date: payload.offer_expire_date,
     }),
   });
+  return data;
+};
+
+// #821: the Job Title and function lists an offer picks from (same source as the user form).
+export const getOfferRoleChoices = async () => {
+  const { data } = await apiRequest("/offer-letter/role-choices");
+  return data;
+};
+
+// #821: the Job Title and function on the candidate's latest live offer; onboarding starts from it.
+export const getLatestOfferRoleForCandidate = async (candidateId) => {
+  const { data } = await apiRequest(`/offer-letter/latest-for-candidate/${encodeURIComponent(candidateId)}`);
   return data;
 };
 

@@ -563,7 +563,7 @@ def convert_to_bench(db: Session, pipeline_id: int) -> str:
     try:
         user, employee = EmployeeConversionService.convert_candidate_to_employee(
             db, candidate, joining_date=offer.joining_date, tenant_id=candidate.tenant_id, changed_by="system",
-            job_title=offer.position)
+            job_title=offer.job.jobTitle if offer.job else None, org_role=offer.org_role)
     except ValueError as exc:  # e.g. no business unit on the job or candidate
         db.rollback()
         pipeline = db.query(HiringPipeline).filter(HiringPipeline.id == pipeline_id).first()
