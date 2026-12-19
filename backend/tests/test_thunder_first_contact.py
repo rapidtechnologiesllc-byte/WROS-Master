@@ -114,3 +114,5 @@ def test_the_first_email_waits_for_the_ai_then_the_template_goes(db, world):
         db.commit()
         result, _ = _send(db, world, "DETAILS-1", FakeMailbox())
     assert result["status"] == "sent"
+
+pytestmark = pytest.mark.usefixtures("flash_approves")  # #801: these tests cover the send path after Flash approves

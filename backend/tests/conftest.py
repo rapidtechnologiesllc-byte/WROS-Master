@@ -286,3 +286,33 @@ def _flash_brains_offline(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "FLASH_AGENT_ENABLED", False)
+
+
+@pytest.fixture
+def flash_approves(monkeypatch):
+    """#801: opt-in. Flash approves each Thunder proposal as soon as it is held, then the send runs again.
+    Used by the send-path tests; the approval-gate tests do not use it, so they still see the hold."""
+    from types import SimpleNamespace
+
+    from app.models.thunder_email import ThunderSendApproval
+    from app.services.message_handlers.thunder_send_email_handler import ThunderSendEmailHandler
+    from app.services.thunder_mail import send_approval
+
+    original = ThunderSendEmailHandler.process
+    approver = SimpleNamespace(UserID="flash-test", UserName="Flash (test)", UserEmail="flash-test@example.com")
+
+    def approving(message, db, *args, **kwargs):
+        result = original(message, db, *args, **kwargs)
+        if isinstance(result, dict) and result.get("status") == "awaiting_approval":
+            payload = message.payload or {}
+            approval = db.query(ThunderSendApproval).filter_by(
+                candidate_id=payload["candidate_id"], cadence_seq=int(payload.get("cadence_seq") or 1),
+                step=payload["step"], status="PENDING").one()
+            from datetime import datetime
+            assert send_approval.approve_proposal(db, approval, approver, datetime.utcnow())
+            db.commit()
+            result = original(message, db, *args, **kwargs)
+        return result
+
+    monkeypatch.setattr(ThunderSendEmailHandler, "process", staticmethod(approving))
+    return approver

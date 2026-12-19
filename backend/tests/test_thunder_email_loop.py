@@ -795,3 +795,5 @@ def test_a_booked_interview_turns_thunder_to_collecting_the_missing_details(db, 
     assert world.candidate.thunder_enabled is True and world.state.stage == "HANDOFF"
     assert world.state.next_step.startswith(cadence.DETAILS)
     assert enqueue.call_args.kwargs["data"]["step"] == world.state.next_step
+
+pytestmark = pytest.mark.usefixtures("flash_approves")  # #801: these tests cover the send path after Flash approves
